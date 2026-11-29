@@ -11,7 +11,6 @@ import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 import com.example.everme.lab.dao.LabDao;
-import com.example.everme.lab.dao.LabMapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
@@ -22,9 +21,9 @@ import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
 
 class LabContextRetentionTests {
-  private final LabMapper mapper = mock(LabMapper.class);
+  private final LabDao mapper = mock(LabDao.class);
   private final ObjectMapper json = new ObjectMapper();
-  private final LabDao dao = new LabDao(mapper, json, null);
+  private final LabDao dao = mapper;
   private final LabMemoryService service = new LabMemoryService(dao, json);
   private final Long owner =
       ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
@@ -32,7 +31,7 @@ class LabContextRetentionTests {
       ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
 
   private void overflow(String type, boolean ready) {
-    when(mapper.overflow(owner, owner, type))
+    when(mapper.selectAllOverflowMessages(owner))
         .thenReturn(
             List.of(
                 Map.of(
@@ -44,7 +43,7 @@ class LabContextRetentionTests {
                     "[1]",
                     "metadata",
                     "{\"user_text\":\"사용자 발언\"}")));
-    when(mapper.archiveReady(id)).thenReturn(ready);
+    when(mapper.selectArchiveReady(id)).thenReturn(ready);
   }
 
   @Test
@@ -52,10 +51,10 @@ class LabContextRetentionTests {
     overflow("owner", true);
     service.retain(owner, owner, "owner");
     InOrder order = inOrder(mapper);
-    order.verify(mapper).overflow(owner, owner, "owner");
-    order.verify(mapper).archiveReady(id);
-    order.verify(mapper).archive(id);
-    order.verify(mapper).contextStatus(id, "archived");
+    order.verify(mapper).selectAllOverflowMessages(owner);
+    order.verify(mapper).selectArchiveReady(id);
+    order.verify(mapper).insertArchivedMemory(id);
+    order.verify(mapper).updateMessageStatus(id, "archived");
     verifyNoMoreInteractions(mapper);
   }
 
@@ -70,16 +69,16 @@ class LabContextRetentionTests {
   void unfinishedContextIsNotArchived() {
     overflow("owner", false);
     service.retain(owner, owner, "owner");
-    verify(mapper, never()).contextStatus(any(), any());
-    verify(mapper, never()).archive(id);
+    verify(mapper, never()).updateMessageStatus(any(), any());
+    verify(mapper, never()).insertArchivedMemory(id);
   }
 
   @Test
   void failedLongTermStorageDoesNotMarkArchived() {
     overflow("owner", true);
-    doThrow(new IllegalStateException("storage unavailable")).when(mapper).archive(id);
+    doThrow(new IllegalStateException("storage unavailable")).when(mapper).insertArchivedMemory(id);
     assertThrows(IllegalStateException.class, () -> service.retain(owner, owner, "owner"));
-    verify(mapper, never()).contextStatus(any(), any());
+    verify(mapper, never()).updateMessageStatus(any(), any());
   }
 
   @Test
@@ -87,12 +86,12 @@ class LabContextRetentionTests {
     PgVectorStore context = mock(PgVectorStore.class);
     PgVectorStore memory = mock(PgVectorStore.class);
     LabRetrievalService retrieval = new LabRetrievalService(context, memory, dao);
-    when(mapper.recent(owner)).thenReturn(List.of(Map.of("id", id)));
+    when(mapper.selectAllRecentOwnerMessages(owner)).thenReturn(List.of(Map.of("id", id)));
     when(context.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
     retrieval.context(
         owner, ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE), "질문");
     verify(context).similaritySearch(any(SearchRequest.class));
-    when(mapper.recent(owner)).thenReturn(List.of());
+    when(mapper.selectAllRecentOwnerMessages(owner)).thenReturn(List.of());
     retrieval.context(owner, null, "질문");
     verifyNoMoreInteractions(context);
   }

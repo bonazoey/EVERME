@@ -18,6 +18,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public final class LabJson {
   private LabJson() {}
 
+  // DB의 JSON 문자열을 읽되 SQL NULL은 그대로 유지한다.
+  public static Object parse(ObjectMapper json, Object value) {
+    return value == null ? null : read(json, value.toString());
+  }
+
+  // 수정 가능한 JSON 객체가 필요한 경우에 사용한다.
+  public static Map<String, Object> parseMap(ObjectMapper json, Object value) {
+    return map(parse(json, value));
+  }
+
   // ##### 새 객체·배열을 만드는 메소드 #####
   public static Map<String, Object> object() {
     return new LinkedHashMap<String, Object>();

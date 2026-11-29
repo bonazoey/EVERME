@@ -24,6 +24,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public class LabContextService {
   // ##### 필드 #####
   private final LabDao dao;
+  private final LabUserService records;
   private final ChatMemory memory;
   private final LabAi ai;
   private final LabSchemas schemas;
@@ -33,12 +34,14 @@ public class LabContextService {
   // ##### 생성자 #####
   public LabContextService(
       LabDao dao,
+      LabUserService records,
       ChatMemory memory,
       LabAi ai,
       LabSchemas schemas,
       ObjectMapper json,
       TransactionTemplate tx) {
     this.dao = dao;
+    this.records = records;
     this.memory = memory;
     this.ai = ai;
     this.schemas = schemas;
@@ -51,8 +54,7 @@ public class LabContextService {
     refresh(session);
     Map<String, Object> input = LabJson.object();
     List<Object> summaries = LabJson.childList(input, "summaries");
-    dao.mapper()
-        .summaries(session)
+    dao.selectAllContextSummaries(session)
         .forEach(
             row -> {
               Map<String, Object> item = LabJson.object();
@@ -66,7 +68,7 @@ public class LabContextService {
             });
     List<Object> recent = LabJson.childList(input, "recent");
     List<Message> messages = memory.get(session.toString());
-    List<Map<String, Object>> pairs = dao.mapper().sessionPairs(session);
+    List<Map<String, Object>> pairs = dao.selectAllSessionPairs(session);
     int first = pairs.size() - messages.size() / 2;
     for (int index = 0; index < messages.size(); index++) {
       Message message = messages.get(index);
@@ -88,16 +90,16 @@ public class LabContextService {
   }
 
   private void refresh(Long session) {
-    List<Map<String, Object>> pairs = dao.mapper().sessionPairs(session);
+    List<Map<String, Object>> pairs = dao.selectAllSessionPairs(session);
     int count = pairs.size(), blocks = Math.max(0, (count - 20) / 20);
     // 이전 정책으로 너무 일찍 생성된 요약은 원문 보존 상태에서 다시 구성한다.
     tx.executeWithoutResult(
         status -> {
-          dao.mapper().lockSession(session);
-          int eligible = Math.max(0, (dao.mapper().sessionPairs(session).size() - 20) / 20);
-          dao.mapper().discardPrematureSummaries(session, eligible);
+          dao.selectSessionForUpdate(session);
+          int eligible = Math.max(0, (dao.selectAllSessionPairs(session).size() - 20) / 20);
+          dao.deletePrematureSummaries(session, eligible);
         });
-    List<Map<String, Object>> summaries = dao.mapper().summaries(session);
+    List<Map<String, Object>> summaries = dao.selectAllContextSummaries(session);
     int latest =
         summaries.isEmpty() ? 0 : ((Number) summaries.getLast().get("segment_no")).intValue();
     for (int segment = latest + 1; segment <= blocks; segment++) {
@@ -122,24 +124,23 @@ public class LabContextService {
       LabValidation.text(summary, 1000, "대화 요약");
       tx.executeWithoutResult(
           status -> {
-            Long owner = dao.mapper().sessionOwner(session);
-            Map<String, Object> user = dao.mapper().lockUser(owner);
-            dao.mapper().lockSession(session);
-            if (dao.mapper().sessionPairs(session).size() != count)
+            Long owner = dao.selectSessionOwner(session);
+            Map<String, Object> user = records.lockUser(owner);
+            dao.selectSessionForUpdate(session);
+            if (dao.selectAllSessionPairs(session).size() != count)
               throw LabException.conflict("요약 중 대화가 변경되었습니다. 다시 시도해 주세요.");
-            List<Map<String, Object>> now = dao.mapper().summaries(session);
+            List<Map<String, Object>> now = dao.selectAllContextSummaries(session);
             int high = now.isEmpty() ? 0 : ((Number) now.getLast().get("segment_no")).intValue();
             if (high >= number) return;
-            dao.mapper()
-                .summary(
+            dao.insertContextSummary(
                     session,
                     number,
                     ((Number) selected.getFirst().get("id")).longValue(),
                     ((Number) selected.getLast().get("id")).longValue(),
                     summary);
-            dao.mapper().trimSummaries(session);
+            dao.deleteOldContextSummaries(session);
             write(session);
-            Object parsedRun = dao.parse(user.get("run_state"));
+            Object parsedRun = LabJson.parse(json, user.get("run_state"));
             if (LabJson.isMap(parsedRun)) {
               Map<String, Object> run = LabJson.map(parsedRun);
               if (session.toString().equals(LabJson.text(run.get("batchId")))
@@ -150,21 +151,21 @@ public class LabContextService {
                 metrics.put("cachedTokens", result.cachedTokens());
                 metrics.put("elapsedMs", result.elapsedMs());
                 LabPipeline.addMetrics(run, metrics);
-                dao.mapper().runState(owner, LabJson.write(json, run));
+                dao.insertRunState(owner, LabJson.write(json, run));
               }
             }
           });
     }
     tx.executeWithoutResult(
         status -> {
-          dao.mapper().lockSession(session);
+          dao.selectSessionForUpdate(session);
           write(session);
         });
   }
 
   private void write(Long session) {
-    dao.mapper().preserveContext(session);
-    dao.mapper().slideContext(session);
-    dao.mapper().deleteSummarizedContext(session);
+    dao.insertContextMessages(session);
+    dao.updateContextWindow(session);
+    dao.deleteSummarizedContext(session);
   }
 }

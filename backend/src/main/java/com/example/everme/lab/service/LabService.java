@@ -1,6 +1,7 @@
 package com.example.everme.lab.service;
 
 import java.math.BigDecimal;
+import com.example.everme.lab.common.LabVectors;
 import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -30,14 +31,21 @@ import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.common.LabTiming;
 import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.entity.Users;
+import com.example.everme.lab.entity.Sessions;
+import com.example.everme.lab.entity.SessionMessages;
+import com.example.everme.lab.dto.LabQueryResponse;
 import com.example.everme.lab.prompt.LabPrompts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
 @Profile("clone-lab")
 public class LabService {
+
   // ##### 필드 #####
-  final LabDao dao;
+  final LabDao labDao;
+  final LabProfileService profiles;
+  final LabUserService records;
   final ObjectMapper json;
   final TransactionTemplate tx;
   private final LabCatalog catalog;
@@ -49,7 +57,9 @@ public class LabService {
 
   // ##### 생성자 #####
   public LabService(
-      LabDao dao,
+      LabDao labDao,
+      LabProfileService profiles,
+      LabUserService records,
       ObjectMapper json,
       TransactionTemplate tx,
       LabCatalog catalog,
@@ -58,7 +68,9 @@ public class LabService {
       LabValidation validation,
       LabMemoryService memory,
       LabContextService contexts) {
-    this.dao = dao;
+    this.labDao = labDao;
+    this.profiles = profiles;
+    this.records = records;
     this.json = json;
     this.tx = tx;
     this.catalog = catalog;
@@ -69,15 +81,7 @@ public class LabService {
     this.contexts = contexts;
   }
 
-  Map<String, Object> object() {
-    return LabJson.object();
-  }
-
-  // DB 행(Map·List·날짜 등)을 응답용 Map·List 구조로 바꾼다.
-  private Object tree(Object value) {
-    return LabJson.convert(json, value);
-  }
-
+  // 유저, 어이스턴트 메시지 쌍 생성
   private static Map<String, Object> pair(Object user, Object assistant) {
     Map<String, Object> turn = LabJson.object();
     turn.put("user", user);
@@ -85,17 +89,17 @@ public class LabService {
     return turn;
   }
 
-  // ##### 정보이용자 원문 쌍을 현재 대화방 검색용으로 임베딩하는 메소드 #####
+  // 정보이용자 원문 쌍을 현재 대화방 검색용으로 임베딩
   public void prepareViewerHistory(Long owner, Long viewer, Long session) {
     while (true) {
-      List<Map<String, Object>> missing =
-          dao.mapper().viewerMissingEmbeddings(owner, viewer, session);
-      if (missing.isEmpty()) return;
+      List<Map<String, Object>> missing = labDao.selectAllViewerMessagesWithoutEmbedding(owner, viewer, session);
+      if (missing.isEmpty()) {
+        return;
+      }
       List<float[]> vectors = embedViewerHistory(missing);
       for (int i = 0; i < missing.size(); i++) {
-        dao.mapper()
-            .embedding(
-                ((Number) missing.get(i).get("id")).longValue(), LabDao.vector(vectors.get(i)));
+        labDao.updateMessageEmbedding(
+                ((Number) missing.get(i).get("id")).longValue(), LabVectors.format(vectors.get(i)));
       }
     }
   }
@@ -104,9 +108,8 @@ public class LabService {
     return ai.embed(
         pairs.stream()
             .map(
-                pair ->
-                    LabMemoryService.content(
-                        pair.get("user_text").toString(), pair.get("assistant_text").toString()))
+                pair -> LabMemoryService.content(
+                    pair.get("user_text").toString(), pair.get("assistant_text").toString()))
             .toList());
   }
 
@@ -121,36 +124,54 @@ public class LabService {
   }
 
   // ##### 테스트 사용자 목록을 조회하는 메소드 #####
-  public List<Object> users() {
-    return LabJson.list(tree(dao.mapper().users()));
+  public List<LabQueryResponse.User> users() {
+    return labDao.selectAllUsers().stream().map(LabQueryResponse.User::from).toList();
   }
 
   // ##### 분석 프로필을 조회하는 메소드 #####
   public Map<String, Object> profile(Long user) {
     return tx.execute(
         s -> {
-          Map<String, Object> row = dao.mapper().lockUser(user);
+          Map<String, Object> row = records.lockUser(user);
           if (row == null) {
             throw new LabException(404, "테스트 사용자를 찾을 수 없습니다.");
           }
-          Map<String, Object> r = object();
+          Map<String, Object> r = new LinkedHashMap<>();
           r.put("userId", user.toString());
           r.put("name", row.get("name").toString());
           r.put("version", ((Number) row.get("profile_version")).longValue());
-          r.put("elements", dao.profile(user));
+          r.put("elements", profiles.profile(user));
           return r;
         });
   }
 
   // ##### 테스트 사용자를 생성하는 메소드 #####
+  // API DTO와 분리된 사용자 생성 업무 결과다.
+  public record UserCreation(Users user, Map<String, Object> metrics) {}
+
+  public UserCreation createUser(Users user, String seed) {
+    Map<String, Object> result = createUser(user.getName(), seed);
+    Users created = new Users();
+    created.setId(Long.valueOf(result.get("id").toString()));
+    created.setName((String) result.get("name"));
+    return new UserCreation(created, LabJson.map(result.get("metrics")));
+  }
+
+  public Map<String, Object> generate(Long ownerId, Sessions session) {
+    return generate(ownerId, session.getTopic(), false);
+  }
+
+  public Map<String, Object> message(Long ownerId, Sessions session, SessionMessages message) {
+    return message(ownerId, session.getSessionId(), session.getTopic(), message.getUserText());
+  }
+
   public Map<String, Object> createUser(String name, String seed) {
     LabValidation.text(name, 80, "이름");
     LabValidation.text(seed, 3000, "인물 설명");
-    Map<String, Object> input = object();
+    Map<String, Object> input = new LinkedHashMap<>();
     input.put("seed", seed);
     input.put("catalog", catalog.analysisDocument());
-    Result result =
-        ai.structured("generation", LabPrompts.PERSONA, input, schemas.persona(catalog));
+    Result result = ai.structured("generation", LabPrompts.PERSONA, input, schemas.persona(catalog));
     Map<String, Object> persona = result.data();
     Map<String, Object> scores = LabJson.map(persona.get("scores"));
     if (scores.size() != 140 || LabJson.text(persona.get("biography")).isBlank()) {
@@ -159,15 +180,15 @@ public class LabService {
     for (String code : catalog.codes()) {
       LabValidation.score(scores.get(code));
     }
-    Long id = dao.mapper().nextId("users", "id");
+    Long id = records.nextId("users", "id");
     tx.executeWithoutResult(
         s -> {
-          dao.mapper().createUser(id, name, LabJson.write(json, persona));
+          labDao.insertUser(id, name, LabJson.write(json, persona));
           for (String domain : catalog.domains().keySet()) {
-            dao.mapper().initialize(domain, id);
+            profiles.initialize(domain, id);
           }
         });
-    Map<String, Object> r = object();
+    Map<String, Object> r = new LinkedHashMap<>();
     r.put("id", id.toString());
     r.put("name", name);
     r.put("metrics", metrics(result));
@@ -175,7 +196,7 @@ public class LabService {
   }
 
   Map<String, Object> metrics(LabAi.Result result) {
-    Map<String, Object> r = object();
+    Map<String, Object> r = new LinkedHashMap<>();
     r.put("model", result.model());
     r.put("inputTokens", result.inputTokens());
     r.put("outputTokens", result.outputTokens());
@@ -186,7 +207,7 @@ public class LabService {
   }
 
   void manualAllowed(Map<String, Object> row, boolean automatic) {
-    Map<String, Object> state = dao.parseMap(row.get("run_state"));
+    Map<String, Object> state = LabJson.parseMap(json, row.get("run_state"));
     String status = LabJson.text(state.get("status"));
     if (!automatic
         && (Set.of("running", "stopping").contains(status)
@@ -203,12 +224,12 @@ public class LabService {
 
   // ##### 같은 주제의 대화를 추가하는 메소드 #####
   public Map<String, Object> append(Long user, Long batch) {
-    return generate(user, dao.requireBatch(user, batch).get("topic").toString(), false, batch);
+    return generate(user, records.requireBatch(user, batch).get("topic").toString(), false, batch);
   }
 
   // ##### 자동 실행 대화를 추가하는 메소드 #####
   Map<String, Object> appendAutomatic(Long user, Long batch) {
-    return generate(user, dao.requireBatch(user, batch).get("topic").toString(), true, batch);
+    return generate(user, records.requireBatch(user, batch).get("topic").toString(), true, batch);
   }
 
   // ##### 테스트 대화 10쌍을 생성하는 메소드 #####
@@ -219,17 +240,18 @@ public class LabService {
       if (topic.length() > 1000) {
         throw LabException.bad("주제를 확인해 주세요.");
       }
-      Map<String, Object> row = dao.requireUser(user);
+      Map<String, Object> row = records.requireUser(user);
       manualAllowed(row, automatic);
-      Map<String, Object> target = existing == null ? null : dao.requireBatch(user, existing);
-      List<Map<String, Object>> original =
-          existing == null ? List.<Map<String, Object>>of() : dao.mapper().turns(existing);
+      Map<String, Object> target = existing == null ? null : records.requireBatch(user, existing);
+      List<Map<String, Object>> original = existing == null ? List.<Map<String, Object>>of()
+          : labDao.selectAllSessionMessages(existing);
       // 인물 설정은 합성 대화 생성에만 전달하며 분석·대변인 답변에는 전달하지 않는다.
-      Map<String, Object> input = object();
+      Map<String, Object> input = new LinkedHashMap<>();
       input.put("topic", topic);
-      input.put("persona", dao.parse(row.get("persona")));
+      input.put("persona", LabJson.parse(json, row.get("persona")));
       input.put("continuation", existing != null);
-      if (existing != null) input.putAll(contexts.prepare(existing));
+      if (existing != null)
+        input.putAll(contexts.prepare(existing));
       timing.mark("load_db_and_prepare_input");
       Result result = ai.structured("generation", LabPrompts.GENERATION, input, schemas.turns());
       timing.mark("generate_llm");
@@ -243,19 +265,18 @@ public class LabService {
         LabValidation.text(LabJson.text(LabJson.path(t, "assistant")), 8000, "AI 응답");
       }
       timing.mark("validate_turns");
-      Long batch =
-          storeTurns(
-              user,
-              topic,
-              automatic,
-              existing,
-              target,
-              original,
-              turns,
-              result,
-              receivedAt,
-              Instant.now(),
-              true);
+      Long batch = storeTurns(
+          user,
+          topic,
+          automatic,
+          existing,
+          target,
+          original,
+          turns,
+          result,
+          receivedAt,
+          Instant.now(),
+          true);
       timing.mark("store_turns_including_topic");
       Map<String, Object> r = batch(user, batch);
       r.put("metrics", metrics(result));
@@ -271,47 +292,45 @@ public class LabService {
     try (LabTiming timing = new LabTiming("dialogue.message")) {
       Instant receivedAt = Instant.now();
       LabValidation.text(content, 8000, "메시지");
-      manualAllowed(dao.requireUser(user), false);
-      Map<String, Object> target = existing == null ? null : dao.requireBatch(user, existing);
-      String topic =
-          target != null
-              ? target.get("topic").toString()
-              : requestedTopic == null ? "" : requestedTopic.strip();
+      manualAllowed(records.requireUser(user), false);
+      Map<String, Object> target = existing == null ? null : records.requireBatch(user, existing);
+      String topic = target != null
+          ? target.get("topic").toString()
+          : requestedTopic == null ? "" : requestedTopic.strip();
       if (topic.length() > 1000) {
         throw LabException.bad("주제를 확인해 주세요.");
       }
-      List<Map<String, Object>> original =
-          existing == null ? List.<Map<String, Object>>of() : dao.mapper().turns(existing);
-      Map<String, Object> input = object();
+      List<Map<String, Object>> original = existing == null ? List.<Map<String, Object>>of()
+          : labDao.selectAllSessionMessages(existing);
+      Map<String, Object> input = new LinkedHashMap<>();
       input.put("topic", topic);
       input.put("content", content);
-      if (existing != null) input.putAll(contexts.prepare(existing));
+      if (existing != null)
+        input.putAll(contexts.prepare(existing));
       timing.mark("load_db_and_prepare_input");
-      Result result =
-          ai.structured(
-              "answer",
-              LabPrompts.OWNER_REPLY,
-              input,
-              schemas.object(Map.of("assistant", schemas.string())));
+      Result result = ai.structured(
+          "answer",
+          LabPrompts.OWNER_REPLY,
+          input,
+          schemas.object(Map.of("assistant", schemas.string())));
       timing.mark("answer_llm");
       String reply = LabJson.text(result.data().get("assistant"));
       LabValidation.text(reply, 8000, "AI 응답");
       List<Object> turns = LabJson.array();
       turns.add(pair(content, reply));
       timing.mark("validate_turns");
-      Long batch =
-          storeTurns(
-              user,
-              topic,
-              false,
-              existing,
-              target,
-              original,
-              turns,
-              result,
-              receivedAt,
-              Instant.now(),
-              false);
+      Long batch = storeTurns(
+          user,
+          topic,
+          false,
+          existing,
+          target,
+          original,
+          turns,
+          result,
+          receivedAt,
+          Instant.now(),
+          false);
       timing.mark("store_turns_including_topic");
       Map<String, Object> response = batch(user, batch);
       response.put("metrics", metrics(result));
@@ -336,7 +355,7 @@ public class LabService {
     try (LabTiming timing = new LabTiming("dialogue.store")) {
       String resolvedTopic = topic;
       if (topic.isBlank() && original.size() + turns.size() >= 10) {
-        Map<String, Object> input = object();
+        Map<String, Object> input = new LinkedHashMap<>();
         List<Object> first = LabJson.childList(input, "turns");
         for (Map<String, Object> turn : original) {
           if (first.size() == 10) {
@@ -350,20 +369,18 @@ public class LabService {
           }
           first.add(turn);
         }
-        Result inferred =
-            ai.structured(
-                "summary",
-                LabPrompts.TOPIC,
-                input,
-                schemas.object(Map.of("topic", schemas.string())));
+        Result inferred = ai.structured(
+            "summary",
+            LabPrompts.TOPIC,
+            input,
+            schemas.object(Map.of("topic", schemas.string())));
         resolvedTopic = LabJson.text(inferred.data().get("topic")).strip();
         LabValidation.text(resolvedTopic, 80, "자동 확정 주제");
       }
       timing.mark("infer_topic_if_required");
       List<float[]> preparedVectors;
       try {
-        preparedVectors =
-            ai.embed(turns.stream().map(t -> LabJson.text(LabJson.path(t, "user"))).toList());
+        preparedVectors = ai.embed(turns.stream().map(t -> LabJson.text(LabJson.path(t, "user"))).toList());
       } catch (LabException failure) {
         LoggerFactory.getLogger(LabService.class)
             .warn(
@@ -374,29 +391,30 @@ public class LabService {
         preparedVectors = new ArrayList<>(Collections.nCopies(turns.size(), null));
       }
       final List<float[]> turnVectors = preparedVectors;
-      if (turnVectors.size() != turns.size()) throw LabException.invalid("대화 임베딩 개수가 다릅니다.");
+      if (turnVectors.size() != turns.size())
+        throw LabException.invalid("대화 임베딩 개수가 다릅니다.");
       final String storedTopic = resolvedTopic;
-      Long batch = existing == null ? dao.mapper().nextId("sessions", "session_id") : existing;
+      Long batch = existing == null ? records.nextId("sessions", "session_id") : existing;
       tx.executeWithoutResult(
           s -> {
-            Map<String, Object> current = dao.mapper().lockUser(user);
+            Map<String, Object> current = records.lockUser(user);
             manualAllowed(current, automatic);
             int n = 0;
-            Map<String, Object> run = dao.parseMap(current.get("run_state"));
+            Map<String, Object> run = LabJson.parseMap(json, current.get("run_state"));
             boolean pipeline = automatic && LabPipeline.MODE.equals(LabJson.text(run.get("mode")));
             if (existing == null) {
-              dao.mapper().createBatch(batch, user, storedTopic, dao.mapper().nextSequence(user));
+              labDao.insertOwnerSession(batch, user, storedTopic);
             } else {
-              Map<String, Object> now = dao.requireBatch(user, batch);
-              List<Map<String, Object>> existingTurns = dao.mapper().turns(batch);
+              Map<String, Object> now = records.requireBatch(user, batch);
+              List<Map<String, Object>> existingTurns = labDao.selectAllSessionMessages(batch);
               if (!Objects.equals(now.get("turn_count"), target.get("turn_count"))
                   || (!pipeline
                       && (!Objects.equals(now.get("status"), target.get("status"))
                           || !Objects.equals(now.get("analysis"), target.get("analysis"))))) {
                 throw LabException.conflict("대화 또는 분석이 변경되었습니다. 다시 추가해 주세요.");
               }
-              Map<String, Object> checkpoint = object();
-              Map<String, Object> previousDetails = dao.parseMap(now.get("analysis"));
+              Map<String, Object> checkpoint = new LinkedHashMap<>();
+              Map<String, Object> previousDetails = LabJson.parseMap(json, now.get("analysis"));
               for (String field : List.of("processedEvidence", "turnCount"))
                 if (previousDetails.containsKey(field))
                   checkpoint.put(field, previousDetails.get(field));
@@ -416,19 +434,19 @@ public class LabService {
                 checkpoint.put("summaryCache", cachedSummaries);
               }
               if (!pipeline) {
-                dao.mapper().appended(batch, LabJson.write(json, checkpoint));
-                dao.mapper().resetDraft(batch);
+                labDao.updateSessionAnalysis(batch, LabJson.write(json, checkpoint));
+                labDao.updateMessagesPending(batch);
               }
               n = ((Number) now.get("turn_count")).intValue();
               if (!storedTopic.equals(topic)) {
-                dao.mapper().topic(batch, storedTopic);
+                labDao.updateSessionTopic(batch, storedTopic);
               }
             }
             List<Object> createdIds = LabJson.array();
             int from = n + 1;
             int vectorIndex = 0;
             for (Object turn : turns) {
-              Long id = dao.mapper().nextId("session_messages", "id");
+              Long id = records.nextId("session_messages", "id");
               memory.turn(
                   id,
                   user,
@@ -445,18 +463,16 @@ public class LabService {
                   null);
               createdIds.add(id.toString());
             }
-            Map<String, Object> counted =
-                dao.parseMap(dao.requireBatch(user, batch).get("analysis"));
+            Map<String, Object> counted = LabJson.parseMap(json, records.requireBatch(user, batch).get("analysis"));
             counted.put("turnCount", n);
-            dao.mapper().pipelineDetails(batch, LabJson.write(json, counted), "generated");
+            labDao.updateSessionAnalysis(batch, LabJson.write(json, counted));
             memory.retain(user, user, "owner");
             if (pipeline) {
               if (LabJson.integer(LabJson.path(run, "generationReservation", "from")) != from
                   || !batch.toString().equals(LabJson.text(run.get("batchId")))) {
                 throw LabException.conflict("Generation reservation changed");
               }
-              Map<String, Object> details =
-                  dao.parseMap(dao.requireBatch(user, batch).get("analysis"));
+              Map<String, Object> details = LabJson.parseMap(json, records.requireBatch(user, batch).get("analysis"));
               Map<String, Object> segment = LabJson.object();
               LabJson.childList(details, "segments").add(segment);
               segment.put("number", from / 10 + 1);
@@ -465,15 +481,15 @@ public class LabService {
               segment.put("sourceIds", createdIds);
               segment.put("status", "generated");
               segment.put("generationMetrics", metrics(result));
-              dao.mapper().pipelineDetails(batch, LabJson.write(json, details), "generated");
+              labDao.updateSessionAnalysis(batch, LabJson.write(json, details));
               run.put("generatedPairs", n);
               run.put("generationPhase", n >= 1000 ? "completed" : "waiting");
               run.remove("generationReservation");
               LabPipeline.addMetrics(run, metrics(result));
-              dao.mapper().runState(user, LabJson.write(json, run));
+              labDao.insertRunState(user, LabJson.write(json, run));
             }
             if (automatic && !pipeline) {
-              Map<String, Object> state = dao.parseMap(current.get("run_state"));
+              Map<String, Object> state = LabJson.parseMap(json, current.get("run_state"));
               state.put("batchId", batch.toString());
               if ("single-session-v1".equals(LabJson.text(state.get("mode")))) {
                 state.put("generatedPairs", n);
@@ -488,7 +504,7 @@ public class LabService {
               } else {
                 state.put("generationMetrics", metrics(result));
               }
-              dao.mapper().runState(user, LabJson.write(json, state));
+              labDao.insertRunState(user, LabJson.write(json, state));
             }
           });
       timing.mark("db_transaction");
@@ -499,23 +515,17 @@ public class LabService {
   }
 
   // ##### 대화 배치 목록을 조회하는 메소드 #####
-  public List<Object> batches(Long user) {
-    dao.requireUser(user);
-    List<Object> rows = LabJson.array();
-    for (Map<String, Object> b : dao.mapper().batches(user)) {
-      Map<String, Object> item = LabJson.map(tree(b));
-      item.remove("analysis");
-      rows.add(item);
-    }
-    return rows;
+  public List<LabQueryResponse.Session> batches(Long user) {
+    records.requireUser(user);
+    return labDao.selectAllOwnerSessions(user).stream().map(LabQueryResponse.Session::from).toList();
   }
 
   // ##### 대화 배치를 조회하는 메소드 #####
   public Map<String, Object> batch(Long user, Long batch) {
-    Map<String, Object> row = dao.requireBatch(user, batch);
-    Map<String, Object> r = LabJson.map(tree(row));
-    r.put("analysis", dao.parse(row.get("analysis")));
-    r.put("turns", tree(dao.mapper().turns(batch)));
+    Map<String, Object> row = records.requireBatch(user, batch);
+    Map<String, Object> r = new LinkedHashMap<>(row);
+    r.put("analysis", LabJson.parse(json, row.get("analysis")));
+    r.put("turns", labDao.selectAllSessionMessages(batch));
     return r;
   }
 
@@ -525,7 +535,7 @@ public class LabService {
 
   Set<String> duplicateTexts(Long user) {
     HashSet<String> set = new HashSet<String>();
-    for (Map<String, Object> row : dao.mapper().savedSources(user)) {
+    for (Map<String, Object> row : labDao.selectAllSavedSources(user)) {
       set.add(normalized(row.get("user_text").toString()));
     }
     return set;
@@ -534,10 +544,10 @@ public class LabService {
   private List<Object> freshSources(Long user, Long batch) {
     Set<String> seen = duplicateTexts(user);
     List<Object> source = LabJson.array();
-    for (Map<String, Object> t : dao.mapper().turns(batch)) {
+    for (Map<String, Object> t : labDao.selectAllSessionMessages(batch)) {
       String text = t.get("user_text").toString();
       if (("pending".equals(t.get("status").toString())
-              || "analyzed".equals(t.get("status").toString()))
+          || "analyzed".equals(t.get("status").toString()))
           && seen.add(normalized(text))) {
         Map<String, Object> item = LabJson.object();
         item.put("id", t.get("id").toString());
@@ -559,8 +569,8 @@ public class LabService {
   // ##### 대화 분석을 실행하는 메소드 #####
   public Map<String, Object> analyze(Long user, Long batch, boolean automatic) {
     try (LabTiming timing = new LabTiming("analysis.batch")) {
-      manualAllowed(dao.requireUser(user), automatic);
-      Map<String, Object> row = dao.requireBatch(user, batch);
+      manualAllowed(records.requireUser(user), automatic);
+      Map<String, Object> row = records.requireBatch(user, batch);
       if ("saved".equals(row.get("status"))) {
         Map<String, Object> response = batch(user, batch);
         timing.mark("already_saved");
@@ -575,25 +585,25 @@ public class LabService {
       validation.analysis(
           analysis, sourceIds(sources), Math.max(40, ((sources.size() + 9) / 10) * 40));
       timing.mark("validate_analysis");
-      Map<String, Object> previous = dao.parseMap(row.get("analysis"));
+      Map<String, Object> previous = LabJson.parseMap(json, row.get("analysis"));
       Object processed = previous.get("processedSourceIds");
       if (LabJson.isList(processed)) {
         analysis.put("processedSourceIds", processed);
       }
       analysis.put("turnCount", turnCount);
       Object evidence = previous.get("processedEvidence");
-      if (LabJson.isList(evidence)) analysis.put("processedEvidence", evidence);
+      if (LabJson.isList(evidence))
+        analysis.put("processedEvidence", evidence);
       tx.executeWithoutResult(
           s -> {
-            manualAllowed(dao.mapper().lockUser(user), automatic);
-            if (((Number) dao.requireBatch(user, batch).get("turn_count")).intValue()
-                != turnCount) {
+            manualAllowed(records.lockUser(user), automatic);
+            if (((Number) records.requireBatch(user, batch).get("turn_count")).intValue() != turnCount) {
               throw LabException.conflict("분석 중 대화가 추가되었습니다. 다시 분석해 주세요.");
             }
-            if (dao.mapper().analysis(batch, LabJson.write(json, analysis)) != 1) {
+            if (labDao.updateSessionAnalysis(batch, LabJson.write(json, analysis)) != 1) {
               throw LabException.conflict("이미 저장된 배치입니다.");
             }
-            dao.mapper().analyzed(batch);
+            labDao.updateMessagesAnalyzed(batch);
           });
       timing.mark("save_analysis_draft");
       Map<String, Object> response = batch(user, batch);
@@ -605,35 +615,32 @@ public class LabService {
 
   // ##### 임베딩 실패로 보류된 원문을 외부 호출 후 짧은 트랜잭션으로 보완하는 메소드 #####
   void repairEmbeddings(Long user) {
-    List<Map<String, Object>> missing = dao.mapper().missingEmbeddings(user);
+    List<Map<String, Object>> missing = labDao.selectAllOwnerMessagesWithoutEmbedding(user);
     for (int offset = 0; offset < missing.size(); offset += 100) {
-      List<Map<String, Object>> group =
-          missing.subList(offset, Math.min(offset + 100, missing.size()));
-      List<float[]> vectors =
-          ai.embed(group.stream().map(row -> row.get("user_text").toString()).toList());
-      if (vectors.size() != group.size()) throw LabException.invalid("대화 임베딩 개수가 다릅니다.");
+      List<Map<String, Object>> group = missing.subList(offset, Math.min(offset + 100, missing.size()));
+      List<float[]> vectors = ai.embed(group.stream().map(row -> row.get("user_text").toString()).toList());
+      if (vectors.size() != group.size())
+        throw LabException.invalid("대화 임베딩 개수가 다릅니다.");
       tx.executeWithoutResult(
           status -> {
-            dao.mapper().lockUser(user);
+            records.lockUser(user);
             for (int i = 0; i < group.size(); i++)
-              dao.mapper()
-                  .embedding(
-                      ((Number) group.get(i).get("id")).longValue(), LabDao.vector(vectors.get(i)));
+              labDao.updateMessageEmbedding(
+                      ((Number) group.get(i).get("id")).longValue(), LabVectors.format(vectors.get(i)));
             memory.retain(user, user, "owner");
           });
     }
   }
 
   private Map<String, Object> analyzeWindows(Long user, Long batch, List<Object> sources) {
-    ArrayList<Map<String, Object>> history = new ArrayList<>(dao.mapper().turns(batch));
-    Map<String, Object> output = object();
+    ArrayList<Map<String, Object>> history = new ArrayList<>(labDao.selectAllSessionMessages(batch));
+    Map<String, Object> output = new LinkedHashMap<>();
     List<Object> observations = LabJson.childList(output, "observations");
     List<Object> memories = LabJson.childList(output, "memories");
     List<Object> windows = LabJson.childList(output, "windows");
-    LinkedHashMap<String, List<Map<String, Object>>> grouped =
-        new LinkedHashMap<String, List<Map<String, Object>>>();
+    LinkedHashMap<String, List<Map<String, Object>>> grouped = new LinkedHashMap<String, List<Map<String, Object>>>();
     HashMap<Integer, Object> summaries = new HashMap<Integer, Object>();
-    Object cached = dao.parseMap(dao.requireBatch(user, batch).get("analysis")).get("summaryCache");
+    Object cached = LabJson.parseMap(json, records.requireBatch(user, batch).get("analysis")).get("summaryCache");
     if (LabJson.isMap(cached)) {
       LabJson.map(cached).forEach((key, value) -> summaries.put(Integer.parseInt(key), value));
     }
@@ -653,24 +660,21 @@ public class LabService {
       List<Object> context = LabJson.array();
       for (int block = Math.max(0, complete - 5); block < complete; block++) {
         if (!summaries.containsKey(block)) {
-          Map<String, Object> request = object();
+          Map<String, Object> request = new LinkedHashMap<>();
           List<Object> turns = LabJson.childList(request, "turns");
           final int blockStart = block * 10;
-          for (Map<String, Object> t :
-              history.stream()
-                  .filter(
-                      t ->
-                          ((Number) t.get("ordinal")).intValue() > blockStart
-                              && ((Number) t.get("ordinal")).intValue() <= blockStart + 10)
-                  .toList()) {
+          for (Map<String, Object> t : history.stream()
+              .filter(
+                  t -> ((Number) t.get("ordinal")).intValue() > blockStart
+                      && ((Number) t.get("ordinal")).intValue() <= blockStart + 10)
+              .toList()) {
             turns.add(pair(t.get("user_text"), t.get("assistant_text")));
           }
-          Result summary =
-              ai.structured(
-                  "summary",
-                  LabPrompts.HISTORY_SUMMARY,
-                  request,
-                  schemas.object(Map.of("summary", schemas.string())));
+          Result summary = ai.structured(
+              "summary",
+              LabPrompts.HISTORY_SUMMARY,
+              request,
+              schemas.object(Map.of("summary", schemas.string())));
           LabValidation.text(LabJson.text(summary.data().get("summary")), 1000, "대화 요약");
           summaries.put(block, summary.data());
           inputTokens += summary.inputTokens();
@@ -685,14 +689,13 @@ public class LabService {
         entry.put("summary", LabJson.text(LabJson.path(summaries.get(block), "summary")));
         context.add(entry);
       }
-      Map<String, Object> request = object();
+      Map<String, Object> request = new LinkedHashMap<>();
       request.put("maxMemories", 40);
       request.put("maxReasonLength", 1000);
       request.put("sources", current);
       request.put("summaries", context);
       request.put("catalog", catalog.analysisDocument());
-      Result result =
-          ai.structured("analysis", LabPrompts.ANALYSIS, request, schemas.analysis(catalog));
+      Result result = ai.structured("analysis", LabPrompts.ANALYSIS, request, schemas.analysis(catalog));
       validation.analysis(result.data(), sourceIds(current));
       inputTokens += result.inputTokens();
       outputTokens += result.outputTokens();
@@ -753,10 +756,10 @@ public class LabService {
   // ##### 분석 결과를 저장하는 메소드 #####
   public Map<String, Object> save(Long user, Long batch, boolean automatic) {
     try (LabTiming timing = new LabTiming("profile.save")) {
-      Map<String, Object> row = dao.requireUser(user);
+      Map<String, Object> row = records.requireUser(user);
       manualAllowed(row, automatic);
       repairEmbeddings(user);
-      Map<String, Object> b = dao.requireBatch(user, batch);
+      Map<String, Object> b = records.requireBatch(user, batch);
       if ("saved".equals(b.get("status"))) {
         Map<String, Object> response = profile(user);
         timing.mark("already_saved");
@@ -766,7 +769,7 @@ public class LabService {
       if (!"analyzed".equals(b.get("status"))) {
         throw LabException.conflict("먼저 분석해 주세요.");
       }
-      Map<String, Object> analysis = dao.parseMap(b.get("analysis"));
+      Map<String, Object> analysis = LabJson.parseMap(json, b.get("analysis"));
       List<Object> observations = LabJson.list(analysis.get("observations"));
       List<Object> sources = freshSources(user, batch);
       validation.analysis(
@@ -776,7 +779,7 @@ public class LabService {
       Map<String, Object> snapshot = profile(user);
       long version = LabJson.longValue(snapshot.get("version"));
       Map<String, Object> old = LabJson.map(snapshot.get("elements"));
-      Map<String, Object> input = object();
+      Map<String, Object> input = new LinkedHashMap<>();
       input.put("previous", old);
       input.put("observations", observations);
       Map<String, Object> caps = LabJson.child(input, "maxWeights");
@@ -790,9 +793,9 @@ public class LabService {
       timing.mark("merge_server");
       tx.executeWithoutResult(
           s -> {
-            Map<String, Object> current = dao.mapper().lockUser(user);
+            Map<String, Object> current = records.lockUser(user);
             manualAllowed(current, automatic);
-            Map<String, Object> currentBatch = dao.requireBatch(user, batch);
+            Map<String, Object> currentBatch = records.requireBatch(user, batch);
             if ("saved".equals(currentBatch.get("status"))) {
               return;
             }
@@ -806,8 +809,8 @@ public class LabService {
                 analysis,
                 sourceIds(freshSources(user, batch)),
                 Math.max(40, ((sources.size() + 9) / 10) * 40));
-            dao.updateProfile(user, merged);
-            List<Map<String, Object>> currentTurns = dao.mapper().turns(batch);
+            profiles.updateProfile(user, merged);
+            List<Map<String, Object>> currentTurns = labDao.selectAllSessionMessages(batch);
             Map<String, Object> persisted = LabJson.copy(analysis);
             persisted.put("updatePolicyVersion", catalog.policyVersion());
             persisted.put("maxWeights", input.get("maxWeights"));
@@ -836,8 +839,8 @@ public class LabService {
                     .filter(t -> Set.of("pending", "analyzed").contains(t.get("status").toString()))
                     .map(t -> t.get("id").toString())
                     .collect(Collectors.toSet()));
-            if (dao.mapper().saveDetails(batch, LabJson.write(json, persisted)) != 1
-                || dao.mapper().incrementVersion(user, version) != 1) {
+            if (labDao.updateSessionAnalysis(batch, LabJson.write(json, persisted)) != 1
+                || labDao.updateProfileVersion(user, version) != 1) {
               throw LabException.conflict("저장 충돌입니다.");
             }
             memory.retain(user, user, "owner");
@@ -861,31 +864,25 @@ public class LabService {
   }
 
   // ##### 실험 결과를 내보내는 메소드 #####
-  public Map<String, Object> export(Long user) {
-    Map<String, Object> r = object();
+  public LabQueryResponse.Export export(Long user) {
     Map<String, Object> profile = profile(user);
-    r.put("profile", profile);
-    r.put("catalog", catalog.document());
-    List<Object> all = LabJson.array();
-    for (Map<String, Object> b : dao.mapper().batches(user)) {
-      all.add(batch(user, (Long) b.get("id")));
+    List<LabQueryResponse.Detail> all = new ArrayList<>();
+    for (Map<String, Object> b : labDao.selectAllOwnerSessions(user)) {
+      all.add(LabQueryResponse.Detail.from(batch(user, (Long) b.get("id"))));
     }
-    r.put("batches", all);
-    r.put("memories", tree(dao.mapper().memories(user)));
-    r.put("run", dao.parse(dao.requireUser(user).get("run_state")));
+    Object run = LabJson.parse(json, records.requireUser(user).get("run_state"));
     // Ground truth is evaluator-only and is never returned by normal profile/chat
     // APIs.
-    Object truth = LabJson.path(dao.parse(dao.requireUser(user).get("persona")), "scores");
+    Object truth = LabJson.path(LabJson.parse(json, records.requireUser(user).get("persona")), "scores");
     List<Object> errors = LabJson.array();
     double sum = 0;
     int count = 0;
     for (String code : catalog.codes()) {
       Object score = LabJson.path(profile, "elements", code, "score");
       if (LabJson.isNumber(score)) {
-        double error =
-            Math.abs(
-                LabJson.decimal(score).doubleValue()
-                    - LabJson.decimal(LabJson.path(truth, code)).doubleValue());
+        double error = Math.abs(
+            LabJson.decimal(score).doubleValue()
+                - LabJson.decimal(LabJson.path(truth, code)).doubleValue());
         sum += error;
         count++;
         Map<String, Object> item = LabJson.object();
@@ -894,7 +891,7 @@ public class LabService {
         errors.add(item);
       }
     }
-    Map<String, Object> evaluation = object();
+    Map<String, Object> evaluation = new LinkedHashMap<>();
     evaluation.put("observedElements", count);
     evaluation.put("totalElements", 140);
     if (count > 0) {
@@ -904,7 +901,8 @@ public class LabService {
     }
     evaluation.put("errors", errors);
     evaluation.put("note", "합성 인물의 관찰된 요소만 비교한 실험 지표입니다. 실제 사람 재현 정확도를 의미하지 않습니다.");
-    r.put("evaluation", evaluation);
-    return r;
+    return new LabQueryResponse.Export(profile, catalog.document(), all,
+        labDao.selectAllMemories(user).stream().map(LabQueryResponse.Memory::from).toList(),
+        run, evaluation);
   }
 }

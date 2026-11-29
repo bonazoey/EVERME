@@ -37,7 +37,7 @@ public class LabRetrievalService {
   public List<Document> context(Long owner, Long session, String question) {
     // 보관 원문은 이력에 남기되 최근 100쌍만 벡터 검색 대상으로 제한한다.
     String candidates =
-        dao.mapper().recent(owner).stream()
+        dao.selectAllRecentOwnerMessages(owner).stream()
             .map(row -> "'" + Long.valueOf(row.get("id").toString()) + "'")
             .collect(Collectors.joining(","));
     if (candidates.isEmpty()) return List.of();
@@ -55,7 +55,7 @@ public class LabRetrievalService {
 
   // ##### 현재 정보이용자와 대화방 범위를 검증하고 이전 대화를 검색하는 메소드 #####
   public List<Document> viewerHistory(Long owner, Long viewer, Long session, String question) {
-    Map<String, Object> selected = dao.mapper().lockFreeSession(session);
+    Map<String, Object> selected = dao.selectSessionParticipants(session);
     if (selected == null
         || !owner.equals(((Number) selected.get("owner_id")).longValue())
         || !viewer.equals(((Number) selected.get("viewer_id")).longValue())

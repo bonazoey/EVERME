@@ -3,6 +3,7 @@ package com.example.everme.lab.service;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -61,7 +62,7 @@ public class LabPipeline {
 
   // ##### 자동 실행 상태를 조회하는 메소드 #####
   private Map<String, Object> state(Long user) {
-    return lab.dao.parseMap(lab.dao.requireUser(user).get("run_state"));
+    return LabJson.parseMap(lab.json, lab.records.requireUser(user).get("run_state"));
   }
 
   private boolean running(Long user, AtomicReference<String> error) {
@@ -74,7 +75,7 @@ public class LabPipeline {
   }
 
   private Map<String, Object> details(Long user, Long batch) {
-    return lab.dao.parseMap(lab.dao.requireBatch(user, batch).get("analysis"));
+    return LabJson.parseMap(lab.json, lab.records.requireBatch(user, batch).get("analysis"));
   }
 
   // n번째 구간(1부터). 없으면 null.
@@ -106,8 +107,8 @@ public class LabPipeline {
     }
     lab.tx.executeWithoutResult(
         s -> {
-          Map<String, Object> row = lab.dao.mapper().lockUser(user);
-          Map<String, Object> run = lab.dao.parseMap(row.get("run_state"));
+          Map<String, Object> row = lab.records.lockUser(user);
+          Map<String, Object> run = LabJson.parseMap(lab.json, row.get("run_state"));
           long now = System.currentTimeMillis();
           run.put(
               "wallElapsedMs",
@@ -120,12 +121,12 @@ public class LabPipeline {
                   ? "failed"
                   : LabJson.integer(run.get("savedPairs")) >= 1000 ? "completed" : "paused");
           run.put("error", error.get());
-          lab.dao.mapper().runState(user, LabJson.write(lab.json, run));
+          lab.labDao.insertRunState(user, LabJson.write(lab.json, run));
           if ("completed".equals(LabJson.text(run.get("status")))) {
-            Map<String, Object> snapshot = lab.object();
+            Map<String, Object> snapshot = new LinkedHashMap<>();
             snapshot.put("profileVersion", ((Number) row.get("profile_version")).longValue());
-            snapshot.put("elements", lab.dao.profile(user));
-            lab.dao.mapper().runResult(user, LabJson.write(lab.json, snapshot));
+            snapshot.put("elements", lab.profiles.profile(user));
+            lab.labDao.updateRunResult(user, LabJson.write(lab.json, snapshot));
           }
         });
   }
@@ -203,8 +204,8 @@ public class LabPipeline {
     return Boolean.TRUE.equals(
         lab.tx.execute(
             s -> {
-              Map<String, Object> row = lab.dao.mapper().lockUser(user);
-              Map<String, Object> run = lab.dao.parseMap(row.get("run_state"));
+              Map<String, Object> row = lab.records.lockUser(user);
+              Map<String, Object> run = LabJson.parseMap(lab.json, row.get("run_state"));
               int generated = LabJson.integer(run.get("generatedPairs"));
               if (error.get() != null
                   || !"running".equals(LabJson.text(run.get("status")))
@@ -218,7 +219,7 @@ public class LabPipeline {
               run.put("generationReservation", reservation);
               run.put("generationPhase", "generating");
               run.put("heartbeatAt", System.currentTimeMillis());
-              lab.dao.mapper().runState(user, LabJson.write(lab.json, run));
+              lab.labDao.insertRunState(user, LabJson.write(lab.json, run));
               return true;
             }));
   }
@@ -227,14 +228,14 @@ public class LabPipeline {
     return Boolean.TRUE.equals(
         lab.tx.execute(
             s -> {
-              Map<String, Object> row = lab.dao.mapper().lockUser(user);
-              Map<String, Object> run = lab.dao.parseMap(row.get("run_state"));
+              Map<String, Object> row = lab.records.lockUser(user);
+              Map<String, Object> run = LabJson.parseMap(lab.json, row.get("run_state"));
               if (error.get() != null || !"running".equals(LabJson.text(run.get("status")))) {
                 return false;
               }
               run.put("analysisPhase", phase);
               run.put("heartbeatAt", System.currentTimeMillis());
-              lab.dao.mapper().runState(user, LabJson.write(lab.json, run));
+              lab.labDao.insertRunState(user, LabJson.write(lab.json, run));
               return true;
             }));
   }
@@ -242,10 +243,10 @@ public class LabPipeline {
   private void recordRetry(Long user) {
     lab.tx.executeWithoutResult(
         s -> {
-          Map<String, Object> row = lab.dao.mapper().lockUser(user);
-          Map<String, Object> run = lab.dao.parseMap(row.get("run_state"));
+          Map<String, Object> row = lab.records.lockUser(user);
+          Map<String, Object> run = LabJson.parseMap(lab.json, row.get("run_state"));
           run.put("retryCount", LabJson.integer(run.get("retryCount")) + 1);
-          lab.dao.mapper().runState(user, LabJson.write(lab.json, run));
+          lab.labDao.insertRunState(user, LabJson.write(lab.json, run));
         });
   }
 
@@ -256,7 +257,7 @@ public class LabPipeline {
     }
     Set<String> seen = lab.duplicateTexts(user);
     List<Object> result = LabJson.array();
-    for (Map<String, Object> turn : lab.dao.mapper().turns(batch)) {
+    for (Map<String, Object> turn : lab.labDao.selectAllSessionMessages(batch)) {
       if (ids.contains(turn.get("id").toString())
           && seen.add(LabService.normalized(turn.get("user_text").toString()))) {
         Map<String, Object> item = LabJson.object();
@@ -278,11 +279,11 @@ public class LabPipeline {
       }
       List<Object> sources = fresh(user, batch, selected);
       List<Object> summaries = LabJson.array();
-      List<Map<String, Object>> turns = lab.dao.mapper().turns(batch);
+      List<Map<String, Object>> turns = lab.labDao.selectAllSessionMessages(batch);
       for (int prior = Math.max(1, number - 5); prior < number; prior++) {
         Map<String, Object> old = segment(details(user, batch), prior);
         if (!LabJson.isText(old.get("summary"))) {
-          Map<String, Object> request = lab.object();
+          Map<String, Object> request = new LinkedHashMap<>();
           List<Object> pairs = LabJson.childList(request, "turns");
           final Set<String> priorIds = new HashSet<String>();
           for (Object source : LabJson.list(old.get("sourceIds"))) {
@@ -305,18 +306,17 @@ public class LabPipeline {
           final int index = prior;
           lab.tx.executeWithoutResult(
               s -> {
-                Map<String, Object> row = lab.dao.mapper().lockUser(user);
+                Map<String, Object> row = lab.records.lockUser(user);
                 Map<String, Object> latest = details(user, batch);
                 Map<String, Object> item = segment(latest, index);
                 if (!item.containsKey("summary")) {
                   item.put("summary", result.data().get("summary"));
                   item.put("summaryMetrics", lab.metrics(result));
-                  lab.dao
-                      .mapper()
-                      .pipelineDetails(batch, LabJson.write(lab.json, latest), "generated");
-                  Map<String, Object> run = lab.dao.parseMap(row.get("run_state"));
+                  lab.labDao
+                      .updateSessionAnalysis(batch, LabJson.write(lab.json, latest));
+                  Map<String, Object> run = LabJson.parseMap(lab.json, row.get("run_state"));
                   addMetrics(run, lab.metrics(result));
-                  lab.dao.mapper().runState(user, LabJson.write(lab.json, run));
+                  lab.labDao.insertRunState(user, LabJson.write(lab.json, run));
                 }
               });
           old = segment(details(user, batch), prior);
@@ -328,7 +328,7 @@ public class LabPipeline {
         summaries.add(entry);
       }
       timing.mark("prepare_and_cache_summaries");
-      Map<String, Object> input = lab.object();
+      Map<String, Object> input = new LinkedHashMap<>();
       input.put("catalog", catalog.analysisDocument());
       input.put("sources", sources);
       input.put("summaries", summaries);
@@ -338,7 +338,7 @@ public class LabPipeline {
           sources.isEmpty()
               ? null
               : ai.structured("analysis", LabPrompts.ANALYSIS, input, schemas.analysis(catalog));
-      Map<String, Object> analysis = result == null ? lab.object() : LabJson.copy(result.data());
+      Map<String, Object> analysis = result == null ? new LinkedHashMap<>() : LabJson.copy(result.data());
       if (result == null) {
         analysis.put("observations", LabJson.array());
         analysis.put("memories", LabJson.array());
@@ -350,7 +350,7 @@ public class LabPipeline {
       timing.mark("analyze_and_validate");
       lab.tx.executeWithoutResult(
           s -> {
-            Map<String, Object> row = lab.dao.mapper().lockUser(user);
+            Map<String, Object> row = lab.records.lockUser(user);
             Map<String, Object> latest = details(user, batch);
             Map<String, Object> current = segment(latest, number);
             if (!"generated".equals(LabJson.text(current.get("status")))) {
@@ -362,16 +362,16 @@ public class LabPipeline {
             current.put("analysis", analysis);
             current.put("status", "analyzed");
             for (Object id : LabJson.list(current.get("sourceIds"))) {
-              lab.dao.mapper().contextStatus(Long.valueOf(LabJson.text(id)), "analyzed");
+              lab.labDao.updateMessageStatus(Long.valueOf(LabJson.text(id)), "analyzed");
             }
-            lab.dao.mapper().pipelineDetails(batch, LabJson.write(lab.json, latest), "generated");
-            Map<String, Object> run = lab.dao.parseMap(row.get("run_state"));
+            lab.labDao.updateSessionAnalysis(batch, LabJson.write(lab.json, latest));
+            Map<String, Object> run = LabJson.parseMap(lab.json, row.get("run_state"));
             run.put("analyzedPairs", LabJson.integer(current.get("to")));
             run.put("analysisPhase", "ready_to_save");
             if (result != null) {
               addMetrics(run, lab.metrics(result));
             }
-            lab.dao.mapper().runState(user, LabJson.write(lab.json, run));
+            lab.labDao.insertRunState(user, LabJson.write(lab.json, run));
           });
       timing.mark("persist_draft");
       timing.success();
@@ -395,8 +395,8 @@ public class LabPipeline {
       validation.analysis(analysis, lab.sourceIds(fresh(user, batch, selected)));
       lab.tx.executeWithoutResult(
           s -> {
-            Map<String, Object> row = lab.dao.mapper().lockUser(user);
-            Map<String, Object> run = lab.dao.parseMap(row.get("run_state"));
+            Map<String, Object> row = lab.records.lockUser(user);
+            Map<String, Object> run = LabJson.parseMap(lab.json, row.get("run_state"));
             Map<String, Object> latest = details(user, batch);
             Map<String, Object> current = segment(latest, number);
             if ("saved".equals(LabJson.text(current.get("status")))) {
@@ -407,10 +407,10 @@ public class LabPipeline {
               throw LabException.conflict("구간 저장 순서 또는 초안이 변경되었습니다.");
             }
             validation.analysis(analysis, lab.sourceIds(fresh(user, batch, selected)));
-            Map<String, Object> old = lab.dao.profile(user);
+            Map<String, Object> old = lab.profiles.profile(user);
             Map<String, Object> merged = validation.merge(old, observations);
-            lab.dao.updateProfile(user, merged);
-            List<Map<String, Object>> currentTurns = lab.dao.mapper().turns(batch);
+            lab.profiles.updateProfile(user, merged);
+            List<Map<String, Object>> currentTurns = lab.labDao.selectAllSessionMessages(batch);
             Set<String> completedIds = new HashSet<>();
             LabJson.list(selected.get("sourceIds"))
                 .forEach(id -> completedIds.add(LabJson.text(id)));
@@ -454,7 +454,7 @@ public class LabPipeline {
             latest.put("changes", changes);
             latest.put("updatePolicyVersion", catalog.policyVersion());
             latest.put("maxWeights", caps);
-            if (lab.dao.mapper().incrementVersion(user, version) != 1) {
+            if (lab.labDao.updateProfileVersion(user, version) != 1) {
               throw LabException.conflict("프로필 저장 충돌");
             }
             run.put("savedPairs", LabJson.integer(current.get("to")));
@@ -462,11 +462,10 @@ public class LabPipeline {
             run.put("completedBatches", number);
             run.put("analysisPhase", number == 100 ? "completed" : "waiting");
             run.put("heartbeatAt", System.currentTimeMillis());
-            lab.dao
-                .mapper()
-                .pipelineDetails(
-                    batch, LabJson.write(lab.json, latest), number == 100 ? "saved" : "generated");
-            lab.dao.mapper().runState(user, LabJson.write(lab.json, run));
+            lab.labDao
+                .updateSessionAnalysis(
+                    batch, LabJson.write(lab.json, latest));
+            lab.labDao.insertRunState(user, LabJson.write(lab.json, run));
             lab.memory.retain(user, user, "owner");
           });
       timing.mark("merge_and_commit");

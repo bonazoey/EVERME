@@ -5,6 +5,8 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.example.everme.lab.entity.SessionMessages;
+import com.example.everme.lab.entity.Sessions;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,6 +26,15 @@ import com.example.everme.lab.prompt.LabPrompts;
 @Service
 @Profile("clone-lab")
 public class LabCloneService {
+  // 참여자 기본값과 접근 권한은 서비스에서 처리한다.
+  public Map<String, Object> start(Long ownerId, Sessions session, Long sourceSessionId) {
+    Long viewerId = session.getViewerId() == null ? ownerId : session.getViewerId();
+    return start(ownerId, viewerId, sourceSessionId);
+  }
+
+  public Map<String, Object> answer(Long ownerId, Long viewerId, SessionMessages message) {
+    return answer(ownerId, viewerId == null ? ownerId : viewerId, message.getSessionId(), message.getUserText());
+  }
   // ##### 필드 #####
   private static final Logger log = LoggerFactory.getLogger(LabCloneService.class);
   private final LabService lab;
@@ -55,17 +66,17 @@ public class LabCloneService {
   }
 
   public Map<String, Object> start(Long owner, Long actor, Long batch) {
-    lab.dao.requireUser(owner);
-    lab.dao.requireUser(actor);
-    if (batch != null) lab.dao.requireBatch(owner, batch);
-    Long session = lab.dao.mapper().nextId("sessions", "session_id");
+    lab.records.requireUser(owner);
+    lab.records.requireUser(actor);
+    if (batch != null) lab.records.requireBatch(owner, batch);
+    Long session = lab.records.nextId("sessions", "session_id");
     Map<String, Object> details = LabJson.object();
     details.put("version", 0);
     if (batch != null) details.put("batchId", batch.toString());
     lab.tx.executeWithoutResult(
         status -> {
-          lab.dao.mapper().lockUser(owner);
-          lab.dao.mapper().viewerSession(session, owner, actor, LabJson.write(lab.json, details));
+          lab.records.lockUser(owner);
+          lab.labDao.insertViewerSession(session, owner, actor, LabJson.write(lab.json, details));
         });
     return history(owner, actor);
   }
@@ -76,20 +87,20 @@ public class LabCloneService {
   }
 
   public Map<String, Object> history(Long owner, Long actor) {
-    lab.dao.requireUser(owner);
-    lab.dao.requireUser(actor);
-    Map<String, Object> selected = lab.dao.mapper().currentViewer(owner, actor);
+    lab.records.requireUser(owner);
+    lab.records.requireUser(actor);
+    Map<String, Object> selected = lab.labDao.selectCurrentViewerSession(owner, actor);
     Map<String, Object> result = LabJson.object();
     if (selected == null) return result;
     Long session = (Long) selected.get("session_id");
-    Map<String, Object> details = lab.dao.parseMap(selected.get("analysis"));
+    Map<String, Object> details = LabJson.parseMap(lab.json, selected.get("analysis"));
     result.put("sessionId", session.toString());
     result.put("actorUserId", actor.toString());
     result.put("version", LabJson.longValue(details.get("version")));
     result.put("batchId", details.get("batchId"));
     List<Object> messages = LabJson.childList(result, "messages");
-    for (Map<String, Object> turn : lab.dao.mapper().viewerTurns(owner, actor, session)) {
-      Map<String, Object> metadata = lab.dao.parseMap(turn.get("metadata"));
+    for (Map<String, Object> turn : lab.labDao.selectAllViewerMessages(owner, actor, session)) {
+      Map<String, Object> metadata = LabJson.parseMap(lab.json, turn.get("metadata"));
       Map<String, Object> message = LabJson.object();
       message.put("question", LabJson.text(metadata.get("user_text")));
       message.put("response", metadata.get("response"));
@@ -106,7 +117,7 @@ public class LabCloneService {
   public Map<String, Object> answer(Long user, Long actor, Long sessionId, String question) {
     Instant receivedAt = Instant.now();
     LabValidation.text(question, 4000, "질문");
-    Map<String, Object> row = lab.dao.requireUser(user);
+    Map<String, Object> row = lab.records.requireUser(user);
     Map<String, Object> context = history(user, actor);
     if (!sessionId.toString().equals(LabJson.text(context.get("sessionId"))))
       throw LabException.conflict("대화가 변경되었습니다. 현재 대화를 다시 불러오세요.");
@@ -314,16 +325,16 @@ public class LabCloneService {
     float[] vector = prepared;
     lab.tx.executeWithoutResult(
         transaction -> {
-          lab.dao.mapper().lockUser(user);
+          lab.records.lockUser(user);
           Map<String, Object> now = history(user, actor);
           if (!sessionId.toString().equals(LabJson.text(now.get("sessionId")))
               || LabJson.longValue(now.get("version")) != version)
             throw LabException.conflict("대화가 변경되었습니다. 다시 질문해 주세요.");
-          Map<String, Object> selected = lab.dao.mapper().currentViewer(user, actor);
-          Map<String, Object> next = lab.dao.parseMap(selected.get("analysis"));
+          Map<String, Object> selected = lab.labDao.selectCurrentViewerSession(user, actor);
+          Map<String, Object> next = LabJson.parseMap(lab.json, selected.get("analysis"));
           next.put("version", version + 1);
           lab.memory.turn(
-              lab.dao.mapper().nextId("session_messages", "id"),
+              lab.records.nextId("session_messages", "id"),
               user,
               actor,
               sessionId,
@@ -336,7 +347,7 @@ public class LabCloneService {
               answeredAt,
               false,
               result);
-          lab.dao.mapper().analysis(sessionId, LabJson.write(lab.json, next));
+          lab.labDao.updateSessionAnalysis(sessionId, LabJson.write(lab.json, next));
           lab.memory.retain(user, actor, "viewer");
         });
     lab.contexts.recorded(sessionId);

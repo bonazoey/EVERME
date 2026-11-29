@@ -7,6 +7,22 @@
         <setting name="jdbcTypeForNull" value="NULL" />
     </settings>
     <typeAliases>
-      
+        <package name="com.example.everme.lab.entity" />
     </typeAliases>
+    <mappers>
+        <mapper resource="mybatis/mapper/UsersMapper.xml" />
+        <mapper resource="mybatis/mapper/SessionsMapper.xml" />
+        <mapper resource="mybatis/mapper/SessionMessagesMapper.xml" />
+        <mapper resource="mybatis/mapper/ContextMapper.xml" />
+        <mapper resource="mybatis/mapper/ContextSummariesMapper.xml" />
+        <mapper resource="mybatis/mapper/VectorStoreMapper.xml" />
+        <mapper resource="mybatis/mapper/RunsMapper.xml" />
+        <mapper resource="mybatis/mapper/ProfileEmotionMapper.xml" />
+        <mapper resource="mybatis/mapper/ProfileValuesMapper.xml" />
+        <mapper resource="mybatis/mapper/ProfileInterestsMapper.xml" />
+        <mapper resource="mybatis/mapper/ProfileDecisionMapper.xml" />
+        <mapper resource="mybatis/mapper/ProfileHabitsMapper.xml" />
+        <mapper resource="mybatis/mapper/ProfileRelationsMapper.xml" />
+        <mapper resource="mybatis/mapper/ProfileExpressionMapper.xml" />
+    </mappers>
 </configuration>

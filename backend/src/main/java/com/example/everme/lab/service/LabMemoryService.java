@@ -1,6 +1,7 @@
 package com.example.everme.lab.service;
 
 import java.time.Instant;
+import com.example.everme.lab.common.LabVectors;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -56,7 +57,7 @@ public class LabMemoryService {
       Instant answered,
       boolean synthetic,
       Object response) {
-    Map<String, Object> selected = dao.mapper().lockSession(session);
+    Map<String, Object> selected = dao.selectSessionForUpdate(session);
     if (selected == null
         || !owner.equals(((Number) selected.get("owner_id")).longValue())
         || !actor.equals(((Number) selected.get("viewer_id")).longValue())
@@ -77,11 +78,10 @@ public class LabMemoryService {
     if (response != null) {
       meta.put("response", response);
     }
-    dao.mapper()
-        .context(
+    dao.insertSessionMessage(
             id,
             content(user, assistant),
-            vector == null ? null : LabDao.vector(vector),
+            vector == null ? null : LabVectors.format(vector),
             LabJson.write(json, meta),
             "owner".equals(type) ? "pending" : "saved");
   }
@@ -103,7 +103,7 @@ public class LabMemoryService {
           item.put("user_text", turn.get("user_text").toString());
           evidence.add(item);
         }
-        dao.mapper().contextStatus(Long.valueOf(id), "saved");
+        dao.updateMessageStatus(Long.valueOf(id), "saved");
       }
     }
   }
@@ -111,11 +111,11 @@ public class LabMemoryService {
   /** 호출자는 사용자 잠금 안의 짧은 트랜잭션을 유지한다. 외부 모델 호출은 하지 않는다. */
   public void retain(Long owner, Long actor, String type) {
     if (!"owner".equals(type)) return;
-    for (Map<String, Object> row : dao.mapper().overflow(owner, actor, type)) {
+    for (Map<String, Object> row : dao.selectAllOverflowMessages(owner)) {
       Long id = ((Number) row.get("id")).longValue();
-      if (!dao.mapper().archiveReady(id)) continue;
-      dao.mapper().archive(id);
-      dao.mapper().contextStatus(id, "archived");
+      if (!dao.selectArchiveReady(id)) continue;
+      dao.insertArchivedMemory(id);
+      dao.updateMessageStatus(id, "archived");
     }
   }
 }

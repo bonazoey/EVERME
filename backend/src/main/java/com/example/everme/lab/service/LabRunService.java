@@ -1,6 +1,8 @@
 package com.example.everme.lab.service;
 
 import java.util.Map;
+import com.example.everme.lab.entity.Sessions;
+import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -18,6 +20,9 @@ import jakarta.annotation.PreDestroy;
 @Service
 @Profile("clone-lab")
 public class LabRunService {
+  public Map<String, Object> start(Long ownerId, Sessions session) {
+    return start(ownerId, session.getTopic(), false);
+  }
   // ##### 필드 #####
   private final LabService lab;
   private final LabPipeline pipeline;
@@ -32,11 +37,11 @@ public class LabRunService {
 
   // ##### 서버 재시작 후 실행 상태를 복구하는 메소드 #####
   public void recoverInterrupted() {
-    for (Long user : lab.dao.mapper().interruptedUsers()) {
+    for (Long user : lab.labDao.selectAllInterruptedUsers()) {
       lab.tx.executeWithoutResult(
           s -> {
-            Map<String, Object> row = lab.dao.mapper().lockUser(user);
-            Map<String, Object> state = lab.dao.parseMap(row.get("run_state"));
+            Map<String, Object> row = lab.records.lockUser(user);
+            Map<String, Object> state = LabJson.parseMap(lab.json, row.get("run_state"));
             if (LabPipeline.MODE.equals(LabJson.text(state.get("mode")))
                 && state.containsKey("activeSince")) {
               state.put(
@@ -50,14 +55,14 @@ public class LabRunService {
             }
             state.put("status", "paused");
             state.put("error", "서버가 재시작되었습니다. 재개하면 현재 배치부터 이어집니다.");
-            lab.dao.mapper().runState(user, LabJson.write(lab.json, state));
+            lab.labDao.insertRunState(user, LabJson.write(lab.json, state));
           });
     }
   }
 
   // ##### 자동 실행 상태를 조회하는 메소드 #####
   public Map<String, Object> state(Long user) {
-    Map<String, Object> state = lab.dao.parseMap(lab.dao.requireUser(user).get("run_state"));
+    Map<String, Object> state = LabJson.parseMap(lab.json, lab.records.requireUser(user).get("run_state"));
     if (LabPipeline.MODE.equals(LabJson.text(state.get("mode")))
         && state.containsKey("activeSince")) {
       state.put(
@@ -76,11 +81,11 @@ public class LabRunService {
     }
     lab.tx.executeWithoutResult(
         s -> {
-          Map<String, Object> row = lab.dao.mapper().lockUser(user);
+          Map<String, Object> row = lab.records.lockUser(user);
           if (row == null) {
             throw new LabException(404, "테스트 사용자를 찾을 수 없습니다.");
           }
-          Map<String, Object> old = lab.dao.parseMap(row.get("run_state"));
+          Map<String, Object> old = LabJson.parseMap(lab.json, row.get("run_state"));
           String oldStatus = LabJson.text(old.get("status"));
           Map<String, Object> state;
           if (Set.of("running", "stopping").contains(oldStatus)) {
@@ -96,8 +101,8 @@ public class LabRunService {
               throw LabException.conflict("이전 실행을 먼저 재개해 주세요. 새 실험은 다른 테스트 사용자를 만드세요.");
             }
             LabValidation.text(topic, 1000, "주제");
-            state = lab.object();
-            state.put("runId", lab.dao.mapper().nextId("runs", "run_id").toString());
+            state = new LinkedHashMap<>();
+            state.put("runId", lab.records.nextId("runs", "run_id").toString());
             state.put("topic", topic);
             state.put("targetPairs", 1000);
             state.put("mode", LabPipeline.MODE);
@@ -111,13 +116,13 @@ public class LabRunService {
             state.put("llmElapsedMs", 0);
             state.put("cachedTokens", 0);
             state.put("retryCount", 0);
-            Long batch = lab.dao.mapper().nextId("sessions", "session_id");
+            Long batch = lab.records.nextId("sessions", "session_id");
             state.put("batchId", batch.toString());
-            lab.dao.mapper().createBatch(batch, user, topic, lab.dao.mapper().nextSequence(user));
-            Map<String, Object> details = lab.object();
+            lab.labDao.insertOwnerSession(batch, user, topic);
+            Map<String, Object> details = new LinkedHashMap<>();
             details.put("segments", LabJson.array());
             details.put("processedSourceIds", LabJson.array());
-            lab.dao.mapper().pipelineDetails(batch, LabJson.write(lab.json, details), "generated");
+            lab.labDao.updateSessionAnalysis(batch, LabJson.write(lab.json, details));
             state.put("completedBatches", 0);
             state.put("inputTokens", 0);
             state.put("outputTokens", 0);
@@ -129,7 +134,7 @@ public class LabRunService {
           }
           state.put("status", "running");
           state.put("error", null);
-          lab.dao.mapper().runState(user, LabJson.write(lab.json, state));
+          lab.labDao.insertRunState(user, LabJson.write(lab.json, state));
         });
     active.add(user);
     executor.submit(() -> execute(user));
@@ -140,15 +145,15 @@ public class LabRunService {
   public Map<String, Object> stop(Long user) {
     lab.tx.executeWithoutResult(
         s -> {
-          Map<String, Object> row = lab.dao.mapper().lockUser(user);
+          Map<String, Object> row = lab.records.lockUser(user);
           if (row == null) {
             throw new LabException(404, "사용자를 찾을 수 없습니다.");
           }
-          Map<String, Object> state = lab.dao.parseMap(row.get("run_state"));
+          Map<String, Object> state = LabJson.parseMap(lab.json, row.get("run_state"));
           if ("running".equals(LabJson.text(state.get("status")))) {
             state.put("status", "stopping");
           }
-          lab.dao.mapper().runState(user, LabJson.write(lab.json, state));
+          lab.labDao.insertRunState(user, LabJson.write(lab.json, state));
         });
     return state(user);
   }

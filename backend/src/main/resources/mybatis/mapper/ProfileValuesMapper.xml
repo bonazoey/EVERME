@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.everme.lab.dao.LabDao">
+  <insert id="insertProfileValuesRow">
+    INSERT INTO clone_lab.profile_values(user_id) VALUES(#{userId})
+  </insert>
+
+  <select id="selectProfileValuesRow" resultType="string">
+    SELECT (to_jsonb(p)-'user_id'-'id')::text FROM clone_lab.profile_values p WHERE user_id=#{userId}
+  </select>
+
+  <update id="updateProfileValuesRow">
+    UPDATE clone_lab.profile_values SET
+    <foreach collection="scores" index="column" item="score" separator=",">
+      ${column}=#{score}
+    </foreach>, metadata=CAST(#{metadata} AS jsonb) WHERE user_id=#{userId}
+  </update>
+</mapper>

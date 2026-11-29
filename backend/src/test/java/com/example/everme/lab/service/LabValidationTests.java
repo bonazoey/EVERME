@@ -1,6 +1,7 @@
 package com.example.everme.lab.service;
 
 import static org.junit.jupiter.api.Assertions.*;
+import com.example.everme.lab.common.LabSqlIdentifiers;
 
 import java.util.*;
 
@@ -10,7 +11,7 @@ import com.example.everme.lab.ai.LabCloneTools;
 import com.example.everme.lab.ai.LabSchemas;
 import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
-import com.example.everme.lab.dao.LabMapper;
+import com.example.everme.lab.dao.LabDao;
 import com.fasterxml.jackson.databind.*;
 
 class LabValidationTests {
@@ -249,6 +250,6 @@ class LabValidationTests {
   void refusesProfileIdentifierInjection() {
     assertThrows(
         IllegalArgumentException.class,
-        () -> LabMapper.profileTable("emotion; DROP TABLE accounts"));
+        () -> LabSqlIdentifiers.profileTable("emotion; DROP TABLE accounts"));
   }
 }
