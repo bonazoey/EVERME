@@ -15,17 +15,16 @@ import com.example.everme.lab.common.LabSqlIdentifiers;
 
 class LabUserServiceTests {
   private final LabDao dao = mock(LabDao.class);
-  private final LabUserService service = new LabUserService(dao);
+  private final LabUserService service = new LabUserService(dao, null, null, null, null, null, null);
 
   @Test
-  void combinesRunWithoutMutatingDatabaseRow() {
+  void queriesUserWithoutAddingRunState() {
     Map<String, Object> row = Map.of("id", 1L);
     when(dao.selectUser(1L)).thenReturn(row);
-    assertEquals("{}", service.requireUser(1L).get("run_state"));
+    assertNull(service.requireUser(1L).get("run_state"));
     assertNull(row.get("run_state"));
     when(dao.selectUserForUpdate(1L)).thenReturn(row);
-    when(dao.selectLatestRun(1L)).thenReturn("{\"status\":\"running\"}");
-    assertEquals("{\"status\":\"running\"}", service.lockUser(1L).get("run_state"));
+    assertEquals(row, service.lockUser(1L));
   }
 
   @Test

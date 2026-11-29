@@ -15,10 +15,11 @@ import org.springframework.stereotype.Component;
 
 import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
-import com.example.everme.lab.service.LabCatalog;
-import com.example.everme.lab.service.LabRetrievalService;
-import com.example.everme.lab.service.LabService;
-import com.example.everme.lab.service.LabValidation;
+import com.example.everme.lab.support.LabCatalog;
+import com.example.everme.lab.service.LabMemoryService;
+import com.example.everme.lab.service.LabProfileService;
+
+import com.example.everme.lab.support.LabValidation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** Tool callbacks capture the server-selected owner; tool input cannot change that owner. */
@@ -28,15 +29,15 @@ public class LabCloneTools {
   // ##### 필드 #####
   // 도구 스키마·인자·결과는 단순 JSON이라 Spring 설정 없이 고정 ObjectMapper로 변환한다.
   private static final ObjectMapper TOOL_JSON = new ObjectMapper();
-  private final LabService lab;
+  private final LabProfileService profiles;
   private final LabCatalog catalog;
   private final LabSchemas schemas;
-  private final LabRetrievalService retrieval;
+  private final LabMemoryService retrieval;
 
   // ##### 생성자 #####
   public LabCloneTools(
-      LabService lab, LabCatalog catalog, LabSchemas schemas, LabRetrievalService retrieval) {
-    this.lab = lab;
+      LabProfileService profiles, LabCatalog catalog, LabSchemas schemas, LabMemoryService retrieval) {
+    this.profiles = profiles;
     this.catalog = catalog;
     this.schemas = schemas;
     this.retrieval = retrieval;
@@ -75,7 +76,7 @@ public class LabCloneTools {
     }
     List<Object> items = LabJson.array();
     // 과거 viewer 이력의 NULL 임베딩은 검색 시 현재 범위의 원문으로만 보완한다.
-    lab.prepareViewerHistory(owner, viewer, session);
+    retrieval.prepareViewerHistory(owner, viewer, session);
     for (Document document : retrieval.viewerHistory(owner, viewer, session, query)) {
       Map<String, Object> item = LabJson.object();
       item.put("id", "viewer:" + document.getId());
@@ -137,7 +138,7 @@ public class LabCloneTools {
     if (codes == null || codes.isEmpty() || codes.size() > 20) {
       throw LabException.invalid("관련 프로필 요소는 1~20개만 조회할 수 있습니다.");
     }
-    Map<String, Object> profile = LabJson.map(lab.profile(owner).get("elements"));
+    Map<String, Object> profile = LabJson.map(profiles.snapshot(owner).get("elements"));
     Map<String, Object> points = LabJson.object();
     for (String code : codes) {
       Map<String, Object> definition = catalog.element(code);

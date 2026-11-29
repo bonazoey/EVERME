@@ -182,7 +182,7 @@ LLM 요청·응답은 두 ChatClient에 등록한 Spring AI `SimpleLoggerAdvisor
 
 Clone Lab은 Spring AI 1.1.8을 사용한다. `LabAiConfiguration`에서 실험 전용 ChatModel·EmbeddingModel을 구성하고, 기존 이름을 유지한 `OpenAiLabClient`는 서비스와 Spring AI 사이의 파사드 역할만 수행한다. 생성·분석은 기본 `OpenAiChatModel`, 임베딩은 `OpenAiEmbeddingModel`, 클론 답변은 Responses 호환 `LabResponsesChatModel`을 사용한다. 현재 버전에는 기본 Responses ChatModel이 없어 어댑터를 두었으며, Spring Boot/Spring AI 버전은 올리지 않았다.
 
-기억 검색과 프로필 조회는 `LabCloneTools`의 Spring AI `ToolCallback`으로 실행한다. 소유자 ID는 서버에서 콜백에 고정한다. 검색 → 프로필의 허용 순서, 근거 검증, 추론 항목 재전송은 `LabCloneService`의 명시적 루프에서 유지하며 모델의 자동 도구 실행에 맡기지 않는다. 채팅 이력은 기존 DB에 보존하고, 별도 ChatMemory·VectorStore 테이블을 추가하지 않는다.
+기억 검색과 프로필 조회는 `LabCloneTools`의 Spring AI `ToolCallback`으로 실행한다. 소유자 ID는 서버에서 콜백에 고정한다. 검색 → 프로필의 허용 순서, 근거 검증, 추론 항목 재전송은 `LabCloneConversationService`의 명시적 루프에서 유지하며 모델의 자동 도구 실행에 맡기지 않는다. 채팅 이력은 기존 DB에 보존하고, 별도 ChatMemory·VectorStore 테이블을 추가하지 않는다.
 
 HTTP는 `LabAiTransport`의 Spring `RestClient` 인터셉터로 통합했다. 기존 일시 오류 재시도와 중단 대기를 유지하고 Spring AI 내부 재시도는 1회로 설정해 중복 재시도를 막는다. 모델·추론 강도·키·기본 URL의 기존 `LAB_*` 환경변수를 그대로 사용한다. 네이티브 텍스트 호출의 고정 지침은 첫 system 메시지에 두며 가변 원문과 요약은 다음 user 메시지에 둔다. 프로필 계산·10쌍 파이프라인·REST 경로·DB 구조는 유지한다.
 

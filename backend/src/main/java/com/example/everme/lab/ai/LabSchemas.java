@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.example.everme.lab.service.LabCatalog;
+import com.example.everme.lab.support.LabCatalog;
 
 /** Strict Responses JSON schemas. All object keys required; uncertainty is explicit null. */
 public class LabSchemas {

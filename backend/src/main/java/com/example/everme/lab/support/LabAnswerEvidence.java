@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.support;
 
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -11,19 +11,19 @@ import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
 
 /** 서버가 실제 제공한 자료만 출처로 인정하고 조회 여부와 인용 여부를 구분한다. */
-final class LabAnswerEvidence {
+public final class LabAnswerEvidence {
   private static final List<String> TYPES =
       List.of("CHAT_CONTEXT", "SUMMARY", "SESSION_RAG", "MEMORY", "PROFILE", "VIEWER_RAG");
   private final Map<String, Map<String, Object>> sources = new LinkedHashMap<>();
   private final Set<String> checked = new HashSet<>();
 
-  LabAnswerEvidence() {}
+  public LabAnswerEvidence() {}
 
-  void checked(String type) {
+  public void checked(String type) {
     checked.add(type);
   }
 
-  void add(String type, String id, Object details) {
+  public void add(String type, String id, Object details) {
     checked(type);
     Map<String, Object> source =
         LabJson.isMap(details) ? LabJson.copy(LabJson.map(details)) : LabJson.object();
@@ -33,7 +33,7 @@ final class LabAnswerEvidence {
   }
 
   // ##### 인용 ID·단계를 검증하고 화면용 출처 스냅샷을 만드는 메소드 #####
-  Map<String, Object> describe(Map<String, Object> answer) {
+  public Map<String, Object> describe(Map<String, Object> answer) {
     String stage = LabJson.text(answer.get("stage"));
     Set<String> used = new LinkedHashSet<>();
     Set<String> types = new HashSet<>();

@@ -1,28 +1,30 @@
 package com.example.everme.lab.service;
 
+import com.example.everme.lab.support.LabValidation;
+
+import com.example.everme.lab.ai.LabAi;
+import com.example.everme.lab.ai.LabSchemas;
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+import com.example.everme.lab.common.LabUsage;
+import com.example.everme.lab.common.LabRunPolicy;
+import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.prompt.LabPrompts;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import com.example.everme.lab.ai.LabAi;
-import com.example.everme.lab.ai.LabSchemas;
-import com.example.everme.lab.common.LabException;
-import com.example.everme.lab.common.LabJson;
-import com.example.everme.lab.dao.LabDao;
-import com.example.everme.lab.prompt.LabPrompts;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
 /** 최근 20쌍 문맥을 JDBC에 보존하고 20쌍 단위 요약을 최근 5개로 제한한다. */
 @Service
 @Profile("clone-lab")
 public class LabContextService {
-  // ##### 필드 #####
+  // 필드
   private final LabDao dao;
   private final LabUserService records;
   private final ChatMemory memory;
@@ -31,7 +33,7 @@ public class LabContextService {
   private final ObjectMapper json;
   private final TransactionTemplate tx;
 
-  // ##### 생성자 #####
+  // 생성자
   public LabContextService(
       LabDao dao,
       LabUserService records,
@@ -49,7 +51,7 @@ public class LabContextService {
     this.tx = tx;
   }
 
-  // ##### 다음 질문 전 완료 블록을 요약하고 최근 문맥을 읽는 메소드 #####
+  // 다음 질문 전 완료 블록을 요약하고 최근 문맥을 읽는 메소드
   public Map<String, Object> prepare(Long session) {
     refresh(session);
     Map<String, Object> input = LabJson.object();
@@ -84,7 +86,7 @@ public class LabContextService {
     return input;
   }
 
-  // ##### 저장 원문으로 JDBC 문맥을 동기화하는 메소드 #####
+  // 저장 원문으로 JDBC 문맥을 동기화하는 메소드
   public void recorded(Long session) {
     refresh(session);
   }
@@ -140,7 +142,7 @@ public class LabContextService {
                     summary);
             dao.deleteOldContextSummaries(session);
             write(session);
-            Object parsedRun = LabJson.parse(json, user.get("run_state"));
+            Object parsedRun = LabJson.parse(json, dao.selectLatestRun(owner));
             if (LabJson.isMap(parsedRun)) {
               Map<String, Object> run = LabJson.map(parsedRun);
               if (session.toString().equals(LabJson.text(run.get("batchId")))
@@ -150,7 +152,7 @@ public class LabContextService {
                 metrics.put("outputTokens", result.outputTokens());
                 metrics.put("cachedTokens", result.cachedTokens());
                 metrics.put("elapsedMs", result.elapsedMs());
-                LabPipeline.addMetrics(run, metrics);
+                LabUsage.accumulate(run, metrics);
                 dao.insertRunState(owner, LabJson.write(json, run));
               }
             }

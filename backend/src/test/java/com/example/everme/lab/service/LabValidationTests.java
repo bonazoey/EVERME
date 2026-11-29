@@ -1,5 +1,8 @@
 package com.example.everme.lab.service;
 
+import com.example.everme.lab.support.LabCatalog;
+import com.example.everme.lab.support.LabValidation;
+
 import static org.junit.jupiter.api.Assertions.*;
 import com.example.everme.lab.common.LabSqlIdentifiers;
 
@@ -18,11 +21,13 @@ class LabValidationTests {
   private final ObjectMapper json = new ObjectMapper();
   private LabCatalog catalog;
   private LabValidation validation;
+  private LabProfileService profiles;
 
   @BeforeEach
   void setup() throws Exception {
     catalog = LabCatalog.load(json);
     validation = new LabValidation(catalog);
+    profiles = new LabProfileService(null, json, catalog, null);
   }
 
   private Map<String, Object> readMap(String text) {
@@ -164,7 +169,7 @@ class LabValidationTests {
             case 40 -> "40.95";
             default -> throw new AssertionError();
           };
-      Map<String, Object> merged = LabJson.map(validation.merge(old, observations).get(code));
+      Map<String, Object> merged = LabJson.map(profiles.merge(old, observations).get(code));
       assertEquals(expected, LabJson.text(merged.get("score")));
       assertEquals(cap, LabJson.integer(merged.get("weight")));
     }
@@ -177,7 +182,7 @@ class LabValidationTests {
     assertEquals(
         22,
         LabJson.integer(
-            LabJson.path(validation.merge(old, observations), "values.family", "weight")));
+            LabJson.path(profiles.merge(old, observations), "values.family", "weight")));
   }
 
   @Test
@@ -207,7 +212,7 @@ class LabValidationTests {
             """
 [{"code":"habits.exercise","score":80,"strength":1,"sourceIds":["a"],"reason":"actual practice"}]
 """);
-    Map<String, Object> merged = validation.merge(old, observations);
+    Map<String, Object> merged = profiles.merge(old, observations);
     assertEquals(40, LabJson.integer(LabJson.path(merged, "habits.exercise", "score")));
     assertNull(LabJson.path(merged, "values.family", "score"));
     assertTrue(LabJson.map(merged.get("values.family")).containsKey("score"));
@@ -221,7 +226,7 @@ class LabValidationTests {
         readList(
             "[{\"code\":\"habits.plan_execution\",\"score\":60,\"strength\":2,\"sourceIds\":[\"a\"],\"reason\":\"new"
                 + " evidence\"}]");
-    Map<String, Object> merged = validation.merge(old, observations);
+    Map<String, Object> merged = profiles.merge(old, observations);
     assertEquals("41.82", LabJson.text(LabJson.path(merged, "habits.plan_execution", "score")));
     assertEquals(20, LabJson.integer(LabJson.path(merged, "habits.plan_execution", "weight")));
   }
@@ -236,14 +241,14 @@ class LabValidationTests {
     assertEquals(
         "42.73",
         LabJson.text(
-            LabJson.path(validation.merge(old, observations), "habits.plan_execution", "score")));
+            LabJson.path(profiles.merge(old, observations), "habits.plan_execution", "score")));
     Map<String, Object> previous = LabJson.child(old, "habits.plan_execution");
     previous.put("score", null);
     previous.put("weight", 200);
     assertEquals(
         3,
         LabJson.integer(
-            LabJson.path(validation.merge(old, observations), "habits.plan_execution", "weight")));
+            LabJson.path(profiles.merge(old, observations), "habits.plan_execution", "weight")));
   }
 
   @Test

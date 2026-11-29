@@ -12,7 +12,7 @@ import com.example.everme.lab.common.LabException;
 
 import lombok.extern.slf4j.Slf4j;
 
-@RestControllerAdvice(basePackageClasses = LabController.class)
+@RestControllerAdvice(basePackageClasses = LabUserController.class)
 @Profile("clone-lab")
 @Slf4j
 public class LabErrorHandler {

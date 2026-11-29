@@ -1,25 +1,22 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.support;
 
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
-
-import com.example.everme.lab.common.LabException;
-import com.example.everme.lab.common.LabJson;
 
 @Component
 @Profile("clone-lab")
 public class LabValidation {
-  // ##### 필드 #####
+  // 필드
   private final LabCatalog catalog;
 
-  // ##### 생성자 #####
+  // 생성자
   public LabValidation(LabCatalog catalog) {
     this.catalog = catalog;
   }
@@ -109,38 +106,5 @@ public class LabValidation {
   }
 
   /** Deterministic server-side accumulation, with per-element caps. */
-  public Map<String, Object> merge(Map<String, Object> old, List<Object> observations) {
-    Map<String, Object> next = LabJson.copy(old);
-    HashSet<String> seen = new HashSet<String>();
-    for (Object observationValue : observations) {
-      Map<String, Object> observation = LabJson.map(observationValue);
-      String code = LabJson.text(observation.get("code"));
-      int cap = catalog.maxWeight(code);
-      if (!seen.add(code)) {
-        throw LabException.invalid("Duplicate merge element");
-      }
-      Map<String, Object> previous = LabJson.map(old.get(code));
-      // 기존 점수가 명시적으로 null이면 "미관찰". score 키 자체가 없으면 기존처럼 검증 오류가 난다.
-      boolean unobserved = previous.containsKey("score") && previous.get("score") == null;
-      int weight = unobserved ? 0 : Math.min(LabJson.integer(previous.get("weight")), cap);
-      int addition = LabJson.integer(observation.get("strength"));
-      if (addition < 1 || addition > 3) {
-        throw LabException.invalid("Invalid evidence strength");
-      }
-      int total = Math.addExact(weight, addition);
-      BigDecimal observed = score(observation.get("score"));
-      BigDecimal numerator =
-          unobserved
-              ? observed.multiply(BigDecimal.valueOf(addition))
-              : score(previous.get("score"))
-                  .multiply(BigDecimal.valueOf(weight))
-                  .add(observed.multiply(BigDecimal.valueOf(addition)));
-      Map<String, Object> point = LabJson.child(next, code);
-      point.put("score", numerator.divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP));
-      point.put("weight", Math.min(total, cap));
-      point.put("sourceIds", LabJson.copy(observation.get("sourceIds")));
-      point.put("reason", LabJson.text(observation.get("reason")));
-    }
-    return next;
-  }
+
 }

@@ -1,5 +1,7 @@
 package com.example.everme.lab.service;
 
+import com.example.everme.lab.support.LabAnswerEvidence;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 

@@ -24,7 +24,7 @@ class LabContextRetentionTests {
   private final LabDao mapper = mock(LabDao.class);
   private final ObjectMapper json = new ObjectMapper();
   private final LabDao dao = mapper;
-  private final LabMemoryService service = new LabMemoryService(dao, json);
+  private final LabMemoryService service = new LabMemoryService(null, null, dao, json, null, null, null);
   private final Long owner =
       ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
   private final Long id =
@@ -85,7 +85,7 @@ class LabContextRetentionTests {
   void retrievalUsesOnlyActiveCandidatesAndAcceptsNativeFilterSyntax() {
     PgVectorStore context = mock(PgVectorStore.class);
     PgVectorStore memory = mock(PgVectorStore.class);
-    LabRetrievalService retrieval = new LabRetrievalService(context, memory, dao);
+    LabMemoryService retrieval = new LabMemoryService(context, memory, dao, json, null, null, null);
     when(mapper.selectAllRecentOwnerMessages(owner)).thenReturn(List.of(Map.of("id", id)));
     when(context.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
     retrieval.context(

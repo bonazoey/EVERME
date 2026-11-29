@@ -1,28 +1,39 @@
 package com.example.everme.lab.service;
 
+import com.example.everme.lab.support.LabCatalog;
+import com.example.everme.lab.support.LabValidation;
+
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+import com.example.everme.lab.common.LabSqlIdentifiers;
+import com.example.everme.lab.dao.LabDao;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import org.springframework.stereotype.Service;
 import org.springframework.context.annotation.Profile;
-import com.example.everme.lab.dao.LabDao;
-import com.example.everme.lab.common.LabJson;
-import com.example.everme.lab.common.LabSqlIdentifiers;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 // 분야별 DB 행과 모델에서 사용하는 요소별 프로필 구조를 연결한다.
+// 분야별 프로필 조회·점수 누적 계산·갱신을 담당한다.
 @Service
 @Profile("clone-lab")
 public class LabProfileService {
   private final LabDao labDao;
   private final ObjectMapper json;
   private final LabCatalog catalog;
+  private final TransactionTemplate tx;
 
-  public LabProfileService(LabDao labDao, ObjectMapper json, LabCatalog catalog) {
+  public LabProfileService(LabDao labDao, ObjectMapper json, LabCatalog catalog, TransactionTemplate tx) {
     this.labDao = labDao;
     this.json = json;
     this.catalog = catalog;
+    this.tx = tx;
   }
 
   // 사용자 생성 시 허용된 분야 테이블에 초기 행을 만든다.
@@ -103,5 +114,58 @@ public class LabProfileService {
       case "expression" -> labDao.updateProfileExpressionRow(userId, scores, metadata);
       default -> throw new IllegalArgumentException("Unknown profile domain");
     }
+  }
+
+  // 사용자 버전과 분야별 프로필을 같은 잠금 범위에서 조회한다.
+  public Map<String, Object> snapshot(Long user) {
+    return tx.execute(
+        s -> {
+          Map<String, Object> row = labDao.selectUserForUpdate(user);
+          if (row == null) {
+            throw new LabException(404, "테스트 사용자를 찾을 수 없습니다.");
+          }
+          Map<String, Object> r = new LinkedHashMap<>();
+          r.put("userId", user.toString());
+          r.put("name", row.get("name").toString());
+          r.put("version", ((Number) row.get("profile_version")).longValue());
+          r.put("elements", profile(user));
+          return r;
+        });
+  }
+
+  // 요소별 상한을 적용한 가중 평균으로 다음 프로필 값을 계산한다.
+  public Map<String, Object> merge(Map<String, Object> old, List<Object> observations) {
+    Map<String, Object> next = LabJson.copy(old);
+    HashSet<String> seen = new HashSet<String>();
+    for (Object observationValue : observations) {
+      Map<String, Object> observation = LabJson.map(observationValue);
+      String code = LabJson.text(observation.get("code"));
+      int cap = catalog.maxWeight(code);
+      if (!seen.add(code)) {
+        throw LabException.invalid("Duplicate merge element");
+      }
+      Map<String, Object> previous = LabJson.map(old.get(code));
+      // 기존 점수가 명시적으로 null이면 "미관찰". score 키 자체가 없으면 기존처럼 검증 오류가 난다.
+      boolean unobserved = previous.containsKey("score") && previous.get("score") == null;
+      int weight = unobserved ? 0 : Math.min(LabJson.integer(previous.get("weight")), cap);
+      int addition = LabJson.integer(observation.get("strength"));
+      if (addition < 1 || addition > 3) {
+        throw LabException.invalid("Invalid evidence strength");
+      }
+      int total = Math.addExact(weight, addition);
+      BigDecimal observed = LabValidation.score(observation.get("score"));
+      BigDecimal numerator =
+          unobserved
+              ? observed.multiply(BigDecimal.valueOf(addition))
+              : LabValidation.score(previous.get("score"))
+                  .multiply(BigDecimal.valueOf(weight))
+                  .add(observed.multiply(BigDecimal.valueOf(addition)));
+      Map<String, Object> point = LabJson.child(next, code);
+      point.put("score", numerator.divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP));
+      point.put("weight", Math.min(total, cap));
+      point.put("sourceIds", LabJson.copy(observation.get("sourceIds")));
+      point.put("reason", LabJson.text(observation.get("reason")));
+    }
+    return next;
   }
 }

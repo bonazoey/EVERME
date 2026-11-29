@@ -1,5 +1,9 @@
 package com.example.everme.lab.service;
 
+import com.example.everme.lab.support.LabPipeline;
+import com.example.everme.lab.support.LabMessageWriter;
+import com.example.everme.lab.support.LabCatalog;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -63,10 +67,18 @@ class LabIntegrationTests {
   }
 
   // ##### 필드 #####
-  private final LabService lab;
-  private final LabCloneService clone;
+  private final LabUserService users;
+  private final LabOwnerConversationService conversations;
+  private final LabAnalysisService analysisService;
+  private final LabProfileService profiles;
+  private final LabExperimentService experiments;
+  private final com.example.everme.lab.dao.LabDao labDao;
+  private final org.springframework.transaction.support.TransactionTemplate tx;
+  private final LabCloneConversationService clone;
   private final LabRunService runs;
   private final LabPipeline pipeline;
+  private final LabContextService contexts;
+  private final LabMessageWriter messages;
   private final LabCloneTools cloneTools;
   private final ObjectMapper json;
   private final LabCatalog catalog;
@@ -78,19 +90,27 @@ class LabIntegrationTests {
   // ##### 생성자 #####
   // @TestConstructor(autowireMode = ALL)로 Spring이 생성자 파라미터를 Bean으로 채운다.
   LabIntegrationTests(
-      LabService lab,
-      LabCloneService clone,
+      LabUserService users, LabOwnerConversationService conversations, LabAnalysisService analysisService, LabProfileService profiles, LabExperimentService experiments, com.example.everme.lab.dao.LabDao labDao, org.springframework.transaction.support.TransactionTemplate tx,
+      LabCloneConversationService clone,
       LabRunService runs,
-      LabPipeline pipeline,
+      LabPipeline pipeline, LabContextService contexts, LabMessageWriter messages,
       LabCloneTools cloneTools,
       ObjectMapper json,
       LabCatalog catalog,
       JdbcTemplate jdbc,
       MockMvc mvc) {
-    this.lab = lab;
+    this.users = users;
+    this.conversations = conversations;
+    this.analysisService = analysisService;
+    this.profiles = profiles;
+    this.experiments = experiments;
+    this.labDao = labDao;
+    this.tx = tx;
     this.clone = clone;
     this.runs = runs;
     this.pipeline = pipeline;
+    this.contexts = contexts;
+    this.messages = messages;
     this.cloneTools = cloneTools;
     this.json = json;
     this.catalog = catalog;
@@ -177,7 +197,7 @@ class LabIntegrationTests {
   void fixtureTurn(Long user, Long batch, int ordinal, String userText, String assistant) {
     float[] vector = new float[1536];
     vector[0] = 1;
-    lab.memory.turn(
+    messages.turn(
         ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE),
         user,
         user,
@@ -192,9 +212,9 @@ class LabIntegrationTests {
         false,
         null);
     Map<String, Object> details =
-        LabJson.parseMap(lab.json, lab.records.requireBatch(user, batch).get("analysis"));
+        LabJson.parseMap(json, users.requireBatch(user, batch).get("analysis"));
     details.put("turnCount", ordinal);
-    lab.labDao.updateSessionAnalysis(batch, LabJson.write(json, details));
+    labDao.updateSessionAnalysis(batch, LabJson.write(json, details));
   }
 
   // ----- 테스트 도우미: 결과 Map·List를 JsonNode처럼 읽기 전용으로 탐색한다 -----
@@ -310,14 +330,14 @@ class LabIntegrationTests {
   void slidingContextKeepsTwentyPairsAndLogicallyRemovesOnlyTheOldestPair() {
     Long user = user(), session = generated(user, "sliding context");
     for (int i = 11; i <= 20; i++) fixtureTurn(user, session, i, "user " + i, "reply " + i);
-    lab.contexts.recorded(session);
+    contexts.recorded(session);
     List<Map<String, Object>> before =
         jdbc.queryForList(
             "SELECT id FROM clone_lab.context WHERE conversation_id=? AND is_active ORDER BY id",
             session.toString());
     fixtureTurn(user, session, 21, "user 21", "reply 21");
-    lab.contexts.recorded(session);
-    JsonView input = view(lab.contexts.prepare(session));
+    contexts.recorded(session);
+    JsonView input = view(contexts.prepare(session));
     assertEquals(40, input.path("recent").size());
     assertEquals(0, input.path("summaries").size());
     assertEquals(
@@ -343,19 +363,19 @@ class LabIntegrationTests {
             .filter(before::contains)
             .count());
     for (int i = 22; i <= 41; i++) fixtureTurn(user, session, i, "user " + i, "reply " + i);
-    lab.contexts.recorded(session);
-    input = view(lab.contexts.prepare(session));
+    contexts.recorded(session);
+    input = view(contexts.prepare(session));
     assertEquals(40, input.path("recent").size());
     assertEquals("user 22", input.path("recent").get(0).path("content").asText());
     assertEquals(1, input.path("summaries").size());
-    assertEquals(41, lab.labDao.selectAllSessionMessages(session).size());
+    assertEquals(41, labDao.selectAllSessionMessages(session).size());
     assertEquals(
         42,
         jdbc.queryForObject(
             "SELECT count(*) FROM clone_lab.context WHERE conversation_id=?",
             Integer.class,
             session.toString()));
-    view(lab.contexts.prepare(session));
+    view(contexts.prepare(session));
     assertEquals(
         42,
         jdbc.queryForObject(
@@ -367,17 +387,17 @@ class LabIntegrationTests {
   @Test
   void contextWindowAndFiveSummariesKeepPermanentHistoryAndSurviveRepositoryRecreation() {
     Long user = user(), batch = generated(user, "summary blocks");
-    lab.tx.executeWithoutResult(
+    tx.executeWithoutResult(
         t -> {
           for (int i = 11; i <= 121; i++) fixtureTurn(user, batch, i, "사용자 원문 " + i, "공감 " + i);
         });
-    lab.contexts.recorded(batch);
-    assertEquals(121, lab.labDao.selectAllSessionMessages(batch).size());
-    List<Map<String, Object>> summaries = lab.labDao.selectAllContextSummaries(batch);
+    contexts.recorded(batch);
+    assertEquals(121, labDao.selectAllSessionMessages(batch).size());
+    List<Map<String, Object>> summaries = labDao.selectAllContextSummaries(batch);
     assertEquals(5, summaries.size());
     assertEquals(1, ((Number) summaries.getFirst().get("segment_no")).intValue());
     assertEquals(5, ((Number) summaries.getLast().get("segment_no")).intValue());
-    JsonView input = view(lab.contexts.prepare(batch));
+    JsonView input = view(contexts.prepare(batch));
     assertEquals(5, input.path("summaries").size());
     assertEquals(40, input.path("recent").size());
     assertEquals("사용자 원문 102", input.path("recent").get(0).path("content").asText());
@@ -399,12 +419,12 @@ class LabIntegrationTests {
   @Test
   void sixthSummaryFailureKeepsExistingFiveAndCurrentContextUntilRetry() {
     Long user = user(), batch = generated(user, "summary retry");
-    lab.tx.executeWithoutResult(
+    tx.executeWithoutResult(
         t -> {
           for (int i = 11; i <= 139; i++) fixtureTurn(user, batch, i, "원문 " + i, "응답 " + i);
         });
-    lab.contexts.recorded(batch);
-    assertEquals(5, lab.labDao.selectAllContextSummaries(batch).size());
+    contexts.recorded(batch);
+    assertEquals(5, labDao.selectAllContextSummaries(batch).size());
     List<Map<String, Object>> before =
         jdbc.queryForList(
             "SELECT content,type,timestamp FROM clone_lab.context WHERE conversation_id=? ORDER BY"
@@ -413,10 +433,10 @@ class LabIntegrationTests {
     when(ai.structured(eq("summary"), eq(LabPrompts.CONTEXT_SUMMARY), anyMap(), anyMap()))
         .thenThrow(new LabException(502, "summary unavailable"));
     fixtureTurn(user, batch, 140, "user 140", "reply 140");
-    assertThrows(LabException.class, () -> view(lab.contexts.prepare(batch)));
-    assertEquals(5, lab.labDao.selectAllContextSummaries(batch).size());
+    assertThrows(LabException.class, () -> view(contexts.prepare(batch)));
+    assertEquals(5, labDao.selectAllContextSummaries(batch).size());
     assertEquals(
-        1, ((Number) lab.labDao.selectAllContextSummaries(batch).getFirst().get("segment_no")).intValue());
+        1, ((Number) labDao.selectAllContextSummaries(batch).getFirst().get("segment_no")).intValue());
     assertEquals(
         before,
         jdbc.queryForList(
@@ -424,12 +444,12 @@ class LabIntegrationTests {
                 + " timestamp",
             batch.toString()));
     fixture();
-    JsonView next = view(lab.contexts.prepare(batch));
+    JsonView next = view(contexts.prepare(batch));
     assertEquals(5, next.path("summaries").size());
     assertEquals(40, next.path("recent").size());
     assertEquals(
-        2, ((Number) lab.labDao.selectAllContextSummaries(batch).getFirst().get("segment_no")).intValue());
-    assertEquals(140, lab.labDao.selectAllSessionMessages(batch).size());
+        2, ((Number) labDao.selectAllContextSummaries(batch).getFirst().get("segment_no")).intValue());
+    assertEquals(140, labDao.selectAllSessionMessages(batch).size());
   }
 
   @Test
@@ -439,10 +459,10 @@ class LabIntegrationTests {
     assertThrows(
         LabException.class,
         () ->
-            lab.tx.executeWithoutResult(
+            tx.executeWithoutResult(
                 t ->
-                    lab.memory.turn(
-                        lab.records.nextId("session_messages", "id"),
+                    messages.turn(
+                        users.nextId("session_messages", "id"),
                         owner,
                         viewer,
                         batch,
@@ -455,15 +475,15 @@ class LabIntegrationTests {
                         Instant.now(),
                         false,
                         null)));
-    assertEquals(10, lab.labDao.selectAllSessionMessages(batch).size());
+    assertEquals(10, labDao.selectAllSessionMessages(batch).size());
   }
 
   Long user() {
-    return Long.valueOf(view(lab.createUser("통합 테스트", "운동하는 사람")).path("id").asText());
+    return Long.valueOf(view(users.createUser("통합 테스트", "운동하는 사람")).path("id").asText());
   }
 
   Long generated(Long user, String topic) {
-    return Long.valueOf(view(lab.generate(user, topic, false)).path("id").asText());
+    return Long.valueOf(view(conversations.generate(user, topic, false)).path("id").asText());
   }
 
   @Test
@@ -471,20 +491,20 @@ class LabIntegrationTests {
     Long user = user(),
         batch =
             generated(user, "retention " + ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE));
-    for (int i = 0; i < 10; i++) view(lab.append(user, batch));
-    assertEquals(110, lab.labDao.selectAllSessionMessages(batch).size()); // 미처리 원문은 100쌍을 넘어도 보존한다.
-    Map<String, Object> first = lab.labDao.selectAllSessionMessages(batch).getFirst();
+    for (int i = 0; i < 10; i++) view(conversations.append(user, batch));
+    assertEquals(110, labDao.selectAllSessionMessages(batch).size()); // 미처리 원문은 100쌍을 넘어도 보존한다.
+    Map<String, Object> first = labDao.selectAllSessionMessages(batch).getFirst();
     String firstId = first.get("id").toString();
-    JsonView meta = view(LabJson.parse(lab.json, first.get("metadata")));
+    JsonView meta = view(LabJson.parse(json, first.get("metadata")));
     assertTrue(
         Instant.parse(meta.path("user_received_at").asText())
                 .compareTo(Instant.parse(meta.path("assistant_received_at").asText()))
             <= 0);
     assertTrue(meta.path("synthetic").asBoolean());
-    view(lab.analyze(user, batch, false));
-    lab.save(user, batch, false);
-    assertEquals(110, lab.labDao.selectAllSessionMessages(batch).size());
-    assertEquals(100, lab.labDao.selectAllRecentOwnerMessages(user).size());
+    view(analysisService.analyze(user, batch, false));
+    analysisService.save(user, batch, false);
+    assertEquals(110, labDao.selectAllSessionMessages(batch).size());
+    assertEquals(100, labDao.selectAllRecentOwnerMessages(user).size());
     assertEquals(
         10,
         jdbc.queryForObject(
@@ -500,18 +520,18 @@ class LabIntegrationTests {
             Integer.class,
             firstId));
     assertEquals(
-        110, view(lab.batch(user, batch)).path("analysis").path("processedEvidence").size());
+        110, view(conversations.batch(user, batch)).path("analysis").path("processedEvidence").size());
     Long next = generated(user, "new topic");
-    JsonView profile = view(lab.profile(user)).path("elements").path("habits.exercise").deepCopy();
-    view(lab.analyze(user, next, false));
-    lab.save(user, next, false);
-    assertEquals(110, lab.labDao.selectAllSessionMessages(batch).size());
-    assertEquals(100, lab.labDao.selectAllRecentOwnerMessages(user).size());
+    JsonView profile = view(profiles.snapshot(user)).path("elements").path("habits.exercise").deepCopy();
+    view(analysisService.analyze(user, next, false));
+    analysisService.save(user, next, false);
+    assertEquals(110, labDao.selectAllSessionMessages(batch).size());
+    assertEquals(100, labDao.selectAllRecentOwnerMessages(user).size());
     assertTrue(
-        view(lab.profile(user)).path("elements").path("habits.exercise").path("weight").asInt()
+        view(profiles.snapshot(user)).path("elements").path("habits.exercise").path("weight").asInt()
             >= profile.path("weight").asInt());
     ArgumentCaptor<Map<String, Object>> inputs = mapCaptor();
-    view(lab.message(user, next, null, "현재 이야기"));
+    view(conversations.message(user, next, null, "현재 이야기"));
     verify(ai).structured(eq("answer"), anyString(), inputs.capture(), anyMap());
     assertEquals(20, view(inputs.getValue()).path("recent").size());
   }
@@ -519,8 +539,8 @@ class LabIntegrationTests {
   @Test
   void archiveFailureKeepsRawContextAndRollsBackProfile() {
     Long user = user(), batch = generated(user, "archive rollback");
-    for (int i = 0; i < 10; i++) view(lab.append(user, batch));
-    view(lab.analyze(user, batch, false));
+    for (int i = 0; i < 10; i++) view(conversations.append(user, batch));
+    view(analysisService.analyze(user, batch, false));
     String name = "archive_failure_" + user.toString().replace("-", "");
     jdbc.execute(
         "ALTER TABLE clone_lab.vector_store ADD CONSTRAINT "
@@ -529,15 +549,15 @@ class LabIntegrationTests {
             + user
             + "' OR metadata->>'record_type' IS DISTINCT FROM 'conversation_archive')");
     try {
-      assertThrows(Exception.class, () -> lab.save(user, batch, false));
-      assertEquals(110, lab.labDao.selectAllSessionMessages(batch).size());
-      assertEquals(0, view(lab.profile(user)).path("version").asInt());
-      assertTrue(lab.labDao.selectAllMemories(user).isEmpty());
+      assertThrows(Exception.class, () -> analysisService.save(user, batch, false));
+      assertEquals(110, labDao.selectAllSessionMessages(batch).size());
+      assertEquals(0, view(profiles.snapshot(user)).path("version").asInt());
+      assertTrue(labDao.selectAllMemories(user).isEmpty());
     } finally {
       jdbc.execute("ALTER TABLE clone_lab.vector_store DROP CONSTRAINT " + name);
     }
-    lab.save(user, batch, false);
-    assertEquals(110, lab.labDao.selectAllSessionMessages(batch).size());
+    analysisService.save(user, batch, false);
+    assertEquals(110, labDao.selectAllSessionMessages(batch).size());
   }
 
   @Test
@@ -546,8 +566,8 @@ class LabIntegrationTests {
         actor = user(),
         other = user(),
         batch = generated(owner, "private owner source");
-    view(lab.analyze(owner, batch, false));
-    lab.save(owner, batch, false);
+    view(analysisService.analyze(owner, batch, false));
+    analysisService.save(owner, batch, false);
     JsonView session = view(clone.start(owner, actor, null));
     JsonView otherSession = view(clone.start(owner, other, null));
     when(ai.respond(anyString(), anyList(), anyMap(), anyList()))
@@ -558,7 +578,7 @@ class LabIntegrationTests {
                     false,
                     List.of(
                         view(LabJson.read(
-                                lab.json,
+                                json,
                                 view(call.getArgument(1)).get(0).path("content").asText()))
                             .path("ownerSources")
                             .get(0)
@@ -574,8 +594,8 @@ class LabIntegrationTests {
                 clone.answer(
                     owner, other, Long.valueOf(session.path("sessionId").asText()), "다른 이용자 세션")));
     assertNotEquals(session.path("sessionId"), otherSession.path("sessionId"));
-    assertEquals(1, view(lab.profile(owner)).path("version").asInt());
-    assertEquals(10, lab.labDao.selectAllRecentOwnerMessages(owner).size());
+    assertEquals(1, view(profiles.snapshot(owner)).path("version").asInt());
+    assertEquals(10, labDao.selectAllRecentOwnerMessages(owner).size());
     assertEquals(
         1,
         jdbc.queryForObject(
@@ -588,15 +608,15 @@ class LabIntegrationTests {
   @Test
   void ownerAndActorFiltersApplyToBothVectorStores() {
     Long owner = user(), other = user(), batch = generated(owner, "owner vector source");
-    view(lab.analyze(owner, batch, false));
-    lab.save(owner, batch, false);
+    view(analysisService.analyze(owner, batch, false));
+    analysisService.save(owner, batch, false);
     Long otherBatch = generated(other, "other vector source");
-    view(lab.analyze(other, otherBatch, false));
-    lab.save(other, otherBatch, false);
-    Object retrieval = ReflectionTestUtils.getField(clone, "retrieval");
-    for (Document document : ((LabRetrievalService) retrieval).context(owner, null, "source"))
+    view(analysisService.analyze(other, otherBatch, false));
+    analysisService.save(other, otherBatch, false);
+    Object retrieval = ReflectionTestUtils.getField(clone, "memory");
+    for (Document document : ((LabMemoryService) retrieval).context(owner, null, "source"))
       assertEquals(owner.toString(), document.getMetadata().get("owner_id"));
-    List<Document> memories = ((LabRetrievalService) retrieval).memories(owner, "source");
+    List<Document> memories = ((LabMemoryService) retrieval).memories(owner, "source");
     assertTrue(memories.isEmpty()); // 최근 100쌍 이내이므로 장기 복사 전이다.
     for (Document document : memories) {
       assertEquals(owner.toString(), document.getMetadata().get("owner_id"));
@@ -607,18 +627,18 @@ class LabIntegrationTests {
   @Test
   void mergeUsesServerPolicyAndAuditsCapsWithoutInflatingExistingWeight() {
     Long user = user();
-    Map<String, Object> prior = view(lab.profile(user)).path("elements").map();
+    Map<String, Object> prior = view(profiles.snapshot(user)).path("elements").map();
     LabJson.child(prior, "habits.exercise").putAll(map("score", 40, "weight", 200));
     LabJson.child(prior, "values.family").putAll(map("score", 40, "weight", 20));
-    lab.tx.executeWithoutResult(s -> lab.profiles.updateProfile(user, prior));
+    tx.executeWithoutResult(s -> profiles.updateProfile(user, prior));
     Long batch = generated(user, "상한 검증");
-    view(lab.analyze(user, batch, false));
-    lab.save(user, batch, false);
-    JsonView profile = view(lab.profile(user)).path("elements");
+    view(analysisService.analyze(user, batch, false));
+    analysisService.save(user, batch, false);
+    JsonView profile = view(profiles.snapshot(user)).path("elements");
     assertEquals(46.67, profile.path("habits.exercise").path("score").asDouble());
     assertEquals(10, profile.path("habits.exercise").path("weight").asInt());
     assertEquals(20, profile.path("values.family").path("weight").asInt());
-    JsonView analysis = view(lab.batch(user, batch)).path("analysis");
+    JsonView analysis = view(conversations.batch(user, batch)).path("analysis");
     assertEquals("element-cap-v1", analysis.path("updatePolicyVersion").asText());
     assertEquals(10, analysis.path("maxWeights").path("habits.exercise").asInt());
     assertEquals(1, analysis.path("maxWeights").size());
@@ -628,67 +648,67 @@ class LabIntegrationTests {
   @Test
   void mergeNoLongerCallsLegacyModel() {
     Long user = user(), batch = generated(user, "server merge");
-    view(lab.analyze(user, batch, false));
+    view(analysisService.analyze(user, batch, false));
     when(ai.structured(eq("merge"), anyString(), anyMap(), anyMap()))
         .thenThrow(new AssertionError("Merge LLM must not be called"));
-    lab.save(user, batch, false);
-    assertEquals(1, view(lab.profile(user)).path("version").asInt());
+    analysisService.save(user, batch, false);
+    assertEquals(1, view(profiles.snapshot(user)).path("version").asInt());
     verify(ai, never()).structured(eq("merge"), anyString(), anyMap(), anyMap());
   }
 
   @Test
   void blankTopicIsInferredOnceAtTenPairsAndUsesOnlyFirstTen() {
     Long user = user();
-    JsonView first = view(lab.message(user, null, null, "첫 번째 이야기"));
+    JsonView first = view(conversations.message(user, null, null, "첫 번째 이야기"));
     Long batch = Long.valueOf(first.path("id").asText());
-    for (int i = 1; i < 9; i++) view(lab.message(user, batch, null, "이야기 " + i));
-    assertEquals("", view(lab.batch(user, batch)).path("topic").asText());
+    for (int i = 1; i < 9; i++) view(conversations.message(user, batch, null, "이야기 " + i));
+    assertEquals("", view(conversations.batch(user, batch)).path("topic").asText());
     verify(ai, never()).structured(eq("summary"), anyString(), anyMap(), anyMap());
-    JsonView tenth = view(lab.message(user, batch, null, "열 번째 이야기"));
+    JsonView tenth = view(conversations.message(user, batch, null, "열 번째 이야기"));
     assertEquals("운동과 일상 경험", tenth.path("topic").asText());
-    view(lab.message(user, batch, null, "열한 번째 다른 이야기"));
+    view(conversations.message(user, batch, null, "열한 번째 다른 이야기"));
     ArgumentCaptor<Map<String, Object>> inputs = mapCaptor();
     verify(ai).structured(eq("summary"), anyString(), inputs.capture(), anyMap());
     assertEquals(10, view(inputs.getValue()).path("turns").size());
     assertEquals("첫 번째 이야기", view(inputs.getValue()).path("turns").get(0).path("user").asText());
     assertFalse(view(inputs.getValue()).has("persona"));
-    assertEquals(0, view(lab.profile(user)).path("version").asInt());
-    assertEquals("generated", view(lab.batch(user, batch)).path("status").asText());
+    assertEquals(0, view(profiles.snapshot(user)).path("version").asInt());
+    assertEquals("generated", view(conversations.batch(user, batch)).path("status").asText());
   }
 
   @Test
   void blankGenerationInfersTopicButExplicitTopicIsPreserved() {
     Long user = user(), batch = generated(user, "");
-    assertEquals("운동과 일상 경험", view(lab.batch(user, batch)).path("topic").asText());
+    assertEquals("운동과 일상 경험", view(conversations.batch(user, batch)).path("topic").asText());
     Long explicit = generated(user, "명시한 주제");
-    assertEquals("명시한 주제", view(lab.batch(user, explicit)).path("topic").asText());
+    assertEquals("명시한 주제", view(conversations.batch(user, explicit)).path("topic").asText());
     verify(ai).structured(eq("summary"), anyString(), anyMap(), anyMap());
   }
 
   @Test
   void topicInferenceFailureDoesNotPartiallyAppendTenthPair() {
     Long user = user();
-    Long batch = Long.valueOf(view(lab.message(user, null, null, "시작")).path("id").asText());
-    for (int i = 1; i < 9; i++) view(lab.message(user, batch, null, "이야기 " + i));
+    Long batch = Long.valueOf(view(conversations.message(user, null, null, "시작")).path("id").asText());
+    for (int i = 1; i < 9; i++) view(conversations.message(user, batch, null, "이야기 " + i));
     doThrow(new LabException(502, "unavailable"))
         .when(ai)
         .structured(eq("summary"), anyString(), anyMap(), anyMap());
-    assertThrows(LabException.class, () -> view(lab.message(user, batch, null, "열 번째")));
-    assertEquals(9, view(lab.batch(user, batch)).path("turns").size());
-    assertEquals("", view(lab.batch(user, batch)).path("topic").asText());
+    assertThrows(LabException.class, () -> view(conversations.message(user, batch, null, "열 번째")));
+    assertEquals(9, view(conversations.batch(user, batch)).path("turns").size());
+    assertEquals("", view(conversations.batch(user, batch)).path("topic").asText());
   }
 
   @Test
   void previousConversationIsNotIncludedInCurrentSummaries() {
     Long user = user(), previous = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
-    lab.tx.executeWithoutResult(
+    tx.executeWithoutResult(
         status -> {
-          lab.labDao.insertOwnerSession(previous, user, "previous conversation");
+          labDao.insertOwnerSession(previous, user, "previous conversation");
           for (int i = 0; i < 33; i++)
             fixtureTurn(user, previous, i + 1, "previous experience " + i, "previous conversation");
         });
     Long current = generated(user, "previous conversation");
-    JsonView result = view(lab.analyze(user, current, false));
+    JsonView result = view(analysisService.analyze(user, current, false));
     assertEquals(0, result.path("analysis").path("windows").get(0).path("summaries").size());
     ArgumentCaptor<Map<String, Object>> requests = mapCaptor();
     verify(ai).structured(eq("analysis"), anyString(), requests.capture(), anyMap());
@@ -700,18 +720,18 @@ class LabIntegrationTests {
   @Test
   void summariesAreLimitedToFiveAndAllFortyThreePairsAreAnalyzed() {
     Long user = user(), previous = ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
-    lab.tx.executeWithoutResult(
+    tx.executeWithoutResult(
         status -> {
-          lab.labDao.insertOwnerSession(previous, user, "previous conversation");
+          labDao.insertOwnerSession(previous, user, "previous conversation");
           for (int i = 0; i < 70; i++)
             fixtureTurn(user, previous, i + 1, "older experience " + i, "previous conversation");
         });
     Long current = generated(user, "previous conversation");
-    view(lab.append(user, current));
-    view(lab.append(user, current));
-    view(lab.append(user, current));
-    for (int i = 0; i < 3; i++) view(lab.message(user, current, null, "typed experience " + i));
-    JsonView result = view(lab.analyze(user, current, false));
+    view(conversations.append(user, current));
+    view(conversations.append(user, current));
+    view(conversations.append(user, current));
+    for (int i = 0; i < 3; i++) view(conversations.message(user, current, null, "typed experience " + i));
+    JsonView result = view(analysisService.analyze(user, current, false));
     JsonView windows = result.path("analysis").path("windows");
     assertEquals(5, windows.size());
     int count = 0;
@@ -721,8 +741,8 @@ class LabIntegrationTests {
       count += window.path("sourceIds").size();
     }
     assertEquals(43, count);
-    lab.save(user, current, false);
-    assertEquals(1, view(lab.profile(user)).path("version").asInt());
+    analysisService.save(user, current, false);
+    assertEquals(1, view(profiles.snapshot(user)).path("version").asInt());
   }
 
   @Test
@@ -737,7 +757,7 @@ class LabIntegrationTests {
     assertEquals("여행 준비", request.path("topic").asText());
     assertFalse(request.has("catalog"));
     assertEquals(
-        view(LabJson.parse(lab.json, lab.records.requireUser(user).get("persona"))), request.path("persona"));
+        view(LabJson.parse(json, users.requireUser(user).get("persona"))), request.path("persona"));
     assertFalse(request.has("biography"));
     assertFalse(request.has("facts"));
     String prompt = prompts.getAllValues().getLast();
@@ -748,7 +768,7 @@ class LabIntegrationTests {
     ArgumentCaptor<Map<String, Object>> third = mapCaptor();
     verify(ai, times(3)).structured(eq("generation"), anyString(), third.capture(), anyMap());
     assertEquals(0, view(third.getAllValues().getLast()).path("recent").size());
-    view(lab.append(user, batch));
+    view(conversations.append(user, batch));
     ArgumentCaptor<Map<String, Object>> continued = mapCaptor();
     verify(ai, times(4)).structured(eq("generation"), anyString(), continued.capture(), anyMap());
     for (Map<String, Object> captured : continued.getAllValues().subList(3, 4)) {
@@ -761,70 +781,70 @@ class LabIntegrationTests {
   @Test
   void appendKeepsOriginalTurnsAndClearsUnsavedAnalysis() {
     Long user = user(), batch = generated(user, "추가 대화");
-    JsonView original = view(lab.batch(user, batch)).path("turns").deepCopy();
-    view(lab.analyze(user, batch, false));
-    JsonView result = view(lab.append(user, batch));
+    JsonView original = view(conversations.batch(user, batch)).path("turns").deepCopy();
+    view(analysisService.analyze(user, batch, false));
+    JsonView result = view(conversations.append(user, batch));
     assertEquals(batch.toString(), result.path("id").asText());
     assertEquals(20, result.path("turns").size());
     assertEquals("generated", result.path("status").asText());
     assertFalse(result.path("analysis").has("observations"));
-    assertEquals(0, view(lab.profile(user)).path("version").asInt());
+    assertEquals(0, view(profiles.snapshot(user)).path("version").asInt());
     for (int i = 0; i < 10; i++) assertEquals(original.get(i), result.path("turns").get(i));
     assertEquals(20, result.path("turns").get(19).path("ordinal").asInt());
-    view(lab.analyze(user, batch, false));
-    lab.save(user, batch, false);
-    assertEquals(1, view(lab.profile(user)).path("version").asInt());
+    view(analysisService.analyze(user, batch, false));
+    analysisService.save(user, batch, false);
+    assertEquals(1, view(profiles.snapshot(user)).path("version").asInt());
   }
 
   @Test
   void appendAfterSaveDoesNotApplyExistingEvidenceTwice() {
     Long user = user(), batch = generated(user, "저장 후 추가");
-    view(lab.analyze(user, batch, false));
-    lab.save(user, batch, false);
-    view(lab.append(user, batch));
-    assertEquals(1, view(lab.profile(user)).path("version").asInt());
+    view(analysisService.analyze(user, batch, false));
+    analysisService.save(user, batch, false);
+    view(conversations.append(user, batch));
+    assertEquals(1, view(profiles.snapshot(user)).path("version").asInt());
     assertEquals(
-        2, view(lab.profile(user)).path("elements").path("habits.exercise").path("weight").asInt());
-    view(lab.analyze(user, batch, false));
+        2, view(profiles.snapshot(user)).path("elements").path("habits.exercise").path("weight").asInt());
+    view(analysisService.analyze(user, batch, false));
     ArgumentCaptor<Map<String, Object>> inputs = mapCaptor();
     verify(ai, times(2)).structured(eq("analysis"), anyString(), inputs.capture(), anyMap());
     assertEquals(10, view(inputs.getAllValues().getLast()).path("sources").size());
-    lab.save(user, batch, false);
+    analysisService.save(user, batch, false);
     assertEquals(
-        4, view(lab.profile(user)).path("elements").path("habits.exercise").path("weight").asInt());
-    assertEquals(2, view(lab.profile(user)).path("version").asInt());
-    assertEquals(30, view(lab.append(user, batch)).path("turns").size());
+        4, view(profiles.snapshot(user)).path("elements").path("habits.exercise").path("weight").asInt());
+    assertEquals(2, view(profiles.snapshot(user)).path("version").asInt());
+    assertEquals(30, view(conversations.append(user, batch)).path("turns").size());
   }
 
   @Test
   void appendFailureLeavesOriginalBatchUntouched() {
     Long user = user(), other = user(), batch = generated(user, "실패 검증");
-    JsonView original = view(lab.batch(user, batch));
-    assertThrows(LabException.class, () -> view(lab.append(other, batch)));
+    JsonView original = view(conversations.batch(user, batch));
+    assertThrows(LabException.class, () -> view(conversations.append(other, batch)));
     doThrow(new LabException(502, "generation failed"))
         .when(ai)
         .structured(eq("generation"), anyString(), anyMap(), anyMap());
-    assertThrows(LabException.class, () -> view(lab.append(user, batch)));
-    assertEquals(original, view(lab.batch(user, batch)));
+    assertThrows(LabException.class, () -> view(conversations.append(user, batch)));
+    assertEquals(original, view(conversations.batch(user, batch)));
   }
 
   @Test
   void typedMessageStartsConversationAndIsAnAnalysisSource() {
     Long user = user();
     String content = "오늘 저녁에는 친구와 함께 운동했어요.\n기분이 좋았어요.";
-    JsonView result = view(lab.message(user, null, null, content));
+    JsonView result = view(conversations.message(user, null, null, content));
     Long batch = Long.valueOf(result.path("id").asText());
     assertEquals(1, result.path("turns").size());
     assertEquals(content, result.path("turns").get(0).path("user_text").asText());
     assertEquals("", result.path("topic").asText());
     assertFalse(result.path("turns").get(0).path("assistant_text").asText().isBlank());
-    assertEquals(0, view(lab.profile(user)).path("version").asInt());
+    assertEquals(0, view(profiles.snapshot(user)).path("version").asInt());
     ArgumentCaptor<Map<String, Object>> requests = mapCaptor();
     verify(ai).structured(eq("answer"), anyString(), requests.capture(), anyMap());
     assertEquals(content, view(requests.getValue()).path("content").asText());
     assertFalse(view(requests.getValue()).has("persona"));
     assertFalse(view(requests.getValue()).has("catalog"));
-    view(lab.analyze(user, batch, false));
+    view(analysisService.analyze(user, batch, false));
     ArgumentCaptor<Map<String, Object>> analysisInputs = mapCaptor();
     verify(ai).structured(eq("analysis"), anyString(), analysisInputs.capture(), anyMap());
     assertEquals(
@@ -834,34 +854,34 @@ class LabIntegrationTests {
   @Test
   void typedMessageAfterSaveAddsOnePairWithoutReapplyingOldEvidence() {
     Long user = user(), batch = generated(user, "직접 대화 이어가기");
-    view(lab.analyze(user, batch, false));
-    lab.save(user, batch, false);
-    JsonView result = view(lab.message(user, batch, "다른 입력 주제", "오늘은 실제로 5km를 달렸어요."));
+    view(analysisService.analyze(user, batch, false));
+    analysisService.save(user, batch, false);
+    JsonView result = view(conversations.message(user, batch, "다른 입력 주제", "오늘은 실제로 5km를 달렸어요."));
     assertEquals(11, result.path("turns").size());
     assertEquals(batch.toString(), result.path("id").asText());
     assertEquals("직접 대화 이어가기", result.path("topic").asText());
     assertEquals("generated", result.path("status").asText());
-    assertEquals(1, view(lab.profile(user)).path("version").asInt());
-    view(lab.analyze(user, batch, false));
+    assertEquals(1, view(profiles.snapshot(user)).path("version").asInt());
+    view(analysisService.analyze(user, batch, false));
     ArgumentCaptor<Map<String, Object>> inputs = mapCaptor();
     verify(ai, times(2)).structured(eq("analysis"), anyString(), inputs.capture(), anyMap());
     assertEquals(1, view(inputs.getAllValues().getLast()).path("sources").size());
-    lab.save(user, batch, false);
+    analysisService.save(user, batch, false);
     assertEquals(
-        4, view(lab.profile(user)).path("elements").path("habits.exercise").path("weight").asInt());
+        4, view(profiles.snapshot(user)).path("elements").path("habits.exercise").path("weight").asInt());
   }
 
   @Test
   void failedOrInvalidTypedMessageDoesNotChangeConversation() {
     Long user = user(), other = user(), batch = generated(user, "메시지 실패");
-    JsonView original = view(lab.batch(user, batch));
-    assertThrows(LabException.class, () -> view(lab.message(user, batch, null, "   ")));
-    assertThrows(LabException.class, () -> view(lab.message(other, batch, null, "다른 사용자")));
+    JsonView original = view(conversations.batch(user, batch));
+    assertThrows(LabException.class, () -> view(conversations.message(user, batch, null, "   ")));
+    assertThrows(LabException.class, () -> view(conversations.message(other, batch, null, "다른 사용자")));
     doThrow(new LabException(502, "AI unavailable"))
         .when(ai)
         .structured(eq("answer"), anyString(), anyMap(), anyMap());
-    assertThrows(LabException.class, () -> view(lab.message(user, batch, null, "이 메시지는 실패합니다.")));
-    assertEquals(original, view(lab.batch(user, batch)));
+    assertThrows(LabException.class, () -> view(conversations.message(user, batch, null, "이 메시지는 실패합니다.")));
+    assertEquals(original, view(conversations.batch(user, batch)));
   }
 
   @Test
@@ -869,32 +889,32 @@ class LabIntegrationTests {
     Long user = user(),
         batch = generated(user, "운동 " + ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE));
     assertTrue(
-        view(lab.profile(user)).path("elements").path("habits.exercise").path("score").isNull());
-    view(lab.analyze(user, batch, false));
-    assertEquals(0, view(lab.profile(user)).path("version").asInt());
-    lab.save(user, batch, false);
+        view(profiles.snapshot(user)).path("elements").path("habits.exercise").path("score").isNull());
+    view(analysisService.analyze(user, batch, false));
+    assertEquals(0, view(profiles.snapshot(user)).path("version").asInt());
+    analysisService.save(user, batch, false);
     assertEquals(
-        80, view(lab.profile(user)).path("elements").path("habits.exercise").path("score").asInt());
-    lab.save(user, batch, false);
-    assertEquals(1, view(lab.profile(user)).path("version").asInt());
-    assertEquals(0, lab.labDao.selectAllMemories(user).size());
+        80, view(profiles.snapshot(user)).path("elements").path("habits.exercise").path("score").asInt());
+    analysisService.save(user, batch, false);
+    assertEquals(1, view(profiles.snapshot(user)).path("version").asInt());
+    assertEquals(0, labDao.selectAllMemories(user).size());
     assertTrue(
-        view(lab.profile(user)).path("elements").path("values.family").path("score").isNull());
-    Long duplicate = generated(user, view(lab.batch(user, batch)).path("topic").asText());
-    view(lab.analyze(user, duplicate, false));
-    lab.save(user, duplicate, false);
+        view(profiles.snapshot(user)).path("elements").path("values.family").path("score").isNull());
+    Long duplicate = generated(user, view(conversations.batch(user, batch)).path("topic").asText());
+    view(analysisService.analyze(user, duplicate, false));
+    analysisService.save(user, duplicate, false);
     assertEquals(
-        2, view(lab.profile(user)).path("elements").path("habits.exercise").path("weight").asInt());
+        2, view(profiles.snapshot(user)).path("elements").path("habits.exercise").path("weight").asInt());
   }
 
   @Test
   void saveUsesOnlyServerMergeAndPreparedEmbeddings() {
     Long user = user(), batch = generated(user, "server merge");
-    view(lab.analyze(user, batch, false));
+    view(analysisService.analyze(user, batch, false));
     when(ai.embed(anyList())).thenThrow(new LabException(502, "unused embedding"));
-    lab.save(user, batch, false);
-    assertEquals(1, view(lab.profile(user)).path("version").asInt());
-    assertTrue(lab.labDao.selectAllMemories(user).isEmpty());
+    analysisService.save(user, batch, false);
+    assertEquals(1, view(profiles.snapshot(user)).path("version").asInt());
+    assertTrue(labDao.selectAllMemories(user).isEmpty());
     verify(ai, never()).structured(eq("merge"), anyString(), anyMap(), anyMap());
   }
 
@@ -904,12 +924,12 @@ class LabIntegrationTests {
         other = user(),
         batch =
             generated(owner, "context " + ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE));
-    view(lab.analyze(owner, batch, false));
-    lab.save(owner, batch, false);
-    assertThrows(LabException.class, () -> view(lab.batch(other, batch)));
+    view(analysisService.analyze(owner, batch, false));
+    analysisService.save(owner, batch, false);
+    assertThrows(LabException.class, () -> view(conversations.batch(other, batch)));
     assertThrows(LabException.class, () -> view(clone.start(other, batch)));
     JsonView session = view(clone.start(owner, batch));
-    String source = view(lab.batch(owner, batch)).path("turns").get(0).path("id").asText();
+    String source = view(conversations.batch(owner, batch)).path("turns").get(0).path("id").asText();
     when(ai.respond(anyString(), anyList(), anyMap(), anyList()))
         .thenReturn(response("CONTEXT", false, List.of(source)));
     JsonView answer =
@@ -951,10 +971,10 @@ class LabIntegrationTests {
         Long.valueOf(view(clone.start(owner, other, null)).path("sessionId").asText());
     for (Long target : List.of(session, otherSession)) {
       Long viewer = target.equals(session) ? actor : other;
-      lab.tx.executeWithoutResult(
+      tx.executeWithoutResult(
           t ->
-              lab.memory.turn(
-                  lab.records.nextId("session_messages", "id"),
+              messages.turn(
+                  users.nextId("session_messages", "id"),
                   owner,
                   viewer,
                   target,
@@ -967,7 +987,7 @@ class LabIntegrationTests {
                   Instant.now(),
                   false,
                   null));
-      lab.labDao.updateSessionAnalysis(target, LabJson.write(json, map("version", 1)));
+      labDao.updateSessionAnalysis(target, LabJson.write(json, map("version", 1)));
     }
     JsonView items;
     try {
@@ -984,7 +1004,7 @@ class LabIntegrationTests {
     assertEquals(1, items.size());
     assertEquals(session.toString(), items.get(0).path("sessionId").asText());
     assertEquals("VIEWER_CONVERSATION", items.get(0).path("scope").asText());
-    assertTrue(lab.labDao.selectAllMemories(owner).isEmpty());
+    assertTrue(labDao.selectAllMemories(owner).isEmpty());
     assertThrows(
         LabException.class,
         () ->
@@ -1006,7 +1026,7 @@ class LabIntegrationTests {
                 + " NOT NULL",
             Integer.class,
             session));
-    assertTrue(lab.labDao.selectAllRecentOwnerMessages(owner).isEmpty());
+    assertTrue(labDao.selectAllRecentOwnerMessages(owner).isEmpty());
   }
 
   @Test
@@ -1018,7 +1038,7 @@ class LabIntegrationTests {
             call("searchLongTermMemory", map("query", "대화")),
             response("INSUFFICIENT", false, List.of()));
     view(clone.answer(owner, session, "내 질문을 기억해 줘"));
-    String id = view(lab.contexts.prepare(session)).path("recent").get(0).path("id").asText();
+    String id = view(contexts.prepare(session)).path("recent").get(0).path("id").asText();
     when(ai.respond(anyString(), anyList(), anyMap(), anyList()))
         .thenReturn(response("CHAT_CONTEXT", false, List.of(id)));
     JsonView answer = view(clone.answer(owner, session, "방금 내가 뭐라고 했어?"));
@@ -1038,11 +1058,11 @@ class LabIntegrationTests {
   void viewerSummaryCanBeCitedOnlyAsConversationContext() {
     Long owner = user();
     Long session = Long.valueOf(view(clone.start(owner, null)).path("sessionId").asText());
-    lab.tx.executeWithoutResult(
+    tx.executeWithoutResult(
         t -> {
           for (int i = 1; i <= 40; i++)
-            lab.memory.turn(
-                lab.records.nextId("session_messages", "id"),
+            messages.turn(
+                users.nextId("session_messages", "id"),
                 owner,
                 owner,
                 session,
@@ -1055,9 +1075,9 @@ class LabIntegrationTests {
                 Instant.now(),
                 false,
                 null);
-          lab.labDao.updateSessionAnalysis(session, LabJson.write(json, map("version", 40)));
+          labDao.updateSessionAnalysis(session, LabJson.write(json, map("version", 40)));
         });
-    String id = view(lab.contexts.prepare(session)).path("summaries").get(0).path("id").asText();
+    String id = view(contexts.prepare(session)).path("summaries").get(0).path("id").asText();
     when(ai.respond(anyString(), anyList(), anyMap(), anyList()))
         .thenReturn(response("SUMMARY", false, List.of(id)));
     JsonView answer = view(clone.answer(owner, session, "앞에서 어떤 이야기를 했지?"));
@@ -1066,7 +1086,7 @@ class LabIntegrationTests {
     assertEquals(session.toString(), source.path("sessionId").asText());
     assertFalse(source.path("startMessageId").asText().isBlank());
     assertEquals("VIEWER_CONVERSATION", source.path("scope").asText());
-    assertTrue(lab.labDao.selectAllMemories(owner).isEmpty());
+    assertTrue(labDao.selectAllMemories(owner).isEmpty());
   }
 
   Map<String, Object> call(String name, Map<String, Object> args) {
@@ -1087,11 +1107,11 @@ class LabIntegrationTests {
   void memoryThenProfileToolsAndInsufficientRoute() {
     Long user = user(),
         batch = generated(user, "tools " + ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE));
-    view(lab.analyze(user, batch, false));
-    lab.save(user, batch, false);
-    for (int i = 0; i < 10; i++) view(lab.append(user, batch));
-    view(lab.analyze(user, batch, false));
-    lab.save(user, batch, false);
+    view(analysisService.analyze(user, batch, false));
+    analysisService.save(user, batch, false);
+    for (int i = 0; i < 10; i++) view(conversations.append(user, batch));
+    view(analysisService.analyze(user, batch, false));
+    analysisService.save(user, batch, false);
     JsonView session = view(clone.start(user, null));
     Map<String, Object> query = map("query", "운동");
     Map<String, Object> codes = map("codes", new ArrayList<Object>(List.of("habits.exercise")));
@@ -1105,7 +1125,7 @@ class LabIntegrationTests {
     assertEquals(2, answer.path("trace").size());
     assertTrue(answer.path("inferred").asBoolean());
     session = view(clone.start(user, null));
-    String memory = "memory:" + lab.labDao.selectAllMemories(user).getFirst().get("id").toString();
+    String memory = "memory:" + labDao.selectAllMemories(user).getFirst().get("id").toString();
     when(ai.respond(anyString(), anyList(), anyMap(), anyList()))
         .thenReturn(
             call("searchLongTermMemory", query), response("MEMORY", false, List.of(memory)));
@@ -1215,23 +1235,23 @@ class LabIntegrationTests {
     Long user = user();
     when(ai.embed(anyList())).thenThrow(new LabException(502, "temporary failure"));
     Long batch =
-        Long.valueOf(view(lab.generate(user, "embedding failure", false)).path("id").asText());
-    assertEquals(0, view(lab.profile(user)).path("version").asInt());
-    assertEquals(10, lab.labDao.selectAllSessionMessages(batch).size());
-    assertEquals(10, lab.labDao.selectAllOwnerMessagesWithoutEmbedding(user).size());
-    view(lab.analyze(user, batch, false));
-    assertThrows(LabException.class, () -> lab.save(user, batch, false));
-    assertEquals(0, view(lab.profile(user)).path("version").asInt());
+        Long.valueOf(view(conversations.generate(user, "embedding failure", false)).path("id").asText());
+    assertEquals(0, view(profiles.snapshot(user)).path("version").asInt());
+    assertEquals(10, labDao.selectAllSessionMessages(batch).size());
+    assertEquals(10, labDao.selectAllOwnerMessagesWithoutEmbedding(user).size());
+    view(analysisService.analyze(user, batch, false));
+    assertThrows(LabException.class, () -> analysisService.save(user, batch, false));
+    assertEquals(0, view(profiles.snapshot(user)).path("version").asInt());
     fixture();
-    lab.save(user, batch, false);
-    assertTrue(lab.labDao.selectAllOwnerMessagesWithoutEmbedding(user).isEmpty());
-    assertEquals(1, view(lab.profile(user)).path("version").asInt());
+    analysisService.save(user, batch, false);
+    assertTrue(labDao.selectAllOwnerMessagesWithoutEmbedding(user).isEmpty());
+    assertEquals(1, view(profiles.snapshot(user)).path("version").asInt());
   }
 
   @Test
   void databaseFailureRollsBackAllSevenProfilesAndBatch() {
     Long user = user(), batch = generated(user, "DB rollback");
-    view(lab.analyze(user, batch, false));
+    view(analysisService.analyze(user, batch, false));
     String constraint = "lab_test_" + user;
     jdbc.execute(
         "ALTER TABLE clone_lab.profile_habits ADD CONSTRAINT "
@@ -1240,11 +1260,11 @@ class LabIntegrationTests {
             + user
             + " OR exercise IS NULL)");
     try {
-      assertThrows(Exception.class, () -> lab.save(user, batch, false));
-      assertEquals(0, view(lab.profile(user)).path("version").asInt());
-      assertEquals("analyzed", view(lab.batch(user, batch)).path("status").asText());
+      assertThrows(Exception.class, () -> analysisService.save(user, batch, false));
+      assertEquals(0, view(profiles.snapshot(user)).path("version").asInt());
+      assertEquals("analyzed", view(conversations.batch(user, batch)).path("status").asText());
       assertTrue(
-          view(lab.profile(user)).path("elements").path("habits.exercise").path("score").isNull());
+          view(profiles.snapshot(user)).path("elements").path("habits.exercise").path("score").isNull());
     } finally {
       jdbc.execute("ALTER TABLE clone_lab.profile_habits DROP CONSTRAINT " + constraint);
     }
@@ -1256,7 +1276,7 @@ class LabIntegrationTests {
         batch =
             generated(
                 user, "concurrent " + ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE));
-    view(lab.analyze(user, batch, false));
+    view(analysisService.analyze(user, batch, false));
     CountDownLatch ready = new CountDownLatch(2);
     when(ai.embed(anyList()))
         .thenAnswer(
@@ -1274,14 +1294,14 @@ class LabIntegrationTests {
                   .toList();
             });
     try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-      Future<Map<String, Object>> a = executor.submit(() -> lab.save(user, batch, false));
-      Future<Map<String, Object>> b = executor.submit(() -> lab.save(user, batch, false));
+      Future<Map<String, Object>> a = executor.submit(() -> analysisService.save(user, batch, false));
+      Future<Map<String, Object>> b = executor.submit(() -> analysisService.save(user, batch, false));
       assertEquals(1, view(a.get(15, TimeUnit.SECONDS)).path("version").asInt());
       assertEquals(1, view(b.get(15, TimeUnit.SECONDS)).path("version").asInt());
     }
-    assertEquals(0, lab.labDao.selectAllMemories(user).size());
+    assertEquals(0, labDao.selectAllMemories(user).size());
     assertEquals(
-        2, view(lab.profile(user)).path("elements").path("habits.exercise").path("weight").asInt());
+        2, view(profiles.snapshot(user)).path("elements").path("habits.exercise").path("weight").asInt());
   }
 
   @Test
@@ -1339,14 +1359,14 @@ class LabIntegrationTests {
     runs.start(user, "pipeline " + ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE), false);
     JsonView state = awaitRun(user, 180);
     assertEquals("completed", state.path("status").asText(), state.toString());
-    assertEquals(LabPipeline.MODE, state.path("mode").asText());
+    assertEquals(com.example.everme.lab.common.LabRunPolicy.PIPELINE_MODE, state.path("mode").asText());
     assertEquals(100, state.path("completedBatches").asInt());
     assertEquals(1000, state.path("generatedPairs").asInt());
     assertEquals(1000, state.path("analyzedPairs").asInt());
     assertEquals(1000, state.path("savedPairs").asInt());
-    assertEquals(100, view(lab.profile(user)).path("version").asInt());
-    assertEquals(1, lab.labDao.selectAllOwnerSessions(user).size());
-    JsonView batch = view(lab.batch(user, Long.valueOf(state.path("batchId").asText())));
+    assertEquals(100, view(profiles.snapshot(user)).path("version").asInt());
+    assertEquals(1, labDao.selectAllOwnerSessions(user).size());
+    JsonView batch = view(conversations.batch(user, Long.valueOf(state.path("batchId").asText())));
     assertEquals(1000, batch.path("turns").size());
     assertEquals(1000, batch.path("turn_count").asInt());
     assertEquals(
@@ -1366,11 +1386,11 @@ class LabIntegrationTests {
     }
     for (String code : catalog.codes())
       assertTrue(
-          view(lab.profile(user)).path("elements").path(code).path("weight").asInt()
+          view(profiles.snapshot(user)).path("elements").path(code).path("weight").asInt()
               <= catalog.maxWeight(code));
     assertEquals(
         10,
-        view(lab.profile(user)).path("elements").path("habits.exercise").path("weight").asInt());
+        view(profiles.snapshot(user)).path("elements").path("habits.exercise").path("weight").asInt());
     verify(ai, never()).structured(eq("merge"), anyString(), anyMap(), anyMap());
     verify(ai, times(100)).structured(eq("analysis"), anyString(), anyMap(), anyMap());
     verify(ai, times(148)).structured(eq("summary"), anyString(), anyMap(), anyMap());
@@ -1445,12 +1465,12 @@ class LabIntegrationTests {
       assertEquals(0, paused.path("savedPairs").asInt());
       assertEquals(phase.equals("analysis") ? 10 : 0, paused.path("analyzedPairs").asInt());
       Long batch = Long.valueOf(paused.path("batchId").asText());
-      JsonView before = view(lab.batch(user, batch)).deepCopy();
-      assertThrows(LabException.class, () -> view(lab.analyze(user, batch, false)));
-      lab.tx.executeWithoutResult(
+      JsonView before = view(conversations.batch(user, batch)).deepCopy();
+      assertThrows(LabException.class, () -> view(analysisService.analyze(user, batch, false)));
+      tx.executeWithoutResult(
           s -> {
-            Map<String, Object> row = lab.records.lockUser(user);
-            Map<String, Object> run = LabJson.parseMap(lab.json, row.get("run_state"));
+            Map<String, Object> row = users.lockUser(user);
+            Map<String, Object> run = LabJson.parseMap(json, labDao.selectLatestRun(user));
             run.put("status", "running");
             run.put("activeSince", System.currentTimeMillis() - 5000);
             run.put("heartbeatAt", System.currentTimeMillis() - 2000);
@@ -1458,7 +1478,7 @@ class LabIntegrationTests {
             run.put(
                 "generationReservation",
                 map("from", generatedPairs + 1, "to", generatedPairs + 10));
-            lab.labDao.insertRunState(user, LabJson.write(json, run));
+            labDao.insertRunState(user, LabJson.write(json, run));
           });
       runs.recoverInterrupted();
       JsonView recovered = view(runs.state(user));
@@ -1466,7 +1486,7 @@ class LabIntegrationTests {
       assertFalse(recovered.has("activeSince"));
       assertTrue(recovered.path("wallElapsedMs").asLong() >= 3000);
       assertTrue(recovered.has("generationReservation"));
-      assertEquals(before, view(lab.batch(user, batch)));
+      assertEquals(before, view(conversations.batch(user, batch)));
     }
   }
 
@@ -1497,7 +1517,7 @@ class LabIntegrationTests {
     assertEquals(10, paused.path("savedPairs").asInt());
     Long batch = Long.valueOf(paused.path("batchId").asText());
     assertTrue(
-        view(lab.batch(user, batch))
+        view(conversations.batch(user, batch))
             .path("analysis")
             .path("segments")
             .get(1)
@@ -1513,16 +1533,16 @@ class LabIntegrationTests {
               return List.of();
             });
     try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
-      Future<?> a = executor.submit(() -> pipeline.saveSegment(user, batch, 2));
-      Future<?> b = executor.submit(() -> pipeline.saveSegment(user, batch, 2));
+      Future<?> a = executor.submit(() -> analysisService.saveSegment(user, batch, 2));
+      Future<?> b = executor.submit(() -> analysisService.saveSegment(user, batch, 2));
       a.get(10, TimeUnit.SECONDS);
       b.get(10, TimeUnit.SECONDS);
     }
-    assertEquals(2, view(lab.profile(user)).path("version").asInt());
+    assertEquals(2, view(profiles.snapshot(user)).path("version").asInt());
     assertEquals(
-        2, view(lab.profile(user)).path("elements").path("habits.exercise").path("weight").asInt());
+        2, view(profiles.snapshot(user)).path("elements").path("habits.exercise").path("weight").asInt());
     assertEquals(
-        20, view(lab.batch(user, batch)).path("analysis").path("processedSourceIds").size());
+        20, view(conversations.batch(user, batch)).path("analysis").path("processedSourceIds").size());
     verify(ai, times(1)).structured(eq("analysis"), anyString(), anyMap(), anyMap());
   }
 
@@ -1546,33 +1566,33 @@ class LabIntegrationTests {
     JsonView stopped = awaitRun(user, 20);
     assertEquals("failed", stopped.path("status").asText(), stopped.toString());
     Long batch = Long.valueOf(stopped.path("batchId").asText());
-    JsonView before = view(lab.batch(user, batch)).path("turns").deepCopy();
+    JsonView before = view(conversations.batch(user, batch)).path("turns").deepCopy();
     assertTrue(before.size() > 0 && before.size() <= 20);
-    assertThrows(LabException.class, () -> view(lab.append(user, batch)));
+    assertThrows(LabException.class, () -> view(conversations.append(user, batch)));
     fixture();
     runs.start(user, null, true);
     JsonView completed = awaitRun(user, 180);
     assertEquals("completed", completed.path("status").asText(), completed.toString());
-    JsonView after = view(lab.batch(user, batch)).path("turns");
+    JsonView after = view(conversations.batch(user, batch)).path("turns");
     assertEquals(1000, after.size());
     for (int i = 0; i < before.size(); i++)
       assertEquals(before.get(i).path("id"), after.get(i).path("id"));
-    assertEquals(100, view(lab.profile(user)).path("version").asInt());
+    assertEquals(100, view(profiles.snapshot(user)).path("version").asInt());
   }
 
   @Test
   void persistedRunRecoveryUsesColumnsAndKeepsProfileUnchanged() throws Exception {
     Long user = user(), batch = generated(user, "checkpoint");
-    lab.tx.executeWithoutResult(
+    tx.executeWithoutResult(
         t -> {
           Map<String, Object> state =
               map(
                   "runId",
-                  lab.records.nextId("runs", "run_id").toString(),
+                  users.nextId("runs", "run_id").toString(),
                   "batchId",
                   batch.toString(),
                   "mode",
-                  LabPipeline.MODE,
+                  com.example.everme.lab.common.LabRunPolicy.PIPELINE_MODE,
                   "topic",
                   "checkpoint",
                   "status",
@@ -1583,7 +1603,7 @@ class LabIntegrationTests {
                   System.currentTimeMillis() - 5000,
                   "heartbeatAt",
                   System.currentTimeMillis() - 2000);
-          lab.labDao.insertRunState(user, LabJson.write(json, state));
+          labDao.insertRunState(user, LabJson.write(json, state));
         });
     runs.recoverInterrupted();
     JsonView state = view(runs.state(user));
@@ -1591,6 +1611,6 @@ class LabIntegrationTests {
     assertEquals(10, state.path("generatedPairs").asInt());
     assertTrue(state.path("wallElapsedMs").asLong() >= 3000);
     assertFalse(state.has("activeSince"));
-    assertEquals(0, view(lab.profile(user)).path("version").asInt());
+    assertEquals(0, view(profiles.snapshot(user)).path("version").asInt());
   }
 }

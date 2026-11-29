@@ -1,19 +1,9 @@
 package com.example.everme.lab.service;
 
-import java.time.Instant;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import com.example.everme.lab.entity.SessionMessages;
-import com.example.everme.lab.entity.Sessions;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.ai.document.Document;
-import org.springframework.ai.tool.ToolCallback;
-import org.springframework.context.annotation.Profile;
-import org.springframework.stereotype.Service;
+import com.example.everme.lab.support.LabMessageWriter;
+import com.example.everme.lab.support.LabCatalog;
+import com.example.everme.lab.support.LabValidation;
+import com.example.everme.lab.support.LabAnswerEvidence;
 
 import com.example.everme.lab.ai.LabAi;
 import com.example.everme.lab.ai.LabCloneTools;
@@ -21,86 +11,110 @@ import com.example.everme.lab.ai.LabSchemas;
 import com.example.everme.lab.ai.OpenAiLabClient;
 import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
+import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.entity.SessionMessages;
+import com.example.everme.lab.entity.Sessions;
 import com.example.everme.lab.prompt.LabPrompts;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
+// 정보이용자 대화와 대변인 답변·근거 확인을 조율한다.
 @Service
 @Profile("clone-lab")
-public class LabCloneService {
-  // 참여자 기본값과 접근 권한은 서비스에서 처리한다.
+public class LabCloneConversationService {
+  private final LabDao labDao;
+  private final LabUserService records;
+  private final ObjectMapper json;
+  private final TransactionTemplate tx;
+  private final LabContextService contexts;
+  private final LabMessageWriter messages;
+  private final LabAi ai;
+  private final LabCatalog catalog;
+  private final LabSchemas schemas;
+  private final LabMemoryService memory;
+  private final LabCloneTools cloneTools;
+
+  public LabCloneConversationService(LabDao labDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabContextService contexts, LabMessageWriter messages, LabAi ai, LabCatalog catalog, LabSchemas schemas, LabMemoryService memory, LabCloneTools cloneTools) {
+    this.labDao = labDao;
+    this.records = records;
+    this.json = json;
+    this.tx = tx;
+    this.contexts = contexts;
+    this.messages = messages;
+    this.ai = ai;
+    this.catalog = catalog;
+    this.schemas = schemas;
+    this.memory = memory;
+    this.cloneTools = cloneTools;
+  }
+
+  private static final Logger log = LoggerFactory.getLogger(LabCloneConversationService.class);
+
+  // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
   public Map<String, Object> start(Long ownerId, Sessions session, Long sourceSessionId) {
     Long viewerId = session.getViewerId() == null ? ownerId : session.getViewerId();
     return start(ownerId, viewerId, sourceSessionId);
   }
 
+  // 현재 문맥과 검색 도구를 이용해 대변인 답변을 생성하고 원문을 보존한다.
   public Map<String, Object> answer(Long ownerId, Long viewerId, SessionMessages message) {
     return answer(ownerId, viewerId == null ? ownerId : viewerId, message.getSessionId(), message.getUserText());
   }
-  // ##### 필드 #####
-  private static final Logger log = LoggerFactory.getLogger(LabCloneService.class);
-  private final LabService lab;
-  private final LabAi ai;
-  private final LabCatalog catalog;
-  private final LabSchemas schemas;
-  private final LabCloneTools cloneTools;
-  private final LabRetrievalService retrieval;
 
-  // ##### 생성자 #####
-  public LabCloneService(
-      LabService lab,
-      LabAi ai,
-      LabCatalog catalog,
-      LabSchemas schemas,
-      LabCloneTools cloneTools,
-      LabRetrievalService retrieval) {
-    this.lab = lab;
-    this.ai = ai;
-    this.catalog = catalog;
-    this.schemas = schemas;
-    this.cloneTools = cloneTools;
-    this.retrieval = retrieval;
-  }
-
-  // ##### 이용자별 클론 대화 세션을 시작하는 메소드 #####
+  // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
   public Map<String, Object> start(Long owner, Long batch) {
     return start(owner, owner, batch);
   }
 
+  // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
   public Map<String, Object> start(Long owner, Long actor, Long batch) {
-    lab.records.requireUser(owner);
-    lab.records.requireUser(actor);
-    if (batch != null) lab.records.requireBatch(owner, batch);
-    Long session = lab.records.nextId("sessions", "session_id");
+    records.requireUser(owner);
+    records.requireUser(actor);
+    if (batch != null) records.requireBatch(owner, batch);
+    Long session = records.nextId("sessions", "session_id");
     Map<String, Object> details = LabJson.object();
     details.put("version", 0);
     if (batch != null) details.put("batchId", batch.toString());
-    lab.tx.executeWithoutResult(
+    tx.executeWithoutResult(
         status -> {
-          lab.records.lockUser(owner);
-          lab.labDao.insertViewerSession(session, owner, actor, LabJson.write(lab.json, details));
+          records.lockUser(owner);
+          labDao.insertViewerSession(session, owner, actor, LabJson.write(json, details));
         });
     return history(owner, actor);
   }
 
-  // ##### 현재 이용자의 대화만 조회하는 메소드 #####
+  // 선택한 소유자·정보이용자의 현재 대화 이력을 조회한다.
   public Map<String, Object> history(Long owner) {
     return history(owner, owner);
   }
 
+  // 선택한 소유자·정보이용자의 현재 대화 이력을 조회한다.
   public Map<String, Object> history(Long owner, Long actor) {
-    lab.records.requireUser(owner);
-    lab.records.requireUser(actor);
-    Map<String, Object> selected = lab.labDao.selectCurrentViewerSession(owner, actor);
+    records.requireUser(owner);
+    records.requireUser(actor);
+    Map<String, Object> selected = labDao.selectCurrentViewerSession(owner, actor);
     Map<String, Object> result = LabJson.object();
     if (selected == null) return result;
     Long session = (Long) selected.get("session_id");
-    Map<String, Object> details = LabJson.parseMap(lab.json, selected.get("analysis"));
+    Map<String, Object> details = LabJson.parseMap(json, selected.get("analysis"));
     result.put("sessionId", session.toString());
     result.put("actorUserId", actor.toString());
     result.put("version", LabJson.longValue(details.get("version")));
     result.put("batchId", details.get("batchId"));
     List<Object> messages = LabJson.childList(result, "messages");
-    for (Map<String, Object> turn : lab.labDao.selectAllViewerMessages(owner, actor, session)) {
-      Map<String, Object> metadata = LabJson.parseMap(lab.json, turn.get("metadata"));
+    for (Map<String, Object> turn : labDao.selectAllViewerMessages(owner, actor, session)) {
+      Map<String, Object> metadata = LabJson.parseMap(json, turn.get("metadata"));
       Map<String, Object> message = LabJson.object();
       message.put("question", LabJson.text(metadata.get("user_text")));
       message.put("response", metadata.get("response"));
@@ -109,15 +123,16 @@ public class LabCloneService {
     return result;
   }
 
+  // 현재 문맥과 검색 도구를 이용해 대변인 답변을 생성하고 원문을 보존한다.
   public Map<String, Object> answer(Long user, Long sessionId, String question) {
     return answer(user, user, sessionId, question);
   }
 
-  // ##### 최근 문맥 검색 후 도구 호출로 클론 답변을 만드는 메소드 #####
+  // 현재 문맥과 검색 도구를 이용해 대변인 답변을 생성하고 원문을 보존한다.
   public Map<String, Object> answer(Long user, Long actor, Long sessionId, String question) {
     Instant receivedAt = Instant.now();
     LabValidation.text(question, 4000, "질문");
-    Map<String, Object> row = lab.records.requireUser(user);
+    Map<String, Object> row = records.requireUser(user);
     Map<String, Object> context = history(user, actor);
     if (!sessionId.toString().equals(LabJson.text(context.get("sessionId"))))
       throw LabException.conflict("대화가 변경되었습니다. 현재 대화를 다시 불러오세요.");
@@ -127,7 +142,7 @@ public class LabCloneService {
     HashSet<String> allowed = new HashSet<String>();
     LabAnswerEvidence evidence = new LabAnswerEvidence();
     evidence.checked("SESSION_RAG");
-    for (Document document : retrieval.context(user, null, question)) {
+    for (Document document : memory.context(user, null, question)) {
       Map<String, Object> source = LabJson.object();
       source.put("id", document.getId());
       source.put("userText", String.valueOf(document.getMetadata().get("user_text")));
@@ -144,7 +159,7 @@ public class LabCloneService {
     Map<String, Object> request = LabJson.object();
     request.put("cloneName", row.get("name").toString());
     request.put("ownerSources", sources);
-    request.putAll(lab.contexts.prepare(sessionId));
+    request.putAll(contexts.prepare(sessionId));
     for (String field : List.of("recent", "summaries")) {
       String type = "recent".equals(field) ? "CHAT_CONTEXT" : "SUMMARY";
       evidence.checked(type);
@@ -157,7 +172,7 @@ public class LabCloneService {
       }
     }
     request.put("question", question);
-    input.add(Map.of("role", "user", "content", LabJson.write(lab.json, request)));
+    input.add(Map.of("role", "user", "content", LabJson.write(json, request)));
     List<Object> trace = LabJson.array();
     HashSet<String> memoryIds = new HashSet<String>();
     HashSet<String> profileIds = new HashSet<String>();
@@ -190,7 +205,7 @@ public class LabCloneService {
         }
       }
       if (!called) {
-        Map<String, Object> candidate = OpenAiLabClient.output(lab.json, response);
+        Map<String, Object> candidate = OpenAiLabClient.output(json, response);
         if ("INSUFFICIENT".equals(LabJson.text(candidate.get("stage"))) && !memoryUsed) {
           input.add(Map.of("role", "user", "content", LabPrompts.REQUIRE_MEMORY_TOOL));
           continue;
@@ -209,7 +224,7 @@ public class LabCloneService {
           String tool = LabJson.text(output.get("name"));
           Object args;
           try {
-            args = lab.json.readValue(LabJson.text(output.get("arguments")), Object.class);
+            args = json.readValue(LabJson.text(output.get("arguments")), Object.class);
           } catch (Exception e) {
             throw LabException.invalid("도구 인자 JSON 오류입니다.");
           }
@@ -223,7 +238,7 @@ public class LabCloneService {
           }
           Object data;
           try {
-            data = lab.json.readValue(callback.call(LabJson.write(lab.json, args)), Object.class);
+            data = json.readValue(callback.call(LabJson.write(json, args)), Object.class);
           } catch (LabException failure) {
             throw failure;
           } catch (Exception failure) {
@@ -268,7 +283,7 @@ public class LabCloneService {
                   "call_id",
                   LabJson.text(output.get("call_id")),
                   "output",
-                  LabJson.write(lab.json, data)));
+                  LabJson.write(json, data)));
         }
       }
     }
@@ -317,24 +332,24 @@ public class LabCloneService {
     // 정보이용자 이력은 현재 대화방 검색에만 쓰고 소유자 장기기억에는 넣지 않는다.
     float[] prepared = null;
     try {
-      prepared = ai.embed(List.of(LabMemoryService.content(question, answerText))).getFirst();
+      prepared = ai.embed(List.of(LabMessageWriter.content(question, answerText))).getFirst();
     } catch (LabException failure) {
       log.warn(
           "lab_viewer_embedding_deferred sessionId={} status={}", sessionId, failure.getMessage());
     }
     float[] vector = prepared;
-    lab.tx.executeWithoutResult(
+    tx.executeWithoutResult(
         transaction -> {
-          lab.records.lockUser(user);
+          records.lockUser(user);
           Map<String, Object> now = history(user, actor);
           if (!sessionId.toString().equals(LabJson.text(now.get("sessionId")))
               || LabJson.longValue(now.get("version")) != version)
             throw LabException.conflict("대화가 변경되었습니다. 다시 질문해 주세요.");
-          Map<String, Object> selected = lab.labDao.selectCurrentViewerSession(user, actor);
-          Map<String, Object> next = LabJson.parseMap(lab.json, selected.get("analysis"));
+          Map<String, Object> selected = labDao.selectCurrentViewerSession(user, actor);
+          Map<String, Object> next = LabJson.parseMap(json, selected.get("analysis"));
           next.put("version", version + 1);
-          lab.memory.turn(
-              lab.records.nextId("session_messages", "id"),
+          messages.turn(
+              records.nextId("session_messages", "id"),
               user,
               actor,
               sessionId,
@@ -347,10 +362,10 @@ public class LabCloneService {
               answeredAt,
               false,
               result);
-          lab.labDao.updateSessionAnalysis(sessionId, LabJson.write(lab.json, next));
-          lab.memory.retain(user, actor, "viewer");
+          labDao.updateSessionAnalysis(sessionId, LabJson.write(json, next));
+          memory.retain(user, actor, "viewer");
         });
-    lab.contexts.recorded(sessionId);
+    contexts.recorded(sessionId);
     return result;
   }
 }

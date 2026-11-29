@@ -9,7 +9,13 @@ Clone Lab은 사용자 대화 생성·분석·누적 저장과 대변인 답변�
 ```text
 lab/
 ├─ controller/                        # HTTP 요청·응답
-│  ├─ LabController.java              # 사용자·대화·분석·저장·자동 실행 API
+│  ├─ LabUserController.java          # 사용자 생성·조회 API
+│  ├─ LabOwnerConversationController.java # 사용자 대화 생성·입력·조회 API
+│  ├─ LabCloneConversationController.java # 정보이용자 대화·답변 API
+│  ├─ LabAnalysisController.java      # 분석 실행·저장 API
+│  ├─ LabProfileController.java       # 누적 프로필 조회 API
+│  ├─ LabRunController.java           # 자동 실행·상태·중단·재개 API
+│  ├─ LabExperimentController.java    # 카탈로그·설정·내보내기·모델 점검 API
 │  ├─ LabPageController.java          # owner/viewer HTML과 CSS·JS 제공
 │  └─ LabErrorHandler.java            # 예외를 HTTP 오류 응답으로 변환
 │
@@ -21,17 +27,21 @@ lab/
 │  └─ QuestionRequest.java            # 대변인에게 질문
 │
 ├─ service/                           # 핵심 업무 처리
-│  ├─ LabService.java                 # 사용자·대화 생성·분석·수동 저장
-│  ├─ LabProfileService.java          # 분야별 프로필 조립·갱신
-│  ├─ LabUserService.java             # 사용자·대화 존재 확인·실행 상태 조립
-│  ├─ LabCloneService.java            # 정보이용자와 대변인의 대화 처리
+│  ├─ LabUserService.java             # 사용자 생성·조회·존재 확인
+│  ├─ LabOwnerConversationService.java # 사용자 대화 생성·입력·저장·조회
+│  ├─ LabCloneConversationService.java # 정보이용자 대화·대변인 답변
+│  ├─ LabAnalysisService.java         # 수동·자동 분석과 원자적 저장
+│  ├─ LabProfileService.java          # 분야별 프로필 조회·점수 계산·갱신
 │  ├─ LabContextService.java          # 최근 대화·요약·ChatMemory 관리
-│  ├─ LabRetrievalService.java        # 대화 이력과 장기기억 검색
-│  ├─ LabMemoryService.java           # 오래된 사용자 대화의 장기기억 보관
+│  ├─ LabMemoryService.java           # 장기기억 보관·범위별 RAG·임베딩 보완
 │  ├─ LabRunService.java              # 자동 실행 시작·중단·재개·복구
-│  ├─ LabPipeline.java                # 10쌍 단위 생성·분석·저장 병행 처리
+│  └─ LabExperimentService.java       # 실험 설정·내보내기·평가
+│
+├─ support/                           # 업무에 종속된 협력 객체
+│  ├─ LabPipeline.java                # 자동 실행 서비스의 내부 병행 작업자
+│  ├─ LabMessageWriter.java           # 사용자·정보이용자 원문 저장 협력 객체
 │  ├─ LabCatalog.java                 # 140개 요소 명세 로딩·분석용 축소
-│  ├─ LabValidation.java              # 분석 결과 검증·점수 병합 계산
+│  ├─ LabValidation.java              # 분석 결과·점수 범위·근거 검증
 │  └─ LabAnswerEvidence.java          # 답변 출처·자료 확인 현황 검증
 │
 ├─ dao/                               # DB 접근
@@ -92,7 +102,7 @@ clone-lab/
  │
  └─ lab.js의 /api/lab 요청
        ↓
-    LabController ← DTO 입력 검증
+    기능별 LabXxxController ← DTO 입력 검증
        ↓
     Service
        ├─ LabCatalog ← catalog.json
@@ -113,14 +123,26 @@ MyBatis의 실제 SQL은 `backend/src/main/resources/mybatis/mapper/`의 엔티�
 
 | 과정 | 담당 구성 요소 | 역할 |
 |---|---|---|
-| 사용자 대화·분석 | LabService, LabAi, LabCatalog, LabValidation, LabDao | 대화 생성·직접 입력, 요소별 관찰 산출, 점수 검증·누적 저장 |
+| 사용자 대화 | LabOwnerConversationService, LabMessageWriter | 대화 생성·직접 입력·주제 확정·영구 원문 저장 |
+| 대화 분석 | LabAnalysisService, LabProfileService, LabValidation | 관찰 산출·근거 검증·점수 누적과 구간 완료의 원자적 반영 |
 | 자동 실행 | LabRunService, LabPipeline | 같은 대화에서 10쌍 단위 생성과 분석·저장을 병행하고 진행 상태 보존 |
 | 대화 문맥 | LabContextService, JDBC ChatMemory | 활성 최근 20쌍 유지, 비활성 대화 20쌍 단위 요약, 최근 요약 5개 유지 |
 | 장기기억 | LabMemoryService | 보관 조건을 만족한 오래된 사용자 대화를 장기기억으로 복사하고 원문 유지 |
-| 대변인 답변 | LabCloneService, LabCloneTools, LabRetrievalService | 현재 문맥·요약, 정보이용자 대화 검색, 소유자 최근 대화·장기기억 검색과 성향 조회 |
+| 대변인 답변 | LabCloneConversationService, LabCloneTools, LabMemoryService | 현재 문맥·요약, 정보이용자 대화 검색, 소유자 최근 대화·장기기억 검색과 성향 조회 |
 | 답변 근거 | LabAnswerEvidence | 조회 자료와 실제 인용 자료를 구분하고 화면에 표시할 출처 검증 |
 
 정보이용자 대화는 본인 대화 문맥으로만 사용하며 소유자의 사실·성향 분석·장기기억 근거로 축적하지 않는다. 분석 프로필은 성향·선택 추정을 돕는 자료이며 과거 사실을 만들어내는 근거로 사용하지 않는다.
+
+## 서비스 의존 방향과 저장 경계
+
+- Controller는 사용자·사용자 대화·분석·프로필·대변인 대화·실험·실행 서비스를 목적에 맞게 직접 호출한다. 범용 `LabService`는 사용하지 않는다.
+- `LabRunService`는 실행 상태·중단·재개·복구를 관리하고 내부 `LabPipeline`에 실행을 맡긴다. Pipeline은 사용자 대화 서비스로 생성하고 분석 서비스로 구간 분석·저장을 수행한다.
+- `LabAnalysisService`는 수동 분석 창과 자동 고정 구간의 입력 차이를 유지하며 공통 검증·프로필 계산을 사용한다. 프로필·근거·원문 상태·구간 완료·실행 진행률은 기존처럼 동일한 짧은 트랜잭션으로 반영한다.
+- `LabProfileService`는 요소별 가중치 상한과 반올림을 포함한 점수 병합을 담당한다. `LabValidation`은 분석 근거·범위 검증을 담당한다.
+- `LabUserService`는 사용자 행을 조회할 때 실행 상태를 덧붙이지 않는다. 실행 상태가 필요한 호출자가 `runs`를 명시적으로 조회한다.
+- `LabMemoryService`는 소유자 최근 100쌍·정보이용자 현재 세션·소유자 장기기억을 구분해 검색한다. 정보이용자 원문은 장기기억으로 보관하지 않는다.
+- 원문 저장은 두 대화 서비스에서 공통 `LabMessageWriter`를 호출한다. 이 객체는 별도 업무 서비스가 아닌 내부 협력 객체이며 기존 세션 검증과 메타데이터 구성을 유지한다.
+- 서비스 필드는 `private final`로 주입한다. 다른 서비스의 DAO·JSON 변환기·트랜잭션 객체에 필드 접근으로 의존하지 않는다. 의존 그래프와 내부 작업자의 역할은 `LabServiceBoundaryTests`로 검증한다.
 
 ## 개발 자료 위치
 

@@ -14,7 +14,7 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 import com.example.everme.lab.ai.LabSchemas;
-import com.example.everme.lab.service.LabCatalog;
+import com.example.everme.lab.support.LabCatalog;
 import com.example.everme.lab.service.LabRunService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 

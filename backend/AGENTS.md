@@ -8,10 +8,11 @@
 - Controller는 HTTP 요청·응답과 입력 검증 및 DTO↔Entity 필드 변환, Service는 업무 처리·트랜잭션, Dao는 DB 접근을 담당한다.
 - 일반 백엔드는 `com.example.everme` 하위의 `controller`, `service`, `dao`, `dto` 패키지에 배치한다.
 - Clone Lab은 `com.example.everme.lab` 내부에서 같은 계층을 구분한다. 실험 코드와 API의 `clone-lab` 프로필 조건을 유지한다.
-- Clone Lab의 `service`에는 업무 처리·분석 규칙·출처 검증을 둔다. Spring 설정은 형제 `config`, AI 통신·도구·출력 스키마는 형제 `ai`, 공통 예외·JSON 처리·시간 측정은 형제 `common`에 둔다. 고정 프롬프트는 기존 `prompt`를 유지한다.
+- Clone Lab의 `service`에는 업무 처리·트랜잭션을 담당하는 `XxxService`를 둔다. 업무에 종속된 카탈로그·검증·원문 저장·답변 근거·파이프라인 협력 객체는 형제 `support`에 둔다. Spring 설정은 형제 `config`, AI 통신·도구·출력 스키마는 형제 `ai`, 공통 예외·JSON 처리·시간 측정은 형제 `common`에 둔다. 고정 프롬프트는 기존 `prompt`를 유지한다.
 - 패키지 이동으로 서비스 필드를 공개하지 않는다. 다른 패키지에서 필요한 업무 처리는 서비스의 명시적인 메소드로 호출한다.
 - 클래스명은 `XxxController`, `XxxService`, `XxxDao`를 사용한다. MyBatis 매퍼 인터페이스도 `XxxDao`로 명명한다.
 - 설정·검증·카탈로그 등 별도 책임의 클래스는 역할에 맞는 이름을 사용한다. 모든 클래스를 억지로 Service 또는 Dao로 명명하지 않는다.
+- 서비스는 테이블 개수보다 업무 목적·변경 이유·트랜잭션 경계를 기준으로 구분한다. 상위 실행 조율 객체가 사용자 대화·분석 기능을 호출하며, 하위 서비스에서 상위 실행 서비스를 다시 참조하지 않는다. 프로필·근거·구간 완료·실행 진행률은 필요한 경우 여러 서비스가 같은 트랜잭션에 참여해 원자적으로 저장한다. 단순 원문 형식 조립이나 파이프라인 작업자는 별도 업무 Service로 과하게 분리하지 않는다.
 
 ## DAO·MyBatis 규칙
 
@@ -100,11 +101,11 @@
 
 ```java
 // 필드
-private final LabService labService;
+private final LabUserService labUserService;
 
 // 생성자
-public LabController(LabService labService) {
-  this.labService = labService;
+public LabController(LabUserService labUserService) {
+  this.labUserService = labUserService;
 }
 ```
 

@@ -12,22 +12,21 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 
-import com.example.everme.lab.ai.OpenAiLabClient;
 import com.example.everme.lab.dto.OwnerMessageRequest;
 import com.example.everme.lab.dto.UserRequest;
 import com.example.everme.lab.entity.Users;
 import com.example.everme.lab.entity.Sessions;
 import com.example.everme.lab.entity.SessionMessages;
-import com.example.everme.lab.service.LabCloneService;
-import com.example.everme.lab.service.LabRunService;
-import com.example.everme.lab.service.LabService;
-import com.example.everme.lab.service.LabService.UserCreation;
+import com.example.everme.lab.service.LabUserService;
+import com.example.everme.lab.service.LabOwnerConversationService;
+import com.example.everme.lab.service.LabUserService.UserCreation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 class LabControllerConversionTests {
-  private final LabService service = mock(LabService.class);
-  private final LabController controller = new LabController(service, mock(LabRunService.class),
-      mock(LabCloneService.class), mock(OpenAiLabClient.class));
+  private final LabUserService service = mock(LabUserService.class);
+  private final LabOwnerConversationService conversations = mock(LabOwnerConversationService.class);
+  private final LabUserController userController = new LabUserController(service);
+  private final LabOwnerConversationController conversationController = new LabOwnerConversationController(conversations);
 
   @Test
   void controllerConvertsUserRequestAndEntityResponse() {
@@ -40,7 +39,7 @@ class LabControllerConversionTests {
       created.setName(user.getName());
       return new UserCreation(created, Map.of("inputTokens", 10));
     });
-    var response = controller.create(new UserRequest("민서", "설정"));
+    var response = userController.create(new UserRequest("민서", "설정"));
     assertEquals("민서", input.get().getName());
     assertNull(input.get().getPersona());
     assertNull(input.get().getId());
@@ -51,7 +50,7 @@ class LabControllerConversionTests {
   @Test
   void controllerConvertsMessageAndPreservesResponseJson() throws Exception {
     Map<String, Object> output = Map.of("id", 2L, "metrics", Map.of("inputTokens", 10));
-    when(service.message(eq(1L), any(Sessions.class), any(SessionMessages.class)))
+    when(conversations.message(eq(1L), any(Sessions.class), any(SessionMessages.class)))
         .thenAnswer(call -> {
           Sessions session = call.getArgument(1);
           SessionMessages message = call.getArgument(2);
@@ -62,7 +61,7 @@ class LabControllerConversionTests {
           return output;
         });
     ObjectMapper json = new ObjectMapper();
-    var response = controller.message(1L, new OwnerMessageRequest(2L, "일상", "안녕"));
+    var response = conversationController.message(1L, new OwnerMessageRequest(2L, "일상", "안녕"));
     assertEquals(json.readTree(json.writeValueAsString(output)),
         json.readTree(json.writeValueAsString(response)));
   }

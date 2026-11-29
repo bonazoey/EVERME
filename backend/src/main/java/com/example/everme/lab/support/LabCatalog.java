@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.support;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -25,7 +25,7 @@ public class LabCatalog {
 
   // ##### 생성자 #####
   // 카탈로그 구조를 검증하고 code → 요소, 영역 → 코드 목록 색인을 만든다. 테스트도 이 생성자를 쓴다.
-  LabCatalog(Map<String, Object> source) {
+  public LabCatalog(Map<String, Object> source) {
     document = LabJson.copy(source);
     if (!"element-cap-v1".equals(LabJson.text(document.get("updatePolicyVersion")))) {
       throw new IllegalStateException("Invalid update policy version");

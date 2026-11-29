@@ -11,7 +11,7 @@ import java.util.Map;
  * Map(객체)·List(배열)로 주고받는다.
  */
 public interface LabAi {
-  // 구조화 호출 한 번의 결과와 사용량 (LabService.metrics로 응답에 포함)
+  // 구조화 호출 한 번의 결과와 사용량 (LabUsage.metrics로 응답에 포함)
   record Result(
       Map<String, Object> data,
       String model,

@@ -1,48 +1,63 @@
 package com.example.everme.lab.service;
 
-import java.util.Map;
+import com.example.everme.lab.support.LabPipeline;
+import com.example.everme.lab.support.LabValidation;
+
+import com.example.everme.lab.ai.LabAi;
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+import com.example.everme.lab.common.LabRunPolicy;
+import com.example.everme.lab.dao.LabDao;
 import com.example.everme.lab.entity.Sessions;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PreDestroy;
 import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
-import com.example.everme.lab.common.LabException;
-import com.example.everme.lab.common.LabJson;
-
-import jakarta.annotation.PreDestroy;
-
-/** 자동 실행 체크포인트를 runs에 보존하고 서버 재시작 후 같은 구간에서 복구한다. */
+// 자동 실행 시작·중단·재개·복구와 실행 자원을 관리한다.
 @Service
 @Profile("clone-lab")
 public class LabRunService {
-  public Map<String, Object> start(Long ownerId, Sessions session) {
-    return start(ownerId, session.getTopic(), false);
-  }
-  // ##### 필드 #####
-  private final LabService lab;
+  private final LabAi ai;
+  private final LabDao labDao;
+  private final LabUserService records;
+  private final ObjectMapper json;
+  private final TransactionTemplate tx;
   private final LabPipeline pipeline;
   private final Set<Long> active = ConcurrentHashMap.newKeySet();
   private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
-  // ##### 생성자 #####
-  public LabRunService(LabService lab, LabPipeline pipeline) {
-    this.lab = lab;
+  public LabRunService(LabDao labDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabPipeline pipeline, LabAi ai) {
+    this.ai = ai;
+    this.labDao = labDao;
+    this.records = records;
+    this.json = json;
+    this.tx = tx;
     this.pipeline = pipeline;
   }
 
-  // ##### 서버 재시작 후 실행 상태를 복구하는 메소드 #####
+
+
+  // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
+  public Map<String, Object> start(Long ownerId, Sessions session) {
+    return start(ownerId, session.getTopic(), false);
+  }
+
+  // 서버 종료로 중단된 실행의 체크포인트를 복구해 재개 가능 상태로 바꾼다.
   public void recoverInterrupted() {
-    for (Long user : lab.labDao.selectAllInterruptedUsers()) {
-      lab.tx.executeWithoutResult(
+    for (Long user : labDao.selectAllInterruptedUsers()) {
+      tx.executeWithoutResult(
           s -> {
-            Map<String, Object> row = lab.records.lockUser(user);
-            Map<String, Object> state = LabJson.parseMap(lab.json, row.get("run_state"));
-            if (LabPipeline.MODE.equals(LabJson.text(state.get("mode")))
+            Map<String, Object> row = records.lockUser(user);
+            Map<String, Object> state = LabJson.parseMap(json, labDao.selectLatestRun(user));
+            if (LabRunPolicy.PIPELINE_MODE.equals(LabJson.text(state.get("mode")))
                 && state.containsKey("activeSince")) {
               state.put(
                   "wallElapsedMs",
@@ -55,15 +70,16 @@ public class LabRunService {
             }
             state.put("status", "paused");
             state.put("error", "서버가 재시작되었습니다. 재개하면 현재 배치부터 이어집니다.");
-            lab.labDao.insertRunState(user, LabJson.write(lab.json, state));
+            labDao.insertRunState(user, LabJson.write(json, state));
           });
     }
   }
 
-  // ##### 자동 실행 상태를 조회하는 메소드 #####
+  // DB에 저장된 최신 실행 상태를 조회한다.
   public Map<String, Object> state(Long user) {
-    Map<String, Object> state = LabJson.parseMap(lab.json, lab.records.requireUser(user).get("run_state"));
-    if (LabPipeline.MODE.equals(LabJson.text(state.get("mode")))
+    records.requireUser(user);
+    Map<String, Object> state = LabJson.parseMap(json, labDao.selectLatestRun(user));
+    if (LabRunPolicy.PIPELINE_MODE.equals(LabJson.text(state.get("mode")))
         && state.containsKey("activeSince")) {
       state.put(
           "wallElapsedMs",
@@ -74,18 +90,18 @@ public class LabRunService {
     return state;
   }
 
-  // ##### 실행 또는 대화를 시작하는 메소드 #####
+  // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
   public synchronized Map<String, Object> start(Long user, String topic, boolean resume) {
     if (active.contains(user)) {
       throw LabException.conflict("이미 자동 실행 중입니다.");
     }
-    lab.tx.executeWithoutResult(
+    tx.executeWithoutResult(
         s -> {
-          Map<String, Object> row = lab.records.lockUser(user);
+          Map<String, Object> row = records.lockUser(user);
           if (row == null) {
             throw new LabException(404, "테스트 사용자를 찾을 수 없습니다.");
           }
-          Map<String, Object> old = LabJson.parseMap(lab.json, row.get("run_state"));
+          Map<String, Object> old = LabJson.parseMap(json, labDao.selectLatestRun(user));
           String oldStatus = LabJson.text(old.get("status"));
           Map<String, Object> state;
           if (Set.of("running", "stopping").contains(oldStatus)) {
@@ -102,11 +118,11 @@ public class LabRunService {
             }
             LabValidation.text(topic, 1000, "주제");
             state = new LinkedHashMap<>();
-            state.put("runId", lab.records.nextId("runs", "run_id").toString());
+            state.put("runId", records.nextId("runs", "run_id").toString());
             state.put("topic", topic);
             state.put("targetPairs", 1000);
-            state.put("mode", LabPipeline.MODE);
-            state.put("config", lab.config());
+            state.put("mode", LabRunPolicy.PIPELINE_MODE);
+            state.put("config", ai.models());
             state.put("generationPhase", "waiting");
             state.put("analysisPhase", "waiting");
             state.put("generatedPairs", 0);
@@ -116,49 +132,49 @@ public class LabRunService {
             state.put("llmElapsedMs", 0);
             state.put("cachedTokens", 0);
             state.put("retryCount", 0);
-            Long batch = lab.records.nextId("sessions", "session_id");
+            Long batch = records.nextId("sessions", "session_id");
             state.put("batchId", batch.toString());
-            lab.labDao.insertOwnerSession(batch, user, topic);
+            labDao.insertOwnerSession(batch, user, topic);
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("segments", LabJson.array());
             details.put("processedSourceIds", LabJson.array());
-            lab.labDao.updateSessionAnalysis(batch, LabJson.write(lab.json, details));
+            labDao.updateSessionAnalysis(batch, LabJson.write(json, details));
             state.put("completedBatches", 0);
             state.put("inputTokens", 0);
             state.put("outputTokens", 0);
             state.put("elapsedMs", 0);
           }
-          if (LabPipeline.MODE.equals(LabJson.text(state.get("mode")))) {
+          if (LabRunPolicy.PIPELINE_MODE.equals(LabJson.text(state.get("mode")))) {
             state.put("activeSince", System.currentTimeMillis());
             state.put("heartbeatAt", System.currentTimeMillis());
           }
           state.put("status", "running");
           state.put("error", null);
-          lab.labDao.insertRunState(user, LabJson.write(lab.json, state));
+          labDao.insertRunState(user, LabJson.write(json, state));
         });
     active.add(user);
     executor.submit(() -> execute(user));
     return state(user);
   }
 
-  // ##### 현재 작업 후 중단을 요청하는 메소드 #####
+  // 현재 진행 중인 작업을 보존하고 다음 작업 시작을 중단하도록 요청한다.
   public Map<String, Object> stop(Long user) {
-    lab.tx.executeWithoutResult(
+    tx.executeWithoutResult(
         s -> {
-          Map<String, Object> row = lab.records.lockUser(user);
+          Map<String, Object> row = records.lockUser(user);
           if (row == null) {
             throw new LabException(404, "사용자를 찾을 수 없습니다.");
           }
-          Map<String, Object> state = LabJson.parseMap(lab.json, row.get("run_state"));
+          Map<String, Object> state = LabJson.parseMap(json, labDao.selectLatestRun(user));
           if ("running".equals(LabJson.text(state.get("status")))) {
             state.put("status", "stopping");
           }
-          lab.labDao.insertRunState(user, LabJson.write(lab.json, state));
+          labDao.insertRunState(user, LabJson.write(json, state));
         });
     return state(user);
   }
 
-  // ##### 생성과 분석 작업을 병행 실행하는 메소드 #####
+  // 생성·분석·저장 작업을 실행하고 종료 상태를 정리한다.
   private void execute(Long user) {
     try {
       pipeline.execute(user);
@@ -168,6 +184,7 @@ public class LabRunService {
   }
 
   @PreDestroy
+  // 서버 종료 시 자동 실행의 작업 자원을 정리한다.
   public void close() {
     executor.shutdownNow();
   }
