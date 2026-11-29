@@ -5,8 +5,13 @@
 Java 소스는 `backend/src/main/java/com/example/everme/lab/` 아래에서 역할별로 구분한다.
 
 - `controller`: 실험 REST API, HTML·정적 자원 응답, API 예외 응답 처리.
-- `service`: 대화·분석·저장·클론·자동 실행 처리와 AI 모델 설정·호출, 검증·카탈로그 등 지원 코드.
-- `dao`: DB 접근, MyBatis 매퍼와 UUID 타입 핸들러.
+- `service`: 대화·분석·저장·클론·자동 실행과 카탈로그·점수·출처 검증 등 업무 규칙.
+- `config`: Spring Bean, AI 모델, JDBC ChatMemory·VectorStore·스키마 초기화 설정.
+- `ai`: AI 호출 계약·클라이언트·HTTP 전송·Responses 어댑터·도구·JSON Schema·AI 로그 포맷터.
+- `common`: 공통 예외, Map/List JSON 도우미, 처리 시간 측정.
+- `dao`: DB 접근과 MyBatis 매퍼.
+- `dto`: 요청·응답 데이터 구조.
+- `prompt`: 고정 LLM 프롬프트.
 
 실험 테스트는 대응하는 `backend/src/test/java/com/example/everme/lab/service/` 패키지에 둔다.
 
@@ -76,11 +81,20 @@ cd backend
 6. 정보이용자 화면에서 클론과 저장된 컨텍스트 배치를 선택한다. 배치 없이 장기 기억부터 찾을 수도 있다. 클론 변경 시 사용자별 대화 컨텍스트를 분리하며 새 대화는 이전 컨텍스트를 교체한다.
 7. 결과 JSON에는 현재 프로필·원문·분석·기억·자동 실행 상태와 관찰된 요소의 합성 정답 대비 오차가 들어 있다. 원본 생성 설정은 일반 프로필·답변 API에 반환하지 않는다.
 
+## 파일 구성
+
+- `db/`: DBML·검토용 SQL·다이어그램 배치 설정.
+- `docs/`: [API 안내](docs/API.md), [요소 명세](docs/ELEMENTS.md), [검증 기록](docs/VERIFICATION.md).
+- `tools/`: 카탈로그 생성·평가·화면 검증 도구.
+- `start.ps1`: 실험 환경 실행 스크립트.
+- 실행용 초기화 SQL은 [`../src/main/resources/clone-lab/schema.sql`](../src/main/resources/clone-lab/schema.sql)에 유지한다.
+- DB 설계 원본은 [db/clone-lab-design.dbml](db/clone-lab-design.dbml)이다.
+
 ## DB 구조와 문맥·기억 (2026-11-28)
 
 - 현재 스키마는 users / sessions / session_messages / context / context_summaries / vector_store / runs / profile_* 7개, 총 14개 테이블이다. 모든 엔티티 ID는 bigint 시퀀스이며 Java·요청 DTO는 Long이다.
 - sessions는 대화방이며 소유자·참여자·종류를 관리한다. session_messages는 session_id FK로 연결한 전체 이력으로 원문을 삭제하지 않는다. /batches 경로와 batchId·ordinal 응답 이름은 화면 호환을 위해 유지한다.
-- context는 임베딩 없는 JdbcChatMemoryRepository 저장소다. 최근 20쌍(40개 메시지)만 is_active=true로 유지하며 가장 오래된 쌍은 false로 논리 삭제한다. source_message_id와 type으로 중복을 막고 원문 행을 재작성하지 않는다. ChatMemory는 활성 메시지만 조회한다. 기존 DB에는 migrations/20261128-sliding-context.sql을 적용한다.
+- context는 임베딩 없는 JdbcChatMemoryRepository 저장소다. 최근 20쌍(40개 메시지)만 is_active=true로 유지하며 가장 오래된 쌍은 false로 논리 삭제한다. source_message_id와 type으로 중복을 막고 원문 행을 재작성하지 않는다. ChatMemory는 활성 메시지만 조회한다.
 - 비활성 대화가 20쌍 쌓이면 그 구간을 요약한다. 요약 저장·최근 5개 유지·요약된 비활성 context 행 삭제는 같은 트랜잭션이다. 실패 시 해당 원문은 삭제하지 않는다. session_messages의 영구 원문·임베딩은 유지한다.
 - 프롬프트는 최근 요약 최대 5개와 활성 최근 20쌍을 사용한다. 21쌍은 요약 없이 활성 2~21·비활성 1, 40쌍은 요약 1~20·활성 21~40, 60쌍은 요약 2개·활성 41~60이다. 비활성 미요약 원문은 프롬프트에 넣지 않는다. 재시작 후 JDBC·영구 원문에서 복구한다.
 - 소유자 RAG는 전체 주제 최신 100쌍에서 사용자 발언 임베딩을 검색하고, 부족하면 소유자 장기기억을 검색한다. 정보이용자 질문·응답도 임베딩하되 searchViewerHistory로 현재 owner/viewer/session 범위에서만 검색한다. 이전 NULL 임베딩은 검색 시 보완한다. VIEWER_RAG는 본인 대화 문맥이며 소유자 사실 근거·성향 분석·장기기억으로 사용하지 않는다.
@@ -88,7 +102,7 @@ cd backend
 - 분석의 memories는 검토용 초안이며 별도로 임베딩·INSERT하지 않는다. 프로필은 서버 가중평균으로 갱신하고 장기기억은 위 원문 복사 정책만 사용한다. 임베딩 오류 시 원문은 NULL 벡터로 보존하고 저장 전에 보완한다.
 - 실제 수신 시각은 session_messages의 user_received_at·assistant_received_at에 보존한다. context.timestamp는 JDBC 정렬용이며 실제 사건 날짜로 사용하지 않는다.
 - runs는 실행 상태·진행 수·사용량 컬럼과 단계별 state JSON을 보존한다. 사용자 테이블에는 run_state가 없다. 완료 시 result에 프로필 스냅샷을 남기며 미완료 소유자 실행은 부분 UNIQUE 인덱스로 제한한다.
-- DB 교체는 migrations/20261128-replace-current-design.sql로 clone_lab 스키마만 트랜잭션 안에서 삭제·재생성한다. legacy 스키마·테이블을 만들지 않는다. schema.sql은 재실행 가능한 초기화 SQL이며 기존 구형 스키마를 자동 마이그레이션하지 않는다.
+- 과거 migrations SQL은 정리되어 현재 제공하지 않는다. schema.sql은 재실행 가능한 초기화 SQL이며 기존 구형 스키마를 자동 마이그레이션하거나 삭제하지 않는다.
 
 ## 요소·수치·저장 규칙
 
@@ -102,8 +116,8 @@ cd backend
 
 프로필 저장은 정책 `element-cap-v1`의 요소별 상한 `C=10·20·40`을 적용한다. 빠름 38개·중간 48개·느림 54개이며, 초기 실험 가설이다. 기존 점수가 NULL이면 기존 가중치를 0으로, 아니면 `min(기존 가중치, C)`로 계산한다. 새 점수는 `(기존 점수 × 인정 가중치 + 관찰 점수 × 근거 강도) / (인정 가중치 + 근거 강도)`이며 소수 둘째 자리 HALF_UP 반올림한다. 저장할 가중치는 `min(인정 가중치 + 근거 강도, C)`이다. 분모에는 상한 적용 전 합을 사용한다. 기존 40·가중치 200에 관찰 60·강도 2를 반영하면 상한 10은 43.33·가중치 10, 상한 20은 41.82·가중치 20, 상한 40은 40.95·가중치 40이다. 서버가 직접 계산하고 검증하며 관찰이 없는 요소는 유지한다. 기존 데이터는 일괄 수정하지 않고 해당 요소를 다음 저장할 때 상한을 적용한다. 새 상한이 40이더라도 기존 가중치 20을 부풀리지 않는다. 요소별 배정과 이유는 ELEMENTS.md에 명시한다. 저장 결과의 updatePolicyVersion·maxWeights로 적용 정책을 확인할 수 있다.
 
-- [ELEMENTS.md](ELEMENTS.md): 7개 영역 × 20개 요소의 코드·수치 기준·근거 예·오판 예·경계.
-- [clone-lab-design.sql](clone-lab-design.sql): DBML을 PostgreSQL로 변환하고 생성 컬럼·범위 검색·멱등성·벡터 인덱스를 보완한 검토용 DDL. 현재 DB에 실행하는 마이그레이션이 아니다. 반복 초기화용 schema.sql과 별개인 최초 생성 검토본이다. PgVectorStore의 자동 스키마 생성은 꺼 두었다.
+- [ELEMENTS.md](docs/ELEMENTS.md): 7개 영역 × 20개 요소의 코드·수치 기준·근거 예·오판 예·경계.
+- [clone-lab-design.sql](db/clone-lab-design.sql): DBML을 PostgreSQL로 변환하고 생성 컬럼·범위 검색·멱등성·벡터 인덱스를 보완한 검토용 DDL. 현재 DB에 실행하는 마이그레이션이 아니다. 반복 초기화용 schema.sql과 별개인 최초 생성 검토본이다. PgVectorStore의 자동 스키마 생성은 꺼 두었다.
 - 기준 생성기: `node backend/clone-lab/tools/generate-catalog.cjs` (저장소 루트에서 실행).
 - 기준 JSON: `backend/src/main/resources/clone-lab/catalog.json`. 생성기는 카탈로그 JSON과 요소 설명 문서를 만든다. SQL·DBML은 별도 관리해 구형 구조로 덮어쓰지 않는다.
 - 모든 점수는 소수 둘째 자리까지 `0~100`, 미확인은 `NULL`이다. 50은 중간 성향이다. 내향/외향은 `relations.social_orientation` 하나로 표현한다. 합계 100인 요소 그룹은 없다.

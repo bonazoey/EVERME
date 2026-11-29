@@ -10,6 +10,9 @@ import java.util.Set;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+
 @Component
 @Profile("clone-lab")
 public class LabValidation {
@@ -72,7 +75,9 @@ public class LabValidation {
       }
       score(point.get("score"));
       Object weight = point.get("strength");
-      if (!LabJson.isIntegral(weight) || LabJson.integer(weight) < 1 || LabJson.integer(weight) > 3) {
+      if (!LabJson.isIntegral(weight)
+          || LabJson.integer(weight) < 1
+          || LabJson.integer(weight) > 3) {
         throw LabException.invalid("근거 강도 오류입니다.");
       }
       sources(point.get("sourceIds"), allowed);

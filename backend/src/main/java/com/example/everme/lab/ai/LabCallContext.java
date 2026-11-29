@@ -1,9 +1,9 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.ai;
 
 import java.util.function.BooleanSupplier;
 
 /** Lets a pipeline stop retry waits without cancelling an HTTP request already in flight. */
-final class LabCallContext implements AutoCloseable {
+public final class LabCallContext implements AutoCloseable {
   // ##### 필드 #####
   private static final ThreadLocal<BooleanSupplier> CURRENT = new ThreadLocal<>();
   private static final ThreadLocal<Runnable> RETRY = new ThreadLocal<>();
@@ -11,11 +11,11 @@ final class LabCallContext implements AutoCloseable {
   private final Runnable previousRetry = RETRY.get();
 
   // ##### 생성자 #####
-  LabCallContext(BooleanSupplier running) {
+  public LabCallContext(BooleanSupplier running) {
     this(running, () -> {});
   }
 
-  LabCallContext(BooleanSupplier running, Runnable retry) {
+  public LabCallContext(BooleanSupplier running, Runnable retry) {
     CURRENT.set(running);
     RETRY.set(retry);
   }

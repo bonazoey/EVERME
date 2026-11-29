@@ -42,5 +42,7 @@ fs.mkdirSync(out, { recursive: true }); fs.writeFileSync(path.join(out, 'catalog
 // DDL/DBML은 clone-lab-design.dbml과 검토된 schema.sql에서 별도 관리한다.
 let md = '# 140개 요소 명세\n\n0~100 독립 점수. 50은 중간, NULL은 근거 부족이다. 정책 버전: element-cap-v1. 상한 10·20·40은 실험용 반영 속도이며 심리학적 신뢰도가 아니다. 아래 사례는 판단 지침이며 문장 하나만으로 극단 점수를 확정하는 규칙이 아니다.\n';
 for (const d of catalog.domains) { md += `\n## ${d.label}\n\n${d.definition}. 제외: ${d.exclude}.\n`; for (const e of d.elements) md += `\n### ${e.code} — ${e.label}\n\n${e.definition}\n\n- 기준: ${Object.entries(e.anchors).map(([n, t]) => `${n}=${t}`).join(' / ')}\n- 반영 정책: 상한 ${e.updatePolicy.maxWeight} / ${e.updatePolicy.rationale}\n- 경계: ${e.boundary}\n- 근거 예: ${e.positiveExample}\n- 오판 예: ${e.counterExample}\n`; }
-fs.writeFileSync(path.join(root, 'clone-lab/ELEMENTS.md'), md);
+const docs = path.join(root, 'clone-lab/docs');
+fs.mkdirSync(docs, { recursive: true });
+fs.writeFileSync(path.join(docs, 'ELEMENTS.md'), md);
 console.log('Generated 140 elements / 7 profile tables / 11 total tables');

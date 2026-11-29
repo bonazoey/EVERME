@@ -8,6 +8,8 @@
 - Controller는 HTTP 요청·응답과 입력 검증, Service는 업무 처리·트랜잭션, Dao는 DB 접근을 담당한다.
 - 일반 백엔드는 `com.example.everme` 하위의 `controller`, `service`, `dao`, `dto` 패키지에 배치한다.
 - Clone Lab은 `com.example.everme.lab` 내부에서 같은 계층을 구분한다. 실험 코드와 API의 `clone-lab` 프로필 조건을 유지한다.
+- Clone Lab의 `service`에는 업무 처리·분석 규칙·출처 검증을 둔다. Spring 설정은 형제 `config`, AI 통신·도구·출력 스키마는 형제 `ai`, 공통 예외·JSON 처리·시간 측정은 형제 `common`에 둔다. 고정 프롬프트는 기존 `prompt`를 유지한다.
+- 패키지 이동으로 서비스 필드를 공개하지 않는다. 다른 패키지에서 필요한 업무 처리는 서비스의 명시적인 메소드로 호출한다.
 - 클래스명은 `XxxController`, `XxxService`, `XxxDao`를 사용한다. MyBatis 매퍼 인터페이스는 `XxxMapper`로 구분한다.
 - 설정·검증·카탈로그 등 별도 책임의 클래스는 역할에 맞는 이름을 사용한다. 모든 클래스를 억지로 Service 또는 Dao로 명명하지 않는다.
 
@@ -26,13 +28,13 @@
 ## 주석
 
 - 설명 주석은 한국어로 작성한다. 클래스명·API명·필드명 등 기술 식별자는 원래 표기를 유지한다.
-- 필드와 생성자 구역은 기존 Lab 형식을 사용한다.
+- 필드·생성자·메소드 설명은 일반 `//` 주석으로 작성한다. `#####` 같은 장식 구분자는 사용하지 않는다.
 
 ```java
-// ##### 필드 #####
+// 필드
 private final LabService labService;
 
-// ##### 생성자 #####
+// 생성자
 public LabController(LabService labService) {
   this.labService = labService;
 }

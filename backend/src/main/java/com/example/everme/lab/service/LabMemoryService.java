@@ -9,6 +9,8 @@ import java.util.Set;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.dao.LabDao;
 import com.fasterxml.jackson.databind.ObjectMapper;
 

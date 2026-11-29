@@ -17,8 +17,14 @@ import org.slf4j.MDC;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
+import com.example.everme.lab.ai.LabAi.Result;
+import com.example.everme.lab.ai.LabAi;
+import com.example.everme.lab.ai.LabCallContext;
+import com.example.everme.lab.ai.LabSchemas;
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+import com.example.everme.lab.common.LabTiming;
 import com.example.everme.lab.prompt.LabPrompts;
-import com.example.everme.lab.service.LabAi.Result;
 
 /** One ordered producer and one ordered consumer; all durable checkpoints live in existing JSON. */
 @Service
@@ -140,8 +146,7 @@ public class LabPipeline {
             MDC.put(
                 "labSegment",
                 Integer.toString(
-                    LabJson.integer(LabJson.path(state(user), "generationReservation", "from"))
-                            / 10
+                    LabJson.integer(LabJson.path(state(user), "generationReservation", "from")) / 10
                         + 1));
             lab.appendAutomatic(user, batch);
             worked = true;
@@ -407,7 +412,8 @@ public class LabPipeline {
             lab.dao.updateProfile(user, merged);
             List<Map<String, Object>> currentTurns = lab.dao.mapper().turns(batch);
             Set<String> completedIds = new HashSet<>();
-            LabJson.list(selected.get("sourceIds")).forEach(id -> completedIds.add(LabJson.text(id)));
+            LabJson.list(selected.get("sourceIds"))
+                .forEach(id -> completedIds.add(LabJson.text(id)));
             lab.memory.complete(latest, currentTurns, completedIds);
             List<Object> changes = new ArrayList<Object>();
             current.put("changes", changes);
@@ -425,8 +431,7 @@ public class LabPipeline {
               change.put("stored", storedScore);
               if (LabJson.isNumber(previousScore)) {
                 change.put(
-                    "delta",
-                    LabJson.decimal(storedScore).subtract(LabJson.decimal(previousScore)));
+                    "delta", LabJson.decimal(storedScore).subtract(LabJson.decimal(previousScore)));
               } else {
                 change.put("delta", null);
               }

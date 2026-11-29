@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.config;
 
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
@@ -15,7 +15,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 @Profile("clone-lab")
 public class LabChatMemoryConfiguration {
   @Bean
-  JdbcChatMemoryRepository labChatMemoryRepository(
+  public JdbcChatMemoryRepository labChatMemoryRepository(
       JdbcTemplate jdbc, PlatformTransactionManager tx) {
     return JdbcChatMemoryRepository.builder()
         .jdbcTemplate(jdbc)
@@ -23,14 +23,15 @@ public class LabChatMemoryConfiguration {
         .dialect(
             new JdbcChatMemoryRepositoryDialect() {
               public String getSelectMessagesSql() {
-                return "SELECT c.content,c.type FROM clone_lab.context c LEFT JOIN clone_lab.session_messages m"
-                           + " ON m.id=c.source_message_id WHERE c.conversation_id=? AND c.is_active ORDER BY"
-                           + " m.pair_no, CASE c.type WHEN 'USER' THEN 0 ELSE 1 END,c.timestamp,c.id";
+                return "SELECT c.content,c.type FROM clone_lab.context c LEFT JOIN"
+                           + " clone_lab.session_messages m ON m.id=c.source_message_id WHERE"
+                           + " c.conversation_id=? AND c.is_active ORDER BY m.pair_no, CASE c.type"
+                           + " WHEN 'USER' THEN 0 ELSE 1 END,c.timestamp,c.id";
               }
 
               public String getInsertMessageSql() {
                 return "INSERT INTO clone_lab.context(conversation_id,content,type,timestamp)"
-                           + " VALUES(?,?,?,?)";
+                    + " VALUES(?,?,?,?)";
               }
 
               public String getSelectConversationIdsSql() {
@@ -38,7 +39,8 @@ public class LabChatMemoryConfiguration {
               }
 
               public String getDeleteMessagesSql() {
-                return "UPDATE clone_lab.context SET is_active=false WHERE conversation_id=? AND is_active";
+                return "UPDATE clone_lab.context SET is_active=false WHERE conversation_id=? AND"
+                           + " is_active";
               }
             })
         .build();

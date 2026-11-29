@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
+import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.dao.LabDao;
 
 /** 검색 범위는 LLM 인자가 아니라 서버가 선택한 소유자·참여자로 고정한다. */

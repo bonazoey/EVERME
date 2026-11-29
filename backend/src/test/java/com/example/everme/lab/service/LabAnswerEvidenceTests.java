@@ -9,6 +9,9 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+
 class LabAnswerEvidenceTests {
   private Map<String, Object> answer(String stage, String... ids) {
     Map<String, Object> answer = LabJson.object();
@@ -46,8 +49,7 @@ class LabAnswerEvidenceTests {
   @Test
   void supportsEachSourceAndPreservesSnapshot() {
     for (String type :
-        List.of(
-            "CHAT_CONTEXT", "SUMMARY", "SESSION_RAG", "MEMORY", "PROFILE", "VIEWER_RAG")) {
+        List.of("CHAT_CONTEXT", "SUMMARY", "SESSION_RAG", "MEMORY", "PROFILE", "VIEWER_RAG")) {
       LabAnswerEvidence evidence = new LabAnswerEvidence();
       Map<String, Object> detail = content("원본");
       evidence.add(type, "id", detail);

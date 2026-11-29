@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.config;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -13,6 +13,8 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
+
+import com.example.everme.lab.ai.LabAi;
 
 /** 최근 문맥과 장기 기억을 서로 다른 PgVectorStore로 구성한다. DDL은 수동 스키마를 사용한다. */
 @Configuration(proxyBeanMethods = false)

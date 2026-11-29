@@ -7,11 +7,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+
 /** 서버가 실제 제공한 자료만 출처로 인정하고 조회 여부와 인용 여부를 구분한다. */
 final class LabAnswerEvidence {
   private static final List<String> TYPES =
-      List.of(
-          "CHAT_CONTEXT", "SUMMARY", "SESSION_RAG", "MEMORY", "PROFILE", "VIEWER_RAG");
+      List.of("CHAT_CONTEXT", "SUMMARY", "SESSION_RAG", "MEMORY", "PROFILE", "VIEWER_RAG");
   private final Map<String, Map<String, Object>> sources = new LinkedHashMap<>();
   private final Set<String> checked = new HashSet<>();
 
@@ -23,7 +25,8 @@ final class LabAnswerEvidence {
 
   void add(String type, String id, Object details) {
     checked(type);
-    Map<String, Object> source = LabJson.isMap(details) ? LabJson.copy(LabJson.map(details)) : LabJson.object();
+    Map<String, Object> source =
+        LabJson.isMap(details) ? LabJson.copy(LabJson.map(details)) : LabJson.object();
     source.put("id", id);
     source.put("type", type);
     sources.put(id, source);

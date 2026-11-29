@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.ai;
 
 import java.util.List;
 import java.util.Map;
@@ -13,7 +13,12 @@ import org.springframework.ai.tool.method.MethodToolCallback;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
-import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+import com.example.everme.lab.service.LabCatalog;
+import com.example.everme.lab.service.LabRetrievalService;
+import com.example.everme.lab.service.LabService;
+import com.example.everme.lab.service.LabValidation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** Tool callbacks capture the server-selected owner; tool input cannot change that owner. */
@@ -70,18 +75,7 @@ public class LabCloneTools {
     }
     List<Object> items = LabJson.array();
     // 과거 viewer 이력의 NULL 임베딩은 검색 시 현재 범위의 원문으로만 보완한다.
-    while (true) {
-      List<Map<String, Object>> missing = lab.dao.mapper().viewerMissingEmbeddings(owner, viewer, session);
-      if (missing.isEmpty()) break;
-      List<float[]> vectors = lab.embedViewerHistory(missing);
-      for (int i = 0; i < missing.size(); i++) {
-        lab.dao
-            .mapper()
-            .embedding(
-                ((Number) missing.get(i).get("id")).longValue(),
-                LabDao.vector(vectors.get(i)));
-      }
-    }
+    lab.prepareViewerHistory(owner, viewer, session);
     for (Document document : retrieval.viewerHistory(owner, viewer, session, query)) {
       Map<String, Object> item = LabJson.object();
       item.put("id", "viewer:" + document.getId());
@@ -103,7 +97,7 @@ public class LabCloneTools {
     LabValidation.text(query, 1000, "검색어");
     List<Object> items = LabJson.array();
     for (Document document : retrieval.memories(owner, query)) {
-      Map<String, Object> meta = LabJson.map(LabJson.convert(lab.json, document.getMetadata()));
+      Map<String, Object> meta = LabJson.map(LabJson.convert(TOOL_JSON, document.getMetadata()));
       Map<String, Object> item = LabJson.object();
       item.put("id", "memory:" + document.getId());
       item.put("kind", LabJson.text(meta.get("kind")));

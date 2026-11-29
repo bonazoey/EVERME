@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.common;
 
 import java.util.UUID;
 
@@ -8,7 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 
 /** Safe phase timing: never records prompts, response bodies, topics, or credentials. */
 @Slf4j
-final class LabTiming implements AutoCloseable {
+public final class LabTiming implements AutoCloseable {
 
   // ##### 필드 #####
   private final String operation;
@@ -19,7 +19,7 @@ final class LabTiming implements AutoCloseable {
   private boolean successful;
 
   // ##### 생성자 #####
-  LabTiming(String operation) {
+  public LabTiming(String operation) {
     this.operation = operation;
     previousId = MDC.get("labRequestId");
     requestId = previousId == null ? UUID.randomUUID().toString() : previousId;
@@ -32,7 +32,7 @@ final class LabTiming implements AutoCloseable {
         operation);
   }
 
-  void mark(String phase) {
+  public void mark(String phase) {
     long now = System.nanoTime();
     log.info(
         "lab_timing requestId={} runId={} segment={} operation={} phase={} elapsedMs={} totalMs={}",
@@ -46,7 +46,7 @@ final class LabTiming implements AutoCloseable {
     last = now;
   }
 
-  void success() {
+  public void success() {
     successful = true;
   }
 

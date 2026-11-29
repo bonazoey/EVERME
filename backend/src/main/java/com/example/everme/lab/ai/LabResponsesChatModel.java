@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.ai;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -13,6 +13,8 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** Spring AI 1.1 has no native Responses model. Preserve reasoning/tool items in this adapter. */

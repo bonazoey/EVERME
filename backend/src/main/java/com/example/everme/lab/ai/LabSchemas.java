@@ -1,10 +1,12 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.ai;
 
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+
+import com.example.everme.lab.service.LabCatalog;
 
 /** Strict Responses JSON schemas. All object keys required; uncertainty is explicit null. */
 public class LabSchemas {

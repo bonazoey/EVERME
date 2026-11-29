@@ -9,6 +9,9 @@ import java.util.concurrent.Executors;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+
 import jakarta.annotation.PreDestroy;
 
 /** 자동 실행 체크포인트를 runs에 보존하고 서버 재시작 후 같은 구간에서 복구한다. */

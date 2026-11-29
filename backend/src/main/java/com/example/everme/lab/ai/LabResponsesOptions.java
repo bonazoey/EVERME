@@ -1,9 +1,11 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.ai;
 
 import java.util.List;
 import java.util.Map;
 
 import org.springframework.ai.chat.prompt.ChatOptions;
+
+import com.example.everme.lab.common.LabJson;
 
 /** Request-local Responses options; never stores a viewer's conversation on a singleton. */
 public record LabResponsesOptions(

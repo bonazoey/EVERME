@@ -11,6 +11,8 @@ import java.util.Set;
 
 import org.springframework.core.io.ClassPathResource;
 
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 // Spring Bean은 LabConfiguration.labCatalog가 load(json)로 만든다.
@@ -89,9 +91,11 @@ public class LabCatalog {
         target.put(field, LabJson.copy(domain.get(field)));
       }
       List<Object> domainElements = LabJson.list(domain.get("elements"));
-      Map<String, Object> first = LabJson.map(domainElements.isEmpty() ? null : domainElements.get(0));
+      Map<String, Object> first =
+          LabJson.map(domainElements.isEmpty() ? null : domainElements.get(0));
       String commonCounter =
-          LabJson.text(first.get("counterExample")).replace(LabJson.text(first.get("label")), "{요소}");
+          LabJson.text(first.get("counterExample"))
+              .replace(LabJson.text(first.get("label")), "{요소}");
       target.put("counterExample", commonCounter);
       List<Object> items = LabJson.childList(target, "elements");
       for (Object elementValue : domainElements) {

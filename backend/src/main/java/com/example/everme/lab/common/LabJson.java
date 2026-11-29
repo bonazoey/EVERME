@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.common;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -12,8 +12,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /**
  * Clone Lab의 JSON 값 도우미. JSON 객체는 Map, 배열은 List, 나머지는 String·Number·Boolean·null로 다룬다.
  *
- * <p>JsonNode의 path(...).asText()처럼 "없거나 형이 다르면 기본값"으로 읽는 동작을 같은 의미로 제공한다.
- * 문자열 변환은 반드시 write(...)를 쓴다. Map.toString()은 JSON이 아니다.
+ * <p>JsonNode의 path(...).asText()처럼 "없거나 형이 다르면 기본값"으로 읽는 동작을 같은 의미로 제공한다. 문자열 변환은 반드시 write(...)를
+ * 쓴다. Map.toString()은 JSON이 아니다.
  */
 public final class LabJson {
   private LabJson() {}

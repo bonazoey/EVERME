@@ -13,14 +13,19 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
+import com.example.everme.lab.ai.LabAi;
+import com.example.everme.lab.ai.LabCloneTools;
+import com.example.everme.lab.ai.LabSchemas;
+import com.example.everme.lab.ai.OpenAiLabClient;
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.prompt.LabPrompts;
 
 @Service
 @Profile("clone-lab")
 public class LabCloneService {
   // ##### 필드 #####
-  private static final Logger log =
-      LoggerFactory.getLogger(LabCloneService.class);
+  private static final Logger log = LoggerFactory.getLogger(LabCloneService.class);
   private final LabService lab;
   private final LabAi ai;
   private final LabCatalog catalog;
@@ -111,8 +116,7 @@ public class LabCloneService {
     HashSet<String> allowed = new HashSet<String>();
     LabAnswerEvidence evidence = new LabAnswerEvidence();
     evidence.checked("SESSION_RAG");
-    for (Document document :
-        retrieval.context(user, null, question)) {
+    for (Document document : retrieval.context(user, null, question)) {
       Map<String, Object> source = LabJson.object();
       source.put("id", document.getId());
       source.put("userText", String.valueOf(document.getMetadata().get("user_text")));
@@ -150,8 +154,7 @@ public class LabCloneService {
     long inTokens = 0, outTokens = 0, start = System.nanoTime();
     Map<String, Object> finalAnswer = null;
     for (int step = 0; step < 6; step++) {
-      LinkedHashMap<String, ToolCallback> callbacks =
-          new LinkedHashMap<String, ToolCallback>();
+      LinkedHashMap<String, ToolCallback> callbacks = new LinkedHashMap<String, ToolCallback>();
       if (!viewerUsed)
         callbacks.put("searchViewerHistory", cloneTools.viewerHistory(user, actor, sessionId));
       if (!memoryUsed) {
@@ -303,9 +306,7 @@ public class LabCloneService {
     // 정보이용자 이력은 현재 대화방 검색에만 쓰고 소유자 장기기억에는 넣지 않는다.
     float[] prepared = null;
     try {
-      prepared =
-          ai.embed(List.of(LabMemoryService.content(question, answerText)))
-              .getFirst();
+      prepared = ai.embed(List.of(LabMemoryService.content(question, answerText))).getFirst();
     } catch (LabException failure) {
       log.warn(
           "lab_viewer_embedding_deferred sessionId={} status={}", sessionId, failure.getMessage());

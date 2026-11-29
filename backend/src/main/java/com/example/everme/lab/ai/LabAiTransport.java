@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.ai;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -25,6 +25,9 @@ import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+import com.example.everme.lab.common.LabTiming;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.extern.slf4j.Slf4j;
@@ -211,8 +214,7 @@ public final class LabAiTransport {
       try {
         return Math.max(
             0,
-            ZonedDateTime.parse(
-                        value, DateTimeFormatter.RFC_1123_DATE_TIME)
+            ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME)
                     .toInstant()
                     .toEpochMilli()
                 - System.currentTimeMillis());
@@ -224,9 +226,7 @@ public final class LabAiTransport {
 
   private void waitRetry(int attempt, long specified, String route) throws IOException {
     long wait =
-        specified > 0
-            ? specified
-            : (1000L << attempt) + ThreadLocalRandom.current().nextLong(251);
+        specified > 0 ? specified : (1000L << attempt) + ThreadLocalRandom.current().nextLong(251);
     log.info(
         "lab_retry runId={} segment={} route={} attempt={} waitMs={}",
         MDC.get("labRunId"),
@@ -239,11 +239,7 @@ public final class LabAiTransport {
       while (System.nanoTime() < end) {
         checkRetry();
         Thread.sleep(
-            Math.min(
-                100,
-                Math.max(
-                    1,
-                    TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime()))));
+            Math.min(100, Math.max(1, TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime()))));
       }
       checkRetry();
       LabCallContext.retrying();

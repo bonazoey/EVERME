@@ -10,6 +10,10 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.example.everme.lab.ai.LabAi;
+import com.example.everme.lab.ai.LabSchemas;
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.dao.LabDao;
 import com.example.everme.lab.prompt.LabPrompts;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -139,8 +143,7 @@ public class LabContextService {
             if (LabJson.isMap(parsedRun)) {
               Map<String, Object> run = LabJson.map(parsedRun);
               if (session.toString().equals(LabJson.text(run.get("batchId")))
-                  && Set.of("running", "stopping")
-                      .contains(LabJson.text(run.get("status")))) {
+                  && Set.of("running", "stopping").contains(LabJson.text(run.get("status")))) {
                 Map<String, Object> metrics = LabJson.object();
                 metrics.put("inputTokens", result.inputTokens());
                 metrics.put("outputTokens", result.outputTokens());

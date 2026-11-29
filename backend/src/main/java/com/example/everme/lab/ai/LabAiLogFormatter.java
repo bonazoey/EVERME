@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.ai;
 
 import java.util.Map;
 
@@ -8,6 +8,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.ChatOptions;
 
+import com.example.everme.lab.common.LabJson;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** Human-readable formatting only; never changes the prompt sent to the model. */

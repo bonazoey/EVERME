@@ -23,9 +23,14 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.example.everme.lab.ai.LabAi.Result;
+import com.example.everme.lab.ai.LabAi;
+import com.example.everme.lab.ai.LabSchemas;
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+import com.example.everme.lab.common.LabTiming;
 import com.example.everme.lab.dao.LabDao;
 import com.example.everme.lab.prompt.LabPrompts;
-import com.example.everme.lab.service.LabAi.Result;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 @Service
@@ -81,7 +86,21 @@ public class LabService {
   }
 
   // ##### 정보이용자 원문 쌍을 현재 대화방 검색용으로 임베딩하는 메소드 #####
-  List<float[]> embedViewerHistory(List<Map<String, Object>> pairs) {
+  public void prepareViewerHistory(Long owner, Long viewer, Long session) {
+    while (true) {
+      List<Map<String, Object>> missing =
+          dao.mapper().viewerMissingEmbeddings(owner, viewer, session);
+      if (missing.isEmpty()) return;
+      List<float[]> vectors = embedViewerHistory(missing);
+      for (int i = 0; i < missing.size(); i++) {
+        dao.mapper()
+            .embedding(
+                ((Number) missing.get(i).get("id")).longValue(), LabDao.vector(vectors.get(i)));
+      }
+    }
+  }
+
+  private List<float[]> embedViewerHistory(List<Map<String, Object>> pairs) {
     return ai.embed(
         pairs.stream()
             .map(
@@ -193,8 +212,7 @@ public class LabService {
   }
 
   // ##### 테스트 대화 10쌍을 생성하는 메소드 #####
-  private Map<String, Object> generate(
-      Long user, String topic, boolean automatic, Long existing) {
+  private Map<String, Object> generate(Long user, String topic, boolean automatic, Long existing) {
     try (LabTiming timing = new LabTiming("dialogue.generate")) {
       Instant receivedAt = Instant.now();
       topic = topic == null ? "" : topic.strip();
@@ -589,8 +607,10 @@ public class LabService {
   void repairEmbeddings(Long user) {
     List<Map<String, Object>> missing = dao.mapper().missingEmbeddings(user);
     for (int offset = 0; offset < missing.size(); offset += 100) {
-      List<Map<String, Object>> group = missing.subList(offset, Math.min(offset + 100, missing.size()));
-      List<float[]> vectors = ai.embed(group.stream().map(row -> row.get("user_text").toString()).toList());
+      List<Map<String, Object>> group =
+          missing.subList(offset, Math.min(offset + 100, missing.size()));
+      List<float[]> vectors =
+          ai.embed(group.stream().map(row -> row.get("user_text").toString()).toList());
       if (vectors.size() != group.size()) throw LabException.invalid("대화 임베딩 개수가 다릅니다.");
       tx.executeWithoutResult(
           status -> {
@@ -613,8 +633,7 @@ public class LabService {
     LinkedHashMap<String, List<Map<String, Object>>> grouped =
         new LinkedHashMap<String, List<Map<String, Object>>>();
     HashMap<Integer, Object> summaries = new HashMap<Integer, Object>();
-    Object cached =
-        dao.parseMap(dao.requireBatch(user, batch).get("analysis")).get("summaryCache");
+    Object cached = dao.parseMap(dao.requireBatch(user, batch).get("analysis")).get("summaryCache");
     if (LabJson.isMap(cached)) {
       LabJson.map(cached).forEach((key, value) -> summaries.put(Integer.parseInt(key), value));
     }
@@ -704,10 +723,7 @@ public class LabService {
       for (Map<String, Object> item : group) {
         int strength = LabJson.integer(item.get("strength"));
         weight += strength;
-        sum =
-            sum.add(
-                LabJson.decimal(item.get("score"))
-                    .multiply(BigDecimal.valueOf(strength)));
+        sum = sum.add(LabJson.decimal(item.get("score")).multiply(BigDecimal.valueOf(strength)));
         for (Object id : LabJson.list(item.get("sourceIds"))) {
           ids.add(LabJson.text(id));
         }
@@ -717,9 +733,7 @@ public class LabService {
       if (explanation.length() > 2000) {
         explanation = explanation.substring(0, 1950) + "… 전체 근거 설명은 창별 분석을 참조하세요.";
       }
-      combined.put(
-          "score",
-          sum.divide(BigDecimal.valueOf(weight), 2, RoundingMode.HALF_UP));
+      combined.put("score", sum.divide(BigDecimal.valueOf(weight), 2, RoundingMode.HALF_UP));
       combined.put("strength", Math.min(3, weight));
       combined.put("sourceIds", new ArrayList<Object>(ids));
       combined.put("reason", explanation);
@@ -809,8 +823,7 @@ public class LabService {
               change.put("stored", storedScore);
               if (LabJson.isNumber(previousScore)) {
                 change.put(
-                    "delta",
-                    LabJson.decimal(storedScore).subtract(LabJson.decimal(previousScore)));
+                    "delta", LabJson.decimal(storedScore).subtract(LabJson.decimal(previousScore)));
               } else {
                 change.put("delta", null);
               }

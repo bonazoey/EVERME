@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.common;
 
 public class LabException extends RuntimeException {
   // ##### 필드 #####

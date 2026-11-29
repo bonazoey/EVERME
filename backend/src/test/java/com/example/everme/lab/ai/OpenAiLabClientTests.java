@@ -1,10 +1,7 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.ai;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.fasterxml.jackson.databind.*;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.*;
 import java.net.ConnectException;
@@ -17,9 +14,16 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.SSLHandshakeException;
+
 import org.junit.jupiter.api.*;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor;
+
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+import com.fasterxml.jackson.databind.*;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -84,10 +88,8 @@ class OpenAiLabClientTests {
 
   @Test
   void providerErrorsLogDetailsAndRequestIdWithoutLeakingKey() {
-    Logger logger =
-        (Logger) LoggerFactory.getLogger(LabAiTransport.class);
-    ListAppender<ILoggingEvent> appender =
-        new ListAppender<ILoggingEvent>();
+    Logger logger = (Logger) LoggerFactory.getLogger(LabAiTransport.class);
+    ListAppender<ILoggingEvent> appender = new ListAppender<ILoggingEvent>();
     appender.start();
     logger.addAppender(appender);
     server.createContext(
@@ -238,11 +240,9 @@ class OpenAiLabClientTests {
   @Test
   void transientConnectionsAndTimeoutsAreRetryableButTlsIsNot() {
     assertTrue(OpenAiLabClient.retryableConnection(new ConnectException()));
-    assertTrue(
-        OpenAiLabClient.retryableConnection(new HttpTimeoutException("timeout")));
+    assertTrue(OpenAiLabClient.retryableConnection(new HttpTimeoutException("timeout")));
     assertFalse(
-        OpenAiLabClient.retryableConnection(
-            new SSLHandshakeException("invalid certificate")));
+        OpenAiLabClient.retryableConnection(new SSLHandshakeException("invalid certificate")));
   }
 
   @Test
@@ -252,8 +252,7 @@ class OpenAiLabClientTests {
     assertTrue(LabJson.bool(result.data().get("ok")));
     assertEquals("gpt-6.1-sol", LabJson.text(request.get("model")));
     assertEquals("json_schema", LabJson.text(LabJson.path(request, "response_format", "type")));
-    assertTrue(
-        LabJson.bool(LabJson.path(request, "response_format", "json_schema", "strict")));
+    assertTrue(LabJson.bool(LabJson.path(request, "response_format", "json_schema", "strict")));
     assertEquals(schema(), LabJson.path(request, "response_format", "json_schema", "schema"));
     assertFalse(LabJson.bool(request.get("store")));
     assertFalse(request.containsKey("temperature"));
@@ -295,7 +294,8 @@ class OpenAiLabClientTests {
     List<Map<String, Object>> tools =
         List.of(
             new LabSchemas()
-                .tool("searchLongTermMemory", "search", Map.of("query", new LabSchemas().string())));
+                .tool(
+                    "searchLongTermMemory", "search", Map.of("query", new LabSchemas().string())));
     Map<String, Object> response = client.respond("rules", input, schema(), tools);
     assertEquals(raw, response);
     for (Object item : LabJson.list(response.get("output"))) input.add(item);
@@ -369,13 +369,9 @@ class OpenAiLabClientTests {
 
   @Test
   void simpleLoggerAdvisorLogsBothChatClients() {
-    Logger logger =
-        (Logger)
-            LoggerFactory.getLogger(
-                SimpleLoggerAdvisor.class);
+    Logger logger = (Logger) LoggerFactory.getLogger(SimpleLoggerAdvisor.class);
     Level previous = logger.getLevel();
-    ListAppender<ILoggingEvent> events =
-        new ListAppender<ILoggingEvent>();
+    ListAppender<ILoggingEvent> events = new ListAppender<ILoggingEvent>();
     events.start();
     logger.addAppender(events);
     logger.setLevel(Level.DEBUG);
@@ -393,10 +389,7 @@ class OpenAiLabClientTests {
       List<Object> input = LabJson.array();
       input.add(Map.of("role", "user", "content", "advisor-test"));
       client.respond("advisor rules", input, schema(), List.of());
-      List<String> messages =
-          events.list.stream()
-              .map(ILoggingEvent::getFormattedMessage)
-              .toList();
+      List<String> messages = events.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
       assertEquals(2, messages.stream().filter(message -> message.startsWith("request:")).count());
       assertEquals(2, messages.stream().filter(message -> message.startsWith("response:")).count());
       assertTrue(

@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.ai;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -22,6 +22,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
+import com.example.everme.lab.config.LabAiConfiguration;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** Spring AI facade. Services retain the lab contract, models own provider serialization. */
@@ -100,8 +103,7 @@ public class OpenAiLabClient implements LabAi {
         transport,
         LabAiConfiguration.chatModel(LabAiConfiguration.api(transport, key, base)),
         new LabResponsesChatModel(json, transport),
-        LabAiConfiguration.embeddingModel(
-            LabAiConfiguration.api(transport, key, base), embedding));
+        LabAiConfiguration.embeddingModel(LabAiConfiguration.api(transport, key, base), embedding));
   }
 
   // ##### 단계별 reasoning effort를 검증해 설정하는 메소드 #####

@@ -1,4 +1,4 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.config;
 
 import org.springframework.ai.document.MetadataMode;
 import org.springframework.ai.openai.OpenAiChatModel;
@@ -13,6 +13,8 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
 import org.springframework.retry.support.RetryTemplate;
 
+import com.example.everme.lab.ai.LabAiTransport;
+import com.example.everme.lab.ai.LabResponsesChatModel;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** Lab-specific models; production chat configuration is not injected into the experiment. */
@@ -35,7 +37,7 @@ public class LabAiConfiguration {
     return api(transport, key, base);
   }
 
-  static OpenAiApi api(LabAiTransport transport, String key, String base) {
+  public static OpenAiApi api(LabAiTransport transport, String key, String base) {
     return OpenAiApi.builder()
         .apiKey(key.isBlank() ? "lab-not-configured" : key)
         .baseUrl(base.replaceAll("/+$", ""))
@@ -50,7 +52,7 @@ public class LabAiConfiguration {
     return chatModel(api);
   }
 
-  static OpenAiChatModel chatModel(OpenAiApi api) {
+  public static OpenAiChatModel chatModel(OpenAiApi api) {
     return OpenAiChatModel.builder()
         .openAiApi(api)
         .defaultOptions(OpenAiChatOptions.builder().temperature(null).store(false).build())
@@ -64,7 +66,7 @@ public class LabAiConfiguration {
     return embeddingModel(api, model);
   }
 
-  static OpenAiEmbeddingModel embeddingModel(OpenAiApi api, String model) {
+  public static OpenAiEmbeddingModel embeddingModel(OpenAiApi api, String model) {
     return new OpenAiEmbeddingModel(
         api,
         MetadataMode.NONE,

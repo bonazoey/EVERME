@@ -2,10 +2,16 @@ package com.example.everme.lab.service;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.util.*;
+
+import org.junit.jupiter.api.*;
+
+import com.example.everme.lab.ai.LabCloneTools;
+import com.example.everme.lab.ai.LabSchemas;
+import com.example.everme.lab.common.LabException;
+import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.dao.LabMapper;
 import com.fasterxml.jackson.databind.*;
-import java.util.*;
-import org.junit.jupiter.api.*;
 
 class LabValidationTests {
   private final ObjectMapper json = new ObjectMapper();
@@ -61,8 +67,7 @@ class LabValidationTests {
       assertFalse(LabJson.text(e.get("boundary")).isBlank());
     }
     assertTrue(
-        LabJson.text(
-                LabJson.path(catalog.element("relations.social_orientation"), "anchors", "0"))
+        LabJson.text(LabJson.path(catalog.element("relations.social_orientation"), "anchors", "0"))
             .contains("내향"));
     assertTrue(
         LabJson.text(
@@ -123,7 +128,8 @@ class LabValidationTests {
   void catalogRejectsMissingInvalidDuplicateAndUnknownPolicies() {
     for (int mode = 0; mode < 5; mode++) {
       Map<String, Object> doc = catalog.document();
-      List<Object> elements = LabJson.list(LabJson.path(LabJson.list(doc.get("domains")).get(0), "elements"));
+      List<Object> elements =
+          LabJson.list(LabJson.path(LabJson.list(doc.get("domains")).get(0), "elements"));
       Map<String, Object> first = LabJson.map(elements.get(0));
       switch (mode) {
         case 0 -> first.remove("updatePolicy");
@@ -166,8 +172,7 @@ class LabValidationTests {
     Map<String, Object> family = LabJson.child(old, "values.family");
     family.put("score", 40);
     family.put("weight", 20);
-    List<Object> observations =
-        new ArrayList<Object>(List.of(observation("values.family", 60, 2)));
+    List<Object> observations = new ArrayList<Object>(List.of(observation("values.family", 60, 2)));
     assertEquals(
         22,
         LabJson.integer(

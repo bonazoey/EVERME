@@ -1,4 +1,5 @@
-package com.example.everme.lab.service;
+package com.example.everme.lab.ai;
+
 
 import java.util.List;
 import java.util.Map;
@@ -6,8 +7,8 @@ import java.util.Map;
 /**
  * 서비스가 의존하는 LLM 기능 인터페이스. 구현은 OpenAiLabClient, 테스트는 가짜 구현을 쓴다.
  *
- * <p>structured: JSON 스키마 응답, respond: 도구 호출 응답(원본), embed: 임베딩, models: 설정 조회.
- * JSON은 모두 Map(객체)·List(배열)로 주고받는다.
+ * <p>structured: JSON 스키마 응답, respond: 도구 호출 응답(원본), embed: 임베딩, models: 설정 조회. JSON은 모두
+ * Map(객체)·List(배열)로 주고받는다.
  */
 public interface LabAi {
   // 구조화 호출 한 번의 결과와 사용량 (LabService.metrics로 응답에 포함)
