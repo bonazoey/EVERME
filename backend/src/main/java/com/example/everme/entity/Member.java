@@ -7,8 +7,13 @@ import java.time.LocalDateTime;
 
 import lombok.Data;
 
-@Data 
+@Data
+@lombok.NoArgsConstructor
+@lombok.AllArgsConstructor
 public class Member {
+    // 실험 인물 설정과 누적 분석 프로필 버전. 인증 응답에는 노출하지 않는다.
+    private String persona;
+    private Long profileVersion = 0L;
     // 사용자 이름
     private String name;
     // 사용자 아이디
@@ -28,5 +33,5 @@ public class Member {
     private boolean active = true;
     // 가입일자
     private LocalDateTime createdAt;
-    
+
 }

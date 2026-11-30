@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.everme.lab.dao.LabProfileDao">
+  <insert id="insertProfileHabitsRow">
+    INSERT INTO clone_lab.profile_habits(member_email) VALUES(#{memberEmail}) ON CONFLICT(member_email) DO NOTHING
+  </insert>
+
+  <select id="selectProfileHabitsRow" resultType="string">
+    SELECT (to_jsonb(p)-'member_email'-'id')::text FROM clone_lab.profile_habits p WHERE member_email=#{memberEmail}
+  </select>
+
+  <update id="updateProfileHabitsRow">
+    UPDATE clone_lab.profile_habits SET
+    <foreach collection="scores" index="column" item="score" separator=",">
+      ${column}=#{score}
+    </foreach>, metadata=CAST(#{metadata} AS jsonb) WHERE member_email=#{memberEmail}
+  </update>
+</mapper>

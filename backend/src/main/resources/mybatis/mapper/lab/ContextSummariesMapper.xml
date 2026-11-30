@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.everme.lab.dao.LabContextDao">
+  <delete id="deletePrematureSummaries"><![CDATA[
+    DELETE FROM clone_lab.context_summaries WHERE session_id=#{sessionId}
+      AND segment_no > #{completedBlocks}
+  ]]></delete>
+
+  <select id="selectAllContextSummaries" resultType="map"><![CDATA[
+    SELECT id,session_id,segment_no,start_message_id,end_message_id,content
+    FROM clone_lab.context_summaries WHERE session_id=#{sessionId} ORDER BY segment_no
+  ]]></select>
+
+  <insert id="insertContextSummary"><![CDATA[
+    INSERT INTO clone_lab.context_summaries(session_id,segment_no,start_message_id,end_message_id,content)
+    VALUES(#{sessionId},#{segmentNo},#{startMessageId},#{endMessageId},#{content})
+    ON CONFLICT(session_id,segment_no) DO NOTHING
+  ]]></insert>
+
+  <delete id="deleteOldContextSummaries"><![CDATA[
+    DELETE FROM clone_lab.context_summaries WHERE session_id=#{sessionId} AND segment_no NOT IN (
+      SELECT segment_no FROM clone_lab.context_summaries WHERE session_id=#{sessionId}
+      ORDER BY segment_no DESC LIMIT 5)
+  ]]></delete>
+</mapper>

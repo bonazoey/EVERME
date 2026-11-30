@@ -1,0 +1,35 @@
+package com.example.everme.controller;
+
+import com.example.everme.common.ApiException;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.server.ResponseStatusException;
+
+// 이관한 API에만 적용하고 기존 회원 인증과 Lab의 예외 계약은 유지한다.
+@RestControllerAdvice(assignableTypes = {OwnerConversationController.class,
+    ViewerConversationController.class, AnalysisController.class, ProfileController.class})
+public class ApiErrorHandler {
+  // 일반 백엔드로 이관한 AI·공통 코드의 오류 상태를 그대로 응답한다.
+  @ExceptionHandler(ApiException.class)
+  public ResponseEntity<?> api(ApiException exception) {
+    return ResponseEntity.status(exception.status()).body(Map.of("message", exception.getMessage()));
+  }
+
+  @ExceptionHandler(ResponseStatusException.class)
+  public ResponseEntity<?> status(ResponseStatusException exception) {
+    String message = exception.getReason() == null ? "요청을 처리할 수 없습니다." : exception.getReason();
+    return ResponseEntity.status(exception.getStatusCode()).body(Map.of("message", message));
+  }
+
+  @ExceptionHandler({MethodArgumentNotValidException.class, MethodArgumentTypeMismatchException.class,
+      HttpMessageNotReadableException.class, IllegalArgumentException.class})
+  public ResponseEntity<?> input(Exception exception) {
+    return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("message", "입력값을 확인해 주세요."));
+  }
+}

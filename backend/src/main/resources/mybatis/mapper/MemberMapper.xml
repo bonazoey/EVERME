@@ -4,7 +4,7 @@
 <mapper namespace="com.example.everme.dao.MemberDao">
 
     <insert id="insert" parameterType="Member">
-        INSERT INTO member (name, email, password, birth_date, nationality, phone, gender, active, created_at, information)
+        INSERT INTO public.member (name, email, password, birth_date, nationality, phone, gender, active, created_at, information)
         VALUES (#{name}, #{email}, #{password}, #{birthDate}, #{nationality}, #{phone},
                 #{gender}, #{active}, COALESCE(CAST(#{createdAt} AS timestamp), CURRENT_TIMESTAMP),
                 jsonb_build_object(
@@ -42,18 +42,18 @@
     </update>
 
     <update id="updatePassword">
-        UPDATE member SET password = #{password} WHERE email = #{email} AND active = true
+        UPDATE public.member SET password = #{password} WHERE email = #{email} AND active = true
     </update>
     <update id="updateProfile">
-        UPDATE member SET name = #{name}, birth_date = #{birthDate}, nationality = #{nationality},
+        UPDATE public.member SET name = #{name}, birth_date = #{birthDate}, nationality = #{nationality},
                           phone = #{phone}, gender = #{gender}
         WHERE email = #{email} AND active = true
     </update>
     <update id="deactivate">
-        UPDATE member SET active = false WHERE email = #{email} AND active = true
+        UPDATE public.member SET active = false WHERE email = #{email} AND active = true
     </update>
     <update id="reactivate">
-        UPDATE member SET active = true WHERE email = #{email} AND active = false
+        UPDATE public.member SET active = true WHERE email = #{email} AND active = false
     </update>
     <select id="selectById" resultType="Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, active, created_at
@@ -63,9 +63,44 @@
     </select>
     <select id="selectForLogin" resultType="Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, active, created_at
-        FROM member WHERE email = #{email}
+        FROM public.member WHERE email = #{email}
     </select>
 
    
+
+    <select id="selectMemberByEmail" resultType="com.example.everme.entity.Member">
+        SELECT name, email, password, birth_date, nationality, phone, gender, active, created_at
+        FROM public.member
+        WHERE email = #{email}
+        and active  = true
+    </select>
+
+
+
+<select id="selectAllMembers" resultType="map"><![CDATA[
+    SELECT email,name,profile_version,created_at FROM public.member WHERE active=true ORDER BY created_at DESC
+  ]]></select>
+
+  <select id="selectMember" resultType="map"><![CDATA[
+    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND active=true
+  ]]></select>
+
+  <select id="selectMemberForUpdate" resultType="map"><![CDATA[
+    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND active=true FOR UPDATE
+  ]]></select>
+
+  <insert id="insertLabMember"><![CDATA[
+    INSERT INTO public.member(email,name,persona,active) VALUES(#{email},#{name},CAST(#{persona} AS jsonb),true)
+  ]]></insert>
+
+  <update id="updateProfileVersion"><![CDATA[
+    UPDATE public.member SET profile_version=profile_version+1
+    WHERE email=#{email} AND profile_version=#{profileVersion}
+  ]]></update>
+
+  <select id="selectNextSerialValue" resultType="long"><![CDATA[
+    SELECT nextval(pg_get_serial_sequence(#{schemaName} || '.' || #{tableName}, #{columnName}))
+  ]]></select>
+
 
 </mapper>

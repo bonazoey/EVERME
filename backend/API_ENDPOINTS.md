@@ -2,11 +2,11 @@
 
 기준: 2026-11-26. Notion 요구사항·화면·ETL/RAG 아키텍처를 반영한다. X·구현 범위 밖·관리자는 제외하며 검토 중 항목은 초안으로 포함한다.
 
-설계 변경: 실행 코드 58개는 유지하며, 아래 지식 5대 분류 목표 계약은 59개다. 상세는 문서 끝의 변경 설계를 참조한다.
+설계 변경: 실행 코드 57개, 지식 5대 분류 목표 계약은 58개다. 상세는 문서 끝의 변경 설계를 참조한다.
 
 ## 구현 경계
 
-컨트롤러 9개, 엔드포인트 58개. 모든 엔드포인트 메서드 본문은 `return null;` 한 줄만 포함한다. 반환형은 향후 응답 계약 확정을 위한 `ResponseEntity<?>`이며 501 응답·예외·상태 처리 코드는 없다. 현재 정상 바인딩 요청은 기본 빈 응답이므로 실제 기능 성공을 의미하지 않는다. Spring MVC의 기본 입력 바인딩은 동작한다.
+컨트롤러 8개, 엔드포인트 57개. 모든 엔드포인트 메서드 본문은 `return null;` 한 줄만 포함한다. 반환형은 향후 응답 계약 확정을 위한 `ResponseEntity<?>`이며 501 응답·예외·상태 처리 코드는 없다. 현재 정상 바인딩 요청은 기본 빈 응답이므로 실제 기능 성공을 의미하지 않는다. Spring MVC의 기본 입력 바인딩은 동작한다.
 
 Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업무 메서드·주입·SQL·인증·인가·검증·ETL·RAG·음성 처리·DB 변경은 후속 구현한다. 기존 루트 HomeController는 유지한다.
 
@@ -34,7 +34,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | AccountController | GET | `/api/me` | 없음 | FR-006: 내 프로필. |
 | AccountController | PATCH | `/api/me` | ProfileRequest | FR-006: 프로필 변경. |
 | AccountController | POST | `/api/me/profile-image` | multipart file | FR-006: 프로필 이미지 업로드. |
-| AccountController | DELETE | `/api/me` | 없음 | FR-007; NFR-013: 회원탈퇴 및 논리 비활성화. 동의 철회는 탈퇴 시에만 처리한다. |
+| AccountController | DELETE | `/api/me` | 없음 | FR-007; NFR-013: 회원탈퇴 및 논리 비활성화.  |
 | AccountController | GET | `/api/me/conversation-settings` | 없음 | FR-019: 대화 설정. |
 | AccountController | PATCH | `/api/me/conversation-settings` | SettingsRequest | FR-019: 음성 종류 변경. |
 | AuthController | POST | `/api/auth/signup` | SignupRequest | FR-001,008: 회원가입. |
@@ -46,7 +46,6 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | AuthController | POST | `/api/auth/password-resets` | PasswordChangeRequest | FR-005: 본인 인증 토큰으로 비밀번호 재설정. |
 | CloneController | GET | `/api/me/clone` | 없음 | FR-048,055: 클론 요약 프로필·충분성·최근 갱신. |
 | CloneController | GET | `/api/viewer/clones` | 경로/쿼리 | FR-079: 이용 가능한 클론. |
-| ConsentDocumentController | GET | `/api/consent-documents` | 없음 | FR-008: 약관·동의 문서 및 버전 조회. |
 | InvitationController | POST | `/api/me/invitations` | InvitationRequest | FR-071,072: 초대를 통한 정보이용자 등록. |
 | InvitationController | GET | `/api/viewer/invitations` | 경로/쿼리 | FR-073: 받은 초대 목록. |
 | InvitationController | PATCH | `/api/viewer/invitations/{invitationId}` | InvitationResponseRequest | FR-073: 초대 수락 또는 거절. |
@@ -83,7 +82,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 ## 요청과 정책
 
 - ViewerConversationRequest는 cloneId만 포함한다. 사용자 세션 생성에는 요청 DTO가 없다. 목록은 page=0, size=20 기본값이며 대변인 목록에만 선택 cloneId 필터가 있다.
-- 가입은 모든 필수 문서 동의를 요구한다. 개별 동의 조회·변경·철회 API는 없고 탈퇴 시만 철회한다. 약관 문서 조회는 유지한다.
+- 가입 요청은 agreedToTerms=true를 요구하는 계약이다. 동의 문서·이력 저장 및 개별 동의 API는 없다. 약관은 프론트에 하드코딩하며 문서 조회 API와 동의 저장 테이블은 없다.
 - text/voice 전환은 프론트엔드 상태이며 /mode API는 없다. 음성 종류는 계정 설정으로 유지한다.
 - DELETE는 외부 자원 제거 계약이며 DB에서는 논리 비활성화로 구현할 예정이다.
 - 메시지는 content를 받는다. 향후 messageId로 스트림·중단·음성·근거 경로를 연결한다. SSE·TTS·STT 전달 프로토콜과 성공 응답 DTO는 후속 확정한다.
@@ -118,7 +117,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | [FR-005 비밀번호 재설정](https://app.notion.com/b0d1a5bdc52082ad995e01914ec99d44) | 확정 | `POST /api/auth/password-reset-requests`<br>`POST /api/auth/password-resets` |
 | [FR-006 프로필 관리](https://app.notion.com/0981a5bdc52082b0942d011b31ccec37) | 확정 | `GET /api/me`<br>`PATCH /api/me`<br>`POST /api/me/profile-image` |
 | [FR-007 회원탈퇴](https://app.notion.com/5fe1a5bdc5208313a8fd01834e6b6b1e) | 확정 | `DELETE /api/me` |
-| [FR-008 약관 및 동의 관리](https://app.notion.com/8071a5bdc52082ffab00014440d14a09) | 확정 | `POST /api/auth/signup`에서 전체 동의 수신; `GET /api/consent-documents`; 탈퇴 시에만 철회 |
+| [FR-008 약관 및 동의 관리](https://app.notion.com/8071a5bdc52082ffab00014440d14a09) | 확정 | 프론트에 약관 하드코딩; `POST /api/auth/signup`에서 agreedToTerms 수신; 동의 테이블 없음 |
 | [FR-009 텍스트 대화](https://app.notion.com/a851a5bdc52082c791d8011f1b7dacfe) | 확정 | `POST /api/owner/conversations/{conversationId}/messages`<br>`POST /api/viewer/conversations/{conversationId}/messages` |
 | [FR-010 실시간 음성 인식](https://app.notion.com/6bb1a5bdc5208282bd050131fda8dcbf) | 확정 | `POST /api/owner/conversations/{conversationId}/speech-recognitions`<br>`POST /api/viewer/conversations/{conversationId}/speech-recognitions` |
 | [FR-011 실시간 음성 출력](https://app.notion.com/a391a5bdc520831f9f0b81b533056688) | 확정 | `GET /api/owner/conversations/{conversationId}/messages/{messageId}/audio`<br>`GET /api/viewer/conversations/{conversationId}/messages/{messageId}/audio` |
@@ -239,7 +238,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 
 ## 지식 5대 분류 변경 설계 (2026-11-26)
 
-아래는 **설계 계약 변경**이며 현재 Java/DTO/EndpointContractTests는 변경하지 않았다. 위 목록은 실행 코드 58개 경로의 인벤토리다. 목표는 기존 9개 도메인 그대로 59개 경로다.
+아래는 **설계 계약 변경**이며 약관 제거에 따라 Java/DTO/EndpointContractTests를 갱신했다. 위 목록은 실행 코드 57개 경로의 인벤토리다. 목표는 기존 8개 도메인 그대로 58개 경로다.
 
 | 메서드 | 경로 | 변경 | 현재 코드 |
 | --- | --- | --- | --- |
@@ -253,3 +252,29 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 kind는 FACT/MEMORY/VALUE/PREFERENCE/BEHAVIOR 중 하나이며 미지정 전체다. informationId는 knowledge_items.id다. 상세는 해당 버전의 단일 분류 상세 테이블을 JOIN하고 이력·출처·충돌을 제공한다. summary는 버전 수가 아닌 유효한 활성 항목 수를 5종별 집계한다.
 
 요청/응답과 후속 테스트는 [ANALYSIS_API.md](design/ANALYSIS_API.md), 기계 판독 계약은 [openapi.json](design/openapi.json), 호출·TX·병합·권한 설계는 [BACKEND_ARCHITECTURE.md](design/BACKEND_ARCHITECTURE.md)를 따른다. 조회 필터는 분류별 공개 권한 설정이 아니며 지식 수정/제외 API는 추가하지 않는다.
+# 일반 컨트롤러 이관 상태
+
+Lab 코드는 유지하고 일반 컨트롤러의 대응 메소드만 연결했다. 회원가입·로그인·내 프로필의 기존 구현과 접근·초대·클론 목록 골격은 유지한다. 대화·메시지 ID는 현재 DB 기준인 Long이다.
+
+| 메소드·경로 | 현재 연결 |
+| --- | --- |
+| GET `/api/owner/conversations` | 인증 회원의 사용자 대화 목록, page/size 적용 |
+| GET `/api/owner/conversations/{conversationId}` | 인증 회원 소유의 대화 상세 |
+| POST `/api/owner/conversations/{conversationId}/messages` | `{content}`를 Entity로 변환해 실제 대화 전송 |
+| POST `/api/viewer/conversations` | `{ownerEmail}`로 대변인 대화 시작. 이용자는 JWT 이메일 |
+| GET `/api/viewer/conversations/current?ownerEmail=...` | 해당 소유자와 인증 이용자의 현재 대화 |
+| GET `/api/viewer/conversations/{conversationId}` | 참여자 확인 후 현재 대화 조회. 이전 대화는 501 |
+| POST `/api/viewer/conversations/{conversationId}/messages` | 참여자 확인 후 `{content}`로 질문 |
+| POST `/api/me/analysis/conversations/{conversationId}` | 분석 실행 |
+| POST `/api/me/analysis/conversations/{conversationId}/save` | 분석 결과 저장 |
+| GET `/api/me/analysis/profile` | 인증 회원의 누적 성향 조회. 회원 기본정보 GET `/api/me`와 구분 |
+
+Service·Dao·DTO·Entity와 AI·설정·support를 일반 패키지로 이관했고 연결 API는 일반 서비스를 참조한다.
+일반 기능은 `!clone-lab` 환경에서 활성화한다. 중복 `Test*Controller`는 제거하고 테스트 API·화면은
+기존 `lab/controller`에서만 제공한다. `RunService`, `ExperimentService`, `Pipeline`은 테스트 코드로
+보존하며 `!clone-lab & migration-test`에서만 활성화한다.
+일반 실행에는 `/api/lab` 테스트 경로와 `/lab` 테스트 화면을 등록하지 않는다.
+일반 소스는 모든 테이블을 `public`으로 조회한다. 공유 DB `192.168.5.17:5432/postgres`의
+24개 테이블도 public으로 통합했다. Lab 전용 DB·Mapper는 clone_lab 구조를 유지한다.
+
+대변인 공개·초대 권한은 아직 미구현이므로 연결된 일반 API에서는 본인 클론만 허용한다. 타인 클론은 403, UUID cloneId 해석은 501이다. 사용자 빈 대화방 생성, 대변인 전체 목록, 제목 변경·비활성화·원문 변경·SSE·음성·분석 정보 목록/상세 등 대응 구현이 없는 메소드는 기존 null 골격을 유지한다. 합성 대화 생성·자동 실행·실험 화면 API는 일반 컨트롤러에 추가하지 않았다.

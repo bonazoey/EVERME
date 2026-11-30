@@ -39,8 +39,10 @@ compose.yaml
 
 #docs
 docs/
-PRODUCT.md
+!backend/clone-lab/docs/
+!backend/clone-lab/docs/**
 output/
+notes/
 
 # backend rules (scoped to /backend)
 /backend/**/HELP.md

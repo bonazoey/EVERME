@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.everme.dao.MemoryDao">
+  <insert id="insertArchivedMemory"><![CDATA[
+    INSERT INTO public.vector_store(owner_email,source_session_record_id,content,embedding,metadata)
+    SELECT s.owner_email,m.id,m.content,m.embedding,m.metadata
+      || jsonb_build_object('record_type','conversation_archive',
+           'source_ids',jsonb_build_array(m.id::text),
+           'source_excerpts',jsonb_build_array(jsonb_build_object('source_id',m.id::text,'user_text',m.user_text)))
+    FROM public.session_messages m JOIN public.sessions s ON s.session_id=m.session_id
+    WHERE m.id=#{id} AND m.status='saved' AND m.embedding IS NOT NULL AND s.conversation_type='owner'
+    ON CONFLICT(source_session_record_id) DO NOTHING
+  ]]></insert>
+
+  <select id="selectAllOverflowMessages" resultType="map"><![CDATA[
+    SELECT m.id FROM public.session_messages m JOIN public.sessions s ON s.session_id=m.session_id
+    WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner'
+    ORDER BY m.sequence_no DESC OFFSET 100
+  ]]></select>
+
+  <select id="selectAllMemories" resultType="map"><![CDATA[
+    SELECT id,content,metadata::text FROM public.vector_store WHERE owner_email=#{ownerEmail} ORDER BY created_at,id
+  ]]></select>
+
+  <select id="selectArchiveReady" resultType="boolean"><![CDATA[
+    SELECT status='saved' AND embedding IS NOT NULL FROM public.session_messages WHERE id=#{id}
+  ]]></select>
+</mapper>
