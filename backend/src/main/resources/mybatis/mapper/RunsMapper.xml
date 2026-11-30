@@ -12,15 +12,15 @@
               ELSE jsonb_build_object('activeSince',(extract(epoch from active_since)*1000)::bigint) END
       || CASE WHEN heartbeat_at IS NULL THEN '{}'::jsonb
               ELSE jsonb_build_object('heartbeatAt',(extract(epoch from heartbeat_at)*1000)::bigint) END
-    FROM clone_lab.runs WHERE owner_email=#{ownerEmail} ORDER BY run_id DESC LIMIT 1
+    FROM public.runs WHERE owner_email=#{ownerEmail} ORDER BY run_id DESC LIMIT 1
   ]]></select>
 
   <update id="insertRunState"><![CDATA[
-    INSERT INTO clone_lab.runs(run_id,owner_email,session_id,mode,topic,status,error,
+    INSERT INTO public.runs(run_id,owner_email,session_id,mode,topic,status,error,
       target_pairs,generated_pairs,analyzed_pairs,saved_pairs,input_tokens,output_tokens,cached_tokens,
       llm_elapsed_ms,wall_elapsed_ms,retry_count,config,state,active_since,heartbeat_at,finished_at)
     SELECT (j->>'runId')::bigint,#{ownerEmail},(j->>'batchId')::bigint,j->>'mode',j->>'topic',
-      (j->>'status')::clone_lab.run_status,j->>'error',
+      (j->>'status')::public.run_status,j->>'error',
       COALESCE((j->>'targetPairs')::int,1000),COALESCE((j->>'generatedPairs')::int,0),
       COALESCE((j->>'analyzedPairs')::int,0),COALESCE((j->>'savedPairs')::int,0),
       COALESCE((j->>'inputTokens')::bigint,0),COALESCE((j->>'outputTokens')::bigint,0),
@@ -45,13 +45,13 @@
   ]]></update>
 
   <select id="selectAllInterruptedMembers" resultType="string"><![CDATA[
-    SELECT owner_email FROM clone_lab.runs WHERE status IN ('running','stopping')
+    SELECT owner_email FROM public.runs WHERE status IN ('running','stopping')
   ]]></select>
 
   <update id="updateRunResult"><![CDATA[
-    UPDATE clone_lab.runs SET result=CAST(#{result} AS jsonb)
+    UPDATE public.runs SET result=CAST(#{result} AS jsonb)
     WHERE owner_email=#{ownerEmail}
-      AND run_id=(SELECT max(run_id) FROM clone_lab.runs WHERE owner_email=#{ownerEmail})
+      AND run_id=(SELECT max(run_id) FROM public.runs WHERE owner_email=#{ownerEmail})
       AND status='completed'
   ]]></update>
 </mapper>

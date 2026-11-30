@@ -274,6 +274,7 @@ Service·Dao·DTO·Entity와 AI·설정·support를 일반 패키지로 이관�
 기존 `lab/controller`에서만 제공한다. `RunService`, `ExperimentService`, `Pipeline`은 테스트 코드로
 보존하며 `!clone-lab & migration-test`에서만 활성화한다.
 일반 실행에는 `/api/lab` 테스트 경로와 `/lab` 테스트 화면을 등록하지 않는다.
-소스가 참조하는 `public.member`와 `clone_lab` 스키마의 실제 데이터소스 적용은 별도 작업이다.
+일반 소스는 모든 테이블을 `public`으로 조회한다. 공유 DB `192.168.5.17:5432/postgres`의
+24개 테이블도 public으로 통합했다. Lab 전용 DB·Mapper는 clone_lab 구조를 유지한다.
 
 대변인 공개·초대 권한은 아직 미구현이므로 연결된 일반 API에서는 본인 클론만 허용한다. 타인 클론은 403, UUID cloneId 해석은 501이다. 사용자 빈 대화방 생성, 대변인 전체 목록, 제목 변경·비활성화·원문 변경·SSE·음성·분석 정보 목록/상세 등 대응 구현이 없는 메소드는 기존 null 골격을 유지한다. 합성 대화 생성·자동 실행·실험 화면 API는 일반 컨트롤러에 추가하지 않았다.

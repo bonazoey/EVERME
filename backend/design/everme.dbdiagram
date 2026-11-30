@@ -45,79 +45,79 @@
       },
       {
         "name": "sessions",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 488,
         "y": 1360
       },
       {
         "name": "runs",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 1192,
         "y": 2984
       },
       {
         "name": "session_messages",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 1192,
         "y": 2488
       },
       {
         "name": "context",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 1816,
         "y": 16
       },
       {
         "name": "context_summaries",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 1816,
         "y": 312
       },
       {
         "name": "vector_store",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 1816,
         "y": 616
       },
       {
         "name": "profile_emotion",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 488,
         "y": 1696
       },
       {
         "name": "profile_values",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 488,
         "y": 2512
       },
       {
         "name": "profile_interests",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 488,
         "y": 3320
       },
       {
         "name": "profile_decision",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 488,
         "y": 4136
       },
       {
         "name": "profile_habits",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 488,
         "y": 4952
       },
       {
         "name": "profile_relations",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 488,
         "y": 5768
       },
       {
         "name": "profile_expression",
-        "schemaName": "clone_lab",
+        "schemaName": "public",
         "x": 488,
         "y": 6576
       },
@@ -275,7 +275,7 @@
           "owner_email"
         ],
         "secondTableName": "sessions",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -290,7 +290,7 @@
           "viewer_email"
         ],
         "secondTableName": "sessions",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -305,7 +305,7 @@
           "owner_email"
         ],
         "secondTableName": "runs",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -314,13 +314,13 @@
           "session_id"
         ],
         "firstTableName": "sessions",
-        "firstSchemaName": "clone_lab",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
           "session_id"
         ],
         "secondTableName": "runs",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -329,13 +329,13 @@
           "session_id"
         ],
         "firstTableName": "sessions",
-        "firstSchemaName": "clone_lab",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
           "session_id"
         ],
         "secondTableName": "session_messages",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -344,13 +344,13 @@
           "memory_key"
         ],
         "firstTableName": "sessions",
-        "firstSchemaName": "clone_lab",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
           "conversation_id"
         ],
         "secondTableName": "context",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -359,13 +359,13 @@
           "id"
         ],
         "firstTableName": "session_messages",
-        "firstSchemaName": "clone_lab",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
           "source_message_id"
         ],
         "secondTableName": "context",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -374,13 +374,13 @@
           "session_id"
         ],
         "firstTableName": "sessions",
-        "firstSchemaName": "clone_lab",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
           "session_id"
         ],
         "secondTableName": "context_summaries",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -389,13 +389,13 @@
           "id"
         ],
         "firstTableName": "session_messages",
-        "firstSchemaName": "clone_lab",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
           "start_message_id"
         ],
         "secondTableName": "context_summaries",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -404,13 +404,13 @@
           "id"
         ],
         "firstTableName": "session_messages",
-        "firstSchemaName": "clone_lab",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
           "end_message_id"
         ],
         "secondTableName": "context_summaries",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -425,7 +425,7 @@
           "owner_email"
         ],
         "secondTableName": "vector_store",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -434,13 +434,13 @@
           "id"
         ],
         "firstTableName": "session_messages",
-        "firstSchemaName": "clone_lab",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
           "source_session_record_id"
         ],
         "secondTableName": "vector_store",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -455,7 +455,7 @@
           "member_email"
         ],
         "secondTableName": "profile_emotion",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "1",
         "checkPoints": []
       },
@@ -470,7 +470,7 @@
           "member_email"
         ],
         "secondTableName": "profile_values",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "1",
         "checkPoints": []
       },
@@ -485,7 +485,7 @@
           "member_email"
         ],
         "secondTableName": "profile_interests",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "1",
         "checkPoints": []
       },
@@ -500,7 +500,7 @@
           "member_email"
         ],
         "secondTableName": "profile_decision",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "1",
         "checkPoints": []
       },
@@ -515,7 +515,7 @@
           "member_email"
         ],
         "secondTableName": "profile_habits",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "1",
         "checkPoints": []
       },
@@ -530,7 +530,7 @@
           "member_email"
         ],
         "secondTableName": "profile_relations",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "1",
         "checkPoints": []
       },
@@ -545,7 +545,7 @@
           "member_email"
         ],
         "secondTableName": "profile_expression",
-        "secondSchemaName": "clone_lab",
+        "secondSchemaName": "public",
         "secondRelation": "1",
         "checkPoints": []
       },
@@ -584,7 +584,7 @@
           "session_id"
         ],
         "firstTableName": "sessions",
-        "firstSchemaName": "clone_lab",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
           "session_id"

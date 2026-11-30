@@ -6,7 +6,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-// clone_lab.vector_store
+// public.vector_store
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

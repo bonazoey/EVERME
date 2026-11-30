@@ -6,12 +6,12 @@
   ]]></sql>
 
   <select id="selectAllSessionPairs" resultType="map"><![CDATA[
-    SELECT id,pair_no,user_text,assistant_text FROM clone_lab.session_messages
+    SELECT id,pair_no,user_text,assistant_text FROM public.session_messages
     WHERE session_id=#{sessionId} ORDER BY pair_no
   ]]></select>
 
   <select id="selectAllSavedSources" resultType="map"><![CDATA[
-    SELECT e->>'user_text' AS user_text FROM clone_lab.sessions s
+    SELECT e->>'user_text' AS user_text FROM public.sessions s
     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(s.analysis->'processedEvidence','[]'::jsonb)) e
     WHERE owner_email=#{ownerEmail} AND conversation_type='owner'
   ]]></select>
@@ -19,46 +19,46 @@
   <select id="selectAllViewerMessages" resultType="map"><![CDATA[
     SELECT m.id,m.session_id,m.sequence_no,m.created_at,m.status,m.metadata::text,
            m.pair_no::int AS ordinal,m.user_text,m.assistant_text
-    FROM clone_lab.session_messages m JOIN clone_lab.sessions s ON s.session_id=m.session_id
+    FROM public.session_messages m JOIN public.sessions s ON s.session_id=m.session_id
     WHERE s.owner_email=#{ownerEmail} AND s.viewer_email=#{viewerEmail} AND s.session_id=#{sessionId}
       AND s.conversation_type='viewer'
     ORDER BY m.sequence_no
   ]]></select>
 
   <select id="selectAllViewerMessagesWithoutEmbedding" resultType="map"><![CDATA[
-    SELECT m.id,m.user_text,m.assistant_text FROM clone_lab.session_messages m
-    JOIN clone_lab.sessions s ON s.session_id=m.session_id
+    SELECT m.id,m.user_text,m.assistant_text FROM public.session_messages m
+    JOIN public.sessions s ON s.session_id=m.session_id
     WHERE s.session_id=#{sessionId} AND s.owner_email=#{ownerEmail} AND s.viewer_email=#{viewerEmail}
       AND s.conversation_type='viewer' AND m.embedding IS NULL ORDER BY m.pair_no LIMIT 32
   ]]></select>
 
   <select id="selectAllSessionMessages" resultType="map">
     SELECT <include refid="contextColumns"/>
-    FROM clone_lab.session_messages WHERE session_id=#{sessionId} ORDER BY sequence_no
+    FROM public.session_messages WHERE session_id=#{sessionId} ORDER BY sequence_no
   </select>
 
   <select id="selectAllRecentOwnerMessages" resultType="map"><![CDATA[
     SELECT * FROM (
-      SELECT m.* FROM clone_lab.session_messages m JOIN clone_lab.sessions s ON s.session_id=m.session_id
+      SELECT m.* FROM public.session_messages m JOIN public.sessions s ON s.session_id=m.session_id
       WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner'
       ORDER BY m.sequence_no DESC LIMIT 100) r
     ORDER BY sequence_no
   ]]></select>
 
   <select id="selectAllOwnerMessagesWithoutEmbedding" resultType="map"><![CDATA[
-    SELECT m.id,m.user_text FROM clone_lab.session_messages m
-    JOIN clone_lab.sessions s ON s.session_id=m.session_id
+    SELECT m.id,m.user_text FROM public.session_messages m
+    JOIN public.sessions s ON s.session_id=m.session_id
     WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND m.embedding IS NULL
     ORDER BY m.sequence_no
   ]]></select>
 
   <update id="updateMessageEmbedding"><![CDATA[
-    UPDATE clone_lab.session_messages SET embedding=CAST(#{embedding} AS vector)
+    UPDATE public.session_messages SET embedding=CAST(#{embedding} AS vector)
     WHERE id=#{id} AND embedding IS NULL
   ]]></update>
 
   <insert id="insertSessionMessage"><![CDATA[
-    INSERT INTO clone_lab.session_messages(id,session_id,content,embedding,metadata,user_text,assistant_text,
+    INSERT INTO public.session_messages(id,session_id,content,embedding,metadata,user_text,assistant_text,
       user_received_at,assistant_received_at,pair_no,status)
     VALUES(#{id},
       (CAST(#{metadata} AS jsonb)->>'session_id')::bigint,
@@ -70,20 +70,20 @@
       (CAST(#{metadata} AS jsonb)->>'user_received_at')::timestamptz,
       (CAST(#{metadata} AS jsonb)->>'assistant_received_at')::timestamptz,
       (CAST(#{metadata} AS jsonb)->>'ordinal')::bigint,
-      CAST(#{status} AS clone_lab.message_status))
+      CAST(#{status} AS public.message_status))
   ]]></insert>
 
   <update id="updateMessagesAnalyzed"><![CDATA[
-    UPDATE clone_lab.session_messages SET status='analyzed'
+    UPDATE public.session_messages SET status='analyzed'
     WHERE metadata->>'session_id'=CAST(#{sessionId} AS text) AND status='pending'
   ]]></update>
 
   <update id="updateMessagesPending"><![CDATA[
-    UPDATE clone_lab.session_messages SET status='pending'
+    UPDATE public.session_messages SET status='pending'
     WHERE metadata->>'session_id'=CAST(#{sessionId} AS text) AND status='analyzed'
   ]]></update>
 
   <update id="updateMessageStatus"><![CDATA[
-    UPDATE clone_lab.session_messages SET status=CAST(#{status} AS clone_lab.message_status) WHERE id=#{id}
+    UPDATE public.session_messages SET status=CAST(#{status} AS public.message_status) WHERE id=#{id}
   ]]></update>
 </mapper>

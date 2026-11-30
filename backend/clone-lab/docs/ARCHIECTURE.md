@@ -169,7 +169,8 @@ API 키는 기존 `OPENAI_API_KEY`를 사용한다. 생성 low, 분석·요약 m
 
 AI 구현은 일반 `ai` 패키지로 복사했다. 카탈로그는 일반 `support.Catalog`로 이관했으며
 전체 카탈로그 리소스는 기존 `clone-lab/catalog.json`을 공유한다. 업무 서비스도 일반 패키지로 복사했다.
-ChatMemory와 VectorStore는 현재 SQL과 동일한 `clone_lab` 스키마를 참조한다.
+일반 ChatMemory·VectorStore·Mapper·동적 프로필 조회는 `public` 스키마를 참조한다.
+Lab 전용 설정과 Mapper는 별도 실험 DB의 `clone_lab` 스키마를 유지한다.
 이 설정은 DB 접속 정보를 바꾸거나 테이블을 생성하지 않는다. Lab의 스키마 초기화와
 자동 실행 복구 ApplicationRunner도 일반 설정에 포함하지 않는다.
 일반 컨트롤러는 일반 서비스·DTO·엔티티를 참조하며 일반 서비스는 일반 DAO·AI·support를 사용한다.
@@ -194,8 +195,9 @@ MyBatis 자동 별칭은 일반 엔티티 패키지만 등록해 같은 이름�
 
 `mybatis/mapper/`의 테이블별 XML은 일반 DAO namespace로 연결한다.
 Lab용 SQL 원본은 `mybatis/mapper/lab/`에 보존하고 Lab DAO namespace로 연결한다.
-두 XML 묶음은 `mybatis_config.xml`에서 각각 한 번 등록한다. SQL 자체와 `clone_lab` 스키마
-참조는 유지하며 실제 DB 변경은 없다. 기존 Map 기반 조회도 이번 작업에서 엔티티로 바꾸지 않는다.
+두 XML 묶음은 `mybatis_config.xml`에서 각각 한 번 등록한다. 일반 XML은 `public`, Lab XML은
+`clone_lab`을 참조한다. 공용 MemberDao의 시퀀스 조회는 서비스가 고정 스키마 인자를 전달한다.
+기존 Map 기반 조회도 이번 작업에서 엔티티로 바꾸지 않는다.
 일반 서비스의 DAO 주입도 일반 패키지로 연결했다.
 
 일반 `prompt.Prompts`에는 기존 고정 프롬프트를 본문 변경 없이 복사했다.
@@ -221,7 +223,9 @@ Lab용 SQL 원본은 `mybatis/mapper/lab/`에 보존하고 Lab DAO namespace로 
 
 현재 일반 API의 접근·초대 구현, 대화 생성 등 기존 null 골격 메소드, 클론 ID 해석과 과거
 정보이용자 세션 조회 제한은 별도 구현 대상이다. DTO·서비스 이관이 이 기능들을 새로 구현하지는 않는다.
-일반 데이터소스에 이메일 기반 스키마를 실제 적용하는 작업도 이번 소스 이관에 포함하지 않는다.
+2026-11-30 공유 DB `192.168.5.17:5432/postgres`에 24개 테이블을 적용한 뒤 `public`으로 통합했다.
+`backend/design/everme.sql`은 public 기준 최초 생성용이고, 기존 혼합 스키마의 데이터 유지 이관은
+`backend/design/migrate-public-schema.sql`로 수행한다. Lab 전용 DB는 이관 대상이 아니다.
 
 ```text
 backend/clone-lab/

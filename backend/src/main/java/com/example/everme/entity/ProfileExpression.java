@@ -6,7 +6,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-// clone_lab.profile_expression
+// public.profile_expression
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

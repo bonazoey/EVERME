@@ -40,7 +40,7 @@
   ]]></update>
 
   <select id="selectNextSerialValue" resultType="long"><![CDATA[
-    SELECT nextval(pg_get_serial_sequence('clone_lab.' || #{tableName}, #{columnName}))
+    SELECT nextval(pg_get_serial_sequence(#{schemaName} || '.' || #{tableName}, #{columnName}))
   ]]></select>
 
 </mapper>

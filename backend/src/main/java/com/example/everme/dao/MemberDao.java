@@ -41,7 +41,7 @@ public interface MemberDao {
   Map<String, Object> selectMemberForUpdate(@Param("email") String email);
 
   // 지정한 테이블·컬럼에 연결된 시퀀스의 다음 값을 조회한다.
-  Long selectNextSerialValue(@Param("tableName") String tableName, @Param("columnName") String columnName);
+  Long selectNextSerialValue(@Param("schemaName") String schemaName, @Param("tableName") String tableName, @Param("columnName") String columnName);
 
   // ------------------------------------------------------------------------------------------------------------------
   // selectAll

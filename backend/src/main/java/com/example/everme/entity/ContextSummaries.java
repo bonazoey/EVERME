@@ -6,7 +6,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-// clone_lab.context_summaries
+// public.context_summaries
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

@@ -21,7 +21,7 @@ public final class SqlIdentifiers {
     if (!DOMAINS.contains(domain)) {
       throw new IllegalArgumentException("Unknown profile table");
     }
-    return "clone_lab.profile_" + domain;
+    return "public.profile_" + domain;
   }
 
   public static void profileColumns(Set<String> columns) {

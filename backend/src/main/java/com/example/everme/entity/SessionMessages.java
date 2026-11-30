@@ -6,7 +6,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-// clone_lab.session_messages
+// public.session_messages
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

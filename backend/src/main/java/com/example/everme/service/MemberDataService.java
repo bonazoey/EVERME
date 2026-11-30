@@ -77,7 +77,7 @@ public class MemberDataService {
   // 허용된 테이블·컬럼인지 확인하고 다음 시퀀스 값을 조회한다.
   public Long nextId(String table, String column) {
     SqlIdentifiers.sequence(table, column);
-    return memberDao.selectNextSerialValue(table, column);
+    return memberDao.selectNextSerialValue("public", table, column);
   }
 
   @Data
