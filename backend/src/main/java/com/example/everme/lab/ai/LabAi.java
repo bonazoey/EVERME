@@ -1,5 +1,9 @@
 package com.example.everme.lab.ai;
 
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.AllArgsConstructor;
+
 
 import java.util.List;
 import java.util.Map;
@@ -12,14 +16,46 @@ import java.util.Map;
  */
 public interface LabAi {
   // 구조화 호출 한 번의 결과와 사용량 (LabUsage.metrics로 응답에 포함)
-  record Result(
-      Map<String, Object> data,
-      String model,
-      long inputTokens,
-      long outputTokens,
-      long elapsedMs,
-      long cachedTokens,
-      int retries) {
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  static class Result {
+    private Map<String, Object> data;
+    private String model;
+    private long inputTokens;
+    private long outputTokens;
+    private long elapsedMs;
+    private long cachedTokens;
+    private int retries;
+
+    public Map<String, Object> data() {
+      return data;
+    }
+
+    public String model() {
+      return model;
+    }
+
+    public long inputTokens() {
+      return inputTokens;
+    }
+
+    public long outputTokens() {
+      return outputTokens;
+    }
+
+    public long elapsedMs() {
+      return elapsedMs;
+    }
+
+    public long cachedTokens() {
+      return cachedTokens;
+    }
+
+    public int retries() {
+      return retries;
+    }
+
     public Result(
         Map<String, Object> data,
         String model,

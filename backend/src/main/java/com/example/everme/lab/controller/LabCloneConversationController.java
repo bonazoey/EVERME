@@ -37,8 +37,8 @@ public class LabCloneConversationController {
   @PostMapping("/users/{user}/sessions")
   public LabResponse session(@PathVariable Long user, @RequestBody SessionRequest request) {
     Sessions entity = new Sessions();
-    entity.setViewerId(request.actorUserId());
-    return new LabResponse(labCloneConversationService.start(user, entity, request.batchId()));
+    entity.setViewerId(request.getActorUserId());
+    return new LabResponse(labCloneConversationService.start(user, entity, request.getBatchId()));
   }
 
   // 정보이용자 질문 폼의 전송 요청을 처리한다.
@@ -46,9 +46,9 @@ public class LabCloneConversationController {
   public LabResponse question(
     @PathVariable Long user, @Valid @RequestBody QuestionRequest request) {
     SessionMessages entity = new SessionMessages();
-    entity.setSessionId(request.sessionId());
-    entity.setUserText(request.question());
-    return new LabResponse(labCloneConversationService.answer(user, request.actorUserId(), entity));
+    entity.setSessionId(request.getSessionId());
+    entity.setUserText(request.getQuestion());
+    return new LabResponse(labCloneConversationService.answer(user, request.getActorUserId(), entity));
   }
 
 }

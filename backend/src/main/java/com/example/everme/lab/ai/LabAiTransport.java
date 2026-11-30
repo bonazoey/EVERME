@@ -1,5 +1,9 @@
 package com.example.everme.lab.ai;
 
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.AllArgsConstructor;
+
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -256,9 +260,32 @@ public final class LabAiTransport {
     }
   }
 
-  private record BufferedResponse(
-      HttpStatusCode status, String text, HttpHeaders headers, byte[] bytes)
-      implements ClientHttpResponse {
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  private static class BufferedResponse
+      implements ClientHttpResponse  {
+    private HttpStatusCode status;
+    private String text;
+    private HttpHeaders headers;
+    private byte[] bytes;
+
+    public HttpStatusCode status() {
+      return status;
+    }
+
+    public String text() {
+      return text;
+    }
+
+    public HttpHeaders headers() {
+      return headers;
+    }
+
+    public byte[] bytes() {
+      return bytes;
+    }
+
     public HttpStatusCode getStatusCode() {
       return status;
     }

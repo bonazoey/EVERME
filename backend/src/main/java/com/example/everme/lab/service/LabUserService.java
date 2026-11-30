@@ -1,5 +1,9 @@
 package com.example.everme.lab.service;
 
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.AllArgsConstructor;
+
 import com.example.everme.lab.support.LabCatalog;
 import com.example.everme.lab.support.LabValidation;
 
@@ -73,7 +77,21 @@ public class LabUserService {
     return labDao.selectNextSerialValue(table, column);
   }
 
-  public record UserCreation(Users user, Map<String, Object> metrics) {}
+  @Data
+  @NoArgsConstructor
+  @AllArgsConstructor
+  public static class UserCreation {
+    private Users user;
+    private Map<String, Object> metrics;
+
+    public Users user() {
+      return user;
+    }
+
+    public Map<String, Object> metrics() {
+      return metrics;
+    }
+}
 
   // 테스트 사용자 선택 목록을 조회한다.
   public List<LabQueryResponse.User> users() {

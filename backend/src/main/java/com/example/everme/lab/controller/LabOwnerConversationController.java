@@ -44,7 +44,7 @@ public class LabOwnerConversationController {
   public LabResponse generate(
       @PathVariable Long user, @Valid @RequestBody TopicRequest request) {
     Sessions entity = new Sessions();
-    entity.setTopic(request.topic());
+    entity.setTopic(request.getTopic());
     return new LabResponse(conversations.generate(user, entity));
   }
 
@@ -59,11 +59,11 @@ public class LabOwnerConversationController {
   public LabResponse message(
       @PathVariable Long user, @Valid @RequestBody OwnerMessageRequest request) {
     Sessions session = new Sessions();
-    session.setSessionId(request.batchId());
-    session.setTopic(request.topic());
+    session.setSessionId(request.getBatchId());
+    session.setTopic(request.getTopic());
     SessionMessages message = new SessionMessages();
-    message.setSessionId(request.batchId());
-    message.setUserText(request.content());
+    message.setSessionId(request.getBatchId());
+    message.setUserText(request.getContent());
     return new LabResponse(conversations.message(user, session, message));
   }
 }

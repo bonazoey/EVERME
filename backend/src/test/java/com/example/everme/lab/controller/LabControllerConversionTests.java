@@ -43,8 +43,8 @@ class LabControllerConversionTests {
     assertEquals("민서", input.get().getName());
     assertNull(input.get().getPersona());
     assertNull(input.get().getId());
-    assertEquals("1", response.id());
-    assertEquals("민서", response.name());
+    assertEquals("1", response.getId());
+    assertEquals("민서", response.getName());
   }
 
   @Test

@@ -34,7 +34,7 @@ public class LabRunController {
   public LabResponse run(
       @PathVariable Long user, @Valid @RequestBody TopicRequest request) {
     Sessions entity = new Sessions();
-    entity.setTopic(request.topic());
+    entity.setTopic(request.getTopic());
     return new LabResponse(labRunService.start(user, entity));
   }
 

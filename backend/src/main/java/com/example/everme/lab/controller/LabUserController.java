@@ -35,8 +35,8 @@ public class LabUserController {
   @PostMapping("/users")
   public UserCreatedResponse create(@Valid @RequestBody UserRequest request) {
     Users entity = new Users();
-    entity.setName(request.name());
-    UserCreation result = users.createUser(entity, request.seed());
+    entity.setName(request.getName());
+    UserCreation result = users.createUser(entity, request.getSeed());
     Users created = result.user();
     return new UserCreatedResponse(created.getId().toString(), created.getName(), result.metrics());
   }
