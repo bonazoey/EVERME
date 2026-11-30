@@ -3,17 +3,67 @@
     "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.dao.MemberDao">
 
-    <insert id="insert" parameterType="com.example.everme.entity.Member">
-        INSERT INTO member (name, email, password, birth_date, nationality, phone, gender, active, created_at)
+    <insert id="insert" parameterType="Member">
+        INSERT INTO member (name, email, password, birth_date, nationality, phone, gender, active, created_at, information)
         VALUES (#{name}, #{email}, #{password}, #{birthDate}, #{nationality}, #{phone},
-                #{gender}, #{active}, COALESCE(#{createdAt}, CURRENT_TIMESTAMP))
+                #{gender}, #{active}, COALESCE(CAST(#{createdAt} AS timestamp), CURRENT_TIMESTAMP),
+                jsonb_build_object(
+                    'overview', CAST(#{name} AS text) || '님',
+                    'basicFacts', jsonb_build_object(
+                        'name', CAST(#{name} AS text),
+                        'birthDate', CAST(#{birthDate} AS date),
+                        'nationality', CAST(#{nationality} AS text),
+                        'gender', CAST(#{gender} AS text)
+                    ),
+                    'keyFacts', NULL,
+                    'keyMemories', NULL,
+                    'recurringTopics', NULL,
+                    'updatedAt', COALESCE(CAST(#{createdAt} AS timestamp), CURRENT_TIMESTAMP)
+                ))
     </insert>
 
-    <select id="selectById" resultType="com.example.everme.entity.Member">
+    <insert id="insertDefaultSettings">
+        INSERT INTO everme_settings (member_email) VALUES (#{email})
+    </insert>
+
+    <select id="selectSettings" resultType="map">
+        SELECT voice_code AS "voice", personality_prompt AS "personalityPrompt"
+        FROM everme_settings WHERE member_email = #{email}
+    </select>
+    <insert id="ensureSettings">
+        INSERT INTO everme_settings (member_email) VALUES (#{email}) ON CONFLICT (member_email) DO NOTHING
+    </insert>
+    <update id="saveSettings">
+        UPDATE everme_settings SET
+            voice_code = COALESCE(#{voice}, voice_code),
+            personality_prompt = COALESCE(#{personalityPrompt}, personality_prompt),
+            updated_at = CURRENT_TIMESTAMP
+        WHERE member_email = #{email}
+    </update>
+
+    <update id="updatePassword">
+        UPDATE member SET password = #{password} WHERE email = #{email} AND active = true
+    </update>
+    <update id="updateProfile">
+        UPDATE member SET name = #{name}, birth_date = #{birthDate}, nationality = #{nationality},
+                          phone = #{phone}, gender = #{gender}
+        WHERE email = #{email} AND active = true
+    </update>
+    <update id="deactivate">
+        UPDATE member SET active = false WHERE email = #{email} AND active = true
+    </update>
+    <update id="reactivate">
+        UPDATE member SET active = true WHERE email = #{email} AND active = false
+    </update>
+    <select id="selectById" resultType="Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, active, created_at
         FROM member
         WHERE email = #{email}
         and active  = true
+    </select>
+    <select id="selectForLogin" resultType="Member">
+        SELECT name, email, password, birth_date, nationality, phone, gender, active, created_at
+        FROM member WHERE email = #{email}
     </select>
 
    

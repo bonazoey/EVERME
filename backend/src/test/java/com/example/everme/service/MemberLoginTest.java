@@ -16,7 +16,7 @@ class MemberLoginTest {
     @Test
     void onlyAnActiveMemberWithTheCorrectPasswordCanLogin() {
         MemberDao dao = mock(MemberDao.class);
-        MemberService service = new MemberService(dao);
+        MemberService service = new MemberService(dao, mock(org.springframework.mail.javamail.JavaMailSender.class), "", "http://localhost:3000");
         Member request = new Member();
         request.setEmail("member@example.com");
         request.setPassword("password123");
@@ -25,7 +25,7 @@ class MemberLoginTest {
 
         Member stored = new Member();
         stored.setPassword(new BCryptPasswordEncoder().encode("password123"));
-        when(dao.selectById(request.getEmail())).thenReturn(stored);
+        when(dao.selectForLogin(request.getEmail())).thenReturn(stored);
         assertEquals("success", service.login(request));
 
         request.setPassword("incorrect");
@@ -33,7 +33,20 @@ class MemberLoginTest {
 
         request.setPassword("password123");
         stored.setActive(false);
+        assertEquals("withdrawn", service.login(request));
+        request.setPassword("incorrect");
         assertEquals("wrongPassword", service.login(request));
+    }
+
+    @Test
+    void withdrawnLoginReturnsRecoveryCodeWithoutIssuingToken() {
+        MemberService service = mock(MemberService.class);
+        JwtService jwt = mock(JwtService.class);
+        when(service.login(any(Member.class))).thenReturn("withdrawn");
+        var response = new MemberController(service, jwt, mock(EmailVerificationService.class)).login(new LoginRequest());
+        assertEquals(403, response.getStatusCode().value());
+        assertEquals("ACCOUNT_WITHDRAWN", response.getBody().get("code"));
+        verifyNoInteractions(jwt);
     }
 
     @Test
@@ -42,7 +55,7 @@ class MemberLoginTest {
         JwtService jwt = mock(JwtService.class);
         when(service.login(any(Member.class))).thenReturn("wrongPassword");
 
-        var response = new MemberController(service, jwt).login(new LoginRequest());
+        var response = new MemberController(service, jwt, mock(EmailVerificationService.class)).login(new LoginRequest());
 
         assertEquals(401, response.getStatusCode().value());
         verifyNoInteractions(jwt);
@@ -58,7 +71,7 @@ class MemberLoginTest {
         request.setEmail("member@example.com");
         request.setPassword("password123");
 
-        var response = new MemberController(service, jwt).login(request);
+        var response = new MemberController(service, jwt, mock(EmailVerificationService.class)).login(request);
 
         assertEquals(200, response.getStatusCode().value());
         assertEquals("test-token", response.getBody().get("token"));

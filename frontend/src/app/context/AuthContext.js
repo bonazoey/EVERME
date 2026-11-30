@@ -60,7 +60,7 @@ export default function AuthContextProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ jwt, user, profileStatus, login, logout, isInitialized }}>
+    <AuthContext.Provider value={{ jwt, user, setUser, profileStatus, login, logout, isInitialized }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,5 +1,7 @@
 package com.example.everme.controller;
 
+import jakarta.validation.Valid;
+
 import com.example.everme.dto.*;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -51,8 +53,16 @@ public class AccountController {
 
     /** FR-006: 프로필 변경. */
     @PatchMapping("")
-    public ResponseEntity<?> updateProfile(@RequestBody ProfileRequest request) {
-        return null;
+    public ResponseEntity<?> updateProfile(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @Valid @RequestBody ProfileRequest request) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) return ResponseEntity.status(401).build();
+        try {
+            String email = jwtService.getEmail(authorization.substring(7));
+            if (!memberService.updateProfile(email, request)) return ResponseEntity.status(401).build();
+            return profile(authorization);
+        } catch (JwtException | IllegalArgumentException exception) {
+            return ResponseEntity.status(401).build();
+        }
     }
 
     /** FR-006: 프로필 이미지 업로드. */
@@ -61,22 +71,43 @@ public class AccountController {
         return null;
     }
 
-    /** FR-007; NFR-013: 회원탈퇴 및 논리 비활성화. 동의 철회는 탈퇴 시에만 처리한다. */
+    /** FR-007: 로그인한 회원을 비활성화한다. */
     @DeleteMapping("")
-    public ResponseEntity<?> withdraw() {
-        return null;
+    public ResponseEntity<?> withdraw(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) return ResponseEntity.status(401).build();
+        try {
+            String email = jwtService.getEmail(authorization.substring(7));
+            if (!memberService.withdraw(email)) return ResponseEntity.status(401).build();
+            return ResponseEntity.noContent().build();
+        } catch (JwtException | IllegalArgumentException exception) {
+            return ResponseEntity.status(401).build();
+        }
     }
 
-    /** FR-019: 대화 설정. */
+    private String settingsEmail(String authorization) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) return null;
+        try {
+            String email = jwtService.getEmail(authorization.substring(7));
+            Member member = memberService.getMember(email);
+            return member != null && member.isActive() ? email : null;
+        } catch (JwtException | IllegalArgumentException exception) { return null; }
+    }
+
     @GetMapping("/conversation-settings")
-    public ResponseEntity<?> settings() {
-        return null;
+    public ResponseEntity<?> settings(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        String email = settingsEmail(authorization);
+        if (email == null) return ResponseEntity.status(401).build();
+        return ResponseEntity.ok(memberService.getSettings(email));
     }
 
-    /** FR-019: 음성 종류 변경. */
     @PatchMapping("/conversation-settings")
-    public ResponseEntity<?> updateSettings(@RequestBody SettingsRequest request) {
-        return null;
+    public ResponseEntity<?> updateSettings(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @Valid @RequestBody SettingsRequest request) {
+        String email = settingsEmail(authorization);
+        if (email == null) return ResponseEntity.status(401).build();
+        if (request.getVoice() == null && (request.getPersonalityPrompt() == null || request.getPersonalityPrompt().isBlank())) return ResponseEntity.badRequest().build();
+        if (request.getPersonalityPrompt() != null && request.getPersonalityPrompt().isBlank()) return ResponseEntity.badRequest().build();
+        memberService.saveSettings(email, request.getVoice(), request.getPersonalityPrompt());
+        return ResponseEntity.noContent().build();
     }
 }
-

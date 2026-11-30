@@ -1,6 +1,7 @@
 package com.example.everme.conf;
 
 import org.springframework.context.annotation.Configuration;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -8,6 +9,8 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 // WebMvcConfigurer를 구현하여 Spring MVC의 CORS 설정을 추가합니다.
 public class CorsConfig implements WebMvcConfigurer {
+    @Value("${app.frontend-url:http://localhost:3000}")
+    private String frontendUrl;
 
     // 브라우저에서 다른 출처의 API를 호출할 때 적용할 접근 허용 규칙입니다.
     // 출처(origin)는 프로토콜, 호스트, 포트의 조합입니다.
@@ -16,7 +19,8 @@ public class CorsConfig implements WebMvcConfigurer {
         // 모든 요청 경로에 CORS 규칙을 적용합니다.
         registry.addMapping("/**")
                 // 로컬 프런트엔드 개발 서버의 출처를 허용합니다.
-                .allowedOrigins("http://localhost:3000")
+                .allowedOrigins(frontendUrl)
+                .allowCredentials(true)
                 // 교차 출처 요청에서 사용할 수 있는 HTTP 메서드를 지정합니다.
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                 // Content-Type, Authorization 등 모든 요청 헤더를 허용합니다.

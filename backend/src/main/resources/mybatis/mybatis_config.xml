@@ -7,6 +7,6 @@
         <setting name="jdbcTypeForNull" value="NULL" />
     </settings>
     <typeAliases>
-      
+        <typeAlias alias="Member" type="com.example.everme.entity.Member" />
     </typeAliases>
 </configuration>
