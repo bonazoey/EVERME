@@ -28,7 +28,7 @@ public class AccountController {
 
     /** FR-006: 내 프로필. */
     @GetMapping("")
-    public ResponseEntity<?> profile(@RequestHeader(value = "Authorization", required = false) String authorization) {
+    public ResponseEntity<Map<String, Object>> profile(@RequestHeader(value = "Authorization", required = false) String authorization) {
         if (authorization == null || !authorization.startsWith("Bearer ")) {
             return ResponseEntity.status(401).build();
         }
@@ -53,7 +53,7 @@ public class AccountController {
 
     /** FR-006: 프로필 변경. */
     @PatchMapping("")
-    public ResponseEntity<?> updateProfile(@RequestHeader(value = "Authorization", required = false) String authorization,
+    public ResponseEntity<Map<String, Object>> updateProfile(@RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody ProfileRequest request) {
         if (authorization == null || !authorization.startsWith("Bearer ")) return ResponseEntity.status(401).build();
         try {
@@ -73,7 +73,7 @@ public class AccountController {
 
     /** FR-007: 로그인한 회원을 비활성화한다. */
     @DeleteMapping("")
-    public ResponseEntity<?> withdraw(@RequestHeader(value = "Authorization", required = false) String authorization) {
+    public ResponseEntity<Void> withdraw(@RequestHeader(value = "Authorization", required = false) String authorization) {
         if (authorization == null || !authorization.startsWith("Bearer ")) return ResponseEntity.status(401).build();
         try {
             String email = jwtService.getEmail(authorization.substring(7));
@@ -94,14 +94,14 @@ public class AccountController {
     }
 
     @GetMapping("/conversation-settings")
-    public ResponseEntity<?> settings(@RequestHeader(value = "Authorization", required = false) String authorization) {
+    public ResponseEntity<Map<String, Object>> settings(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = settingsEmail(authorization);
         if (email == null) return ResponseEntity.status(401).build();
         return ResponseEntity.ok(memberService.getSettings(email));
     }
 
     @PatchMapping("/conversation-settings")
-    public ResponseEntity<?> updateSettings(@RequestHeader(value = "Authorization", required = false) String authorization,
+    public ResponseEntity<Void> updateSettings(@RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody SettingsRequest request) {
         String email = settingsEmail(authorization);
         if (email == null) return ResponseEntity.status(401).build();

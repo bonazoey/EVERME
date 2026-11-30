@@ -36,7 +36,7 @@ public class OwnerConversationController {
 
     /** FR-023: 본인 사용자 대화 조회. */
     @GetMapping("")
-    public ResponseEntity<?> list(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+    public ResponseEntity<java.util.List<QueryResponse.Session>> list(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
         String email = members.email(authorization);
         if (page < 0 || size < 1 || size > 100) throw new IllegalArgumentException("페이지 범위를 확인해 주세요.");
         return ResponseEntity.ok(service().batches(email).stream().skip((long) page * size).limit(size).toList());
@@ -50,7 +50,7 @@ public class OwnerConversationController {
 
     /** FR-023: 본인 사용자 대화 조회. */
     @GetMapping("/{conversationId}")
-    public ResponseEntity<?> detail(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId) {
+    public ResponseEntity<QueryResponse.Detail> detail(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId) {
         String email = members.email(authorization);
         return ResponseEntity.ok(QueryResponse.Detail.from(service().batch(email, conversationId)));
     }
@@ -69,7 +69,7 @@ public class OwnerConversationController {
 
     /** FR-009,014~016,021: 사용자 메시지 저장·AI 대화. 정보 추출·ETL 예약은 후속 서비스 내부 작업. */
     @PostMapping("/{conversationId}/messages")
-    public ResponseEntity<?> send(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @Valid @RequestBody MessageRequest request) {
+    public ResponseEntity<ApiResponse> send(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @Valid @RequestBody MessageRequest request) {
         String email = members.email(authorization);
         Sessions session = new Sessions();
         session.setSessionId(conversationId);

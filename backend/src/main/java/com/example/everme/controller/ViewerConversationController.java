@@ -47,7 +47,7 @@ public class ViewerConversationController {
 
     // 소유자 이메일로 대변인 세션을 시작한다. 이용자는 인증 회원으로 고정한다.
     @PostMapping("")
-    public ResponseEntity<?> create(@RequestHeader(value = "Authorization", required = false) String authorization, @Valid @RequestBody ViewerConversationRequest request) {
+    public ResponseEntity<ApiResponse> create(@RequestHeader(value = "Authorization", required = false) String authorization, @Valid @RequestBody ViewerConversationRequest request) {
         String viewer = members.email(authorization);
         if (request.getCloneId() != null) throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "클론 ID 조회는 아직 지원하지 않습니다. 소유자 이메일을 사용해 주세요.");
         access.requireCloneAccess(request.getOwnerEmail(), viewer);
@@ -58,7 +58,7 @@ public class ViewerConversationController {
 
     /** FR-070: 본인 대변인 대화 조회. 현재 클론 권한도 재검증 예정. */
     @GetMapping("/{conversationId}")
-    public ResponseEntity<?> detail(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId) {
+    public ResponseEntity<ApiResponse> detail(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId) {
         String viewer = members.email(authorization);
         String owner = access.ownerForViewer(viewer, conversationId);
         Map<String, Object> history = service().history(owner, viewer);
@@ -82,7 +82,7 @@ public class ViewerConversationController {
 
     /** FR-058,060~068,070: 대변인 질문 저장·RAG·응답 생성. 권한 검색·노출 검사·근거 저장은 후속 서비스 내부 작업. */
     @PostMapping("/{conversationId}/messages")
-    public ResponseEntity<?> send(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @Valid @RequestBody MessageRequest request) {
+    public ResponseEntity<ApiResponse> send(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @Valid @RequestBody MessageRequest request) {
         String viewer = members.email(authorization);
         String owner = access.ownerForViewer(viewer, conversationId);
         SessionMessages message = new SessionMessages();

@@ -74,13 +74,13 @@ public class GoogleOAuthController {
         } catch (JwtException | IllegalArgumentException ex) { return null; }
     }
     @GetMapping("/connection")
-    public ResponseEntity<?> connection(@RequestHeader(value = "Authorization", required = false) String authorization) {
+    public ResponseEntity<Map<String, Boolean>> connection(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = authenticatedEmail(authorization);
         if (email == null) return ResponseEntity.status(401).build();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("connected", google.isConnected(email)));
     }
     @PostMapping("/connection/start")
-    public ResponseEntity<?> startConnection(@RequestHeader(value = "Authorization", required = false) String authorization, HttpServletRequest request) {
+    public ResponseEntity<Map<String, String>> startConnection(@RequestHeader(value = "Authorization", required = false) String authorization, HttpServletRequest request) {
         String email = authenticatedEmail(authorization);
         if (email == null) return ResponseEntity.status(401).build();
         if (google.isConnected(email)) return ResponseEntity.status(409).build();
@@ -92,7 +92,7 @@ public class GoogleOAuthController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("url", uri.toString()));
     }
     @PostMapping("/connection/delete")
-    public ResponseEntity<?> disconnect(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestBody Map<String, String> body) {
+    public ResponseEntity<Void> disconnect(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestBody Map<String, String> body) {
         String email = authenticatedEmail(authorization);
         if (email == null) return ResponseEntity.status(401).build();
         Member login = new Member(); login.setEmail(email); login.setPassword(body.get("password"));
