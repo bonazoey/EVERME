@@ -42,10 +42,10 @@ public class OpenAiClient implements Ai {
   // Spring이 쓰는 유일한 생성자. 단계별 reasoning effort도 여기서 받아 configureEfforts로 검증한다.
   public OpenAiClient(
       ObjectMapper json,
-      @Value("${ai.api-key}") String key,
+      @Value("${spring.ai.openai.api-key}") String key,
       @Value("${ai.generation-model}") String generation,
       @Value("${ai.analysis-model}") String analysis,
-      @Value("${ai.answer-model}") String answer,
+      @Value("${spring.ai.openai.chat.options.model}") String answer,
       @Value("${ai.embedding-model}") String embedding,
       @Value("${ai.generation-reasoning-effort:low}") String generationEffort,
       @Value("${ai.analysis-reasoning-effort:medium}") String analysisEffort,

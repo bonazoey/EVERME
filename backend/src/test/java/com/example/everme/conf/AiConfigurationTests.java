@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
@@ -34,12 +35,15 @@ class AiConfigurationTests {
     when(connection.getMetaData()).thenReturn(metadata);
     when(metadata.getDatabaseProductName()).thenReturn("PostgreSQL");
     JdbcTemplate jdbc = new JdbcTemplate(dataSource);
-    runner(jdbc).run(context -> {
+    runner(jdbc).withPropertyValues(
+        "spring.ai.openai.api-key=config-test-key",
+        "spring.ai.openai.chat.options.model=config-test-answer").run(context -> {
       assertThat(context).hasNotFailed().hasSingleBean(Ai.class)
           .hasSingleBean(ChatMemory.class).hasSingleBean(AiSchemas.class)
           .hasSingleBean(Catalog.class).doesNotHaveBean(ApplicationRunner.class);
       assertThat(context).hasBean("sessionMessageStore").hasBean("memoryStore")
           .hasBean("chatModel").hasBean("responsesChatModel").hasBean("embeddingModel");
+      assertThat(context.getBean(Ai.class).models()).containsEntry("answer", "config-test-answer");
       verify(connection, never()).createStatement();
       verify(connection, never()).prepareStatement(anyString());
     });
@@ -55,6 +59,7 @@ class AiConfigurationTests {
 
   private ApplicationContextRunner runner(JdbcTemplate jdbc) {
     return new ApplicationContextRunner()
+        .withInitializer(new ConfigDataApplicationContextInitializer())
         .withBean(ObjectMapper.class, ObjectMapper::new)
         .withBean(JdbcTemplate.class, () -> jdbc)
         .withBean(PlatformTransactionManager.class, () -> mock(PlatformTransactionManager.class))

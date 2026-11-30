@@ -11,7 +11,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Profile;
-import org.springframework.context.annotation.PropertySource;
 import org.springframework.core.env.Environment;
 import org.springframework.retry.support.RetryTemplate;
 
@@ -21,7 +20,6 @@ import com.example.everme.ai.ResponsesChatModel;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 일반 백엔드 AI 통신과 단계별 모델을 구성한다. Lab 설정은 별도 프로필로 유지한다.
-@PropertySource("classpath:application-ai.properties")
 @Configuration(proxyBeanMethods = false)
 @Profile("!clone-lab")
 public class AiConfiguration {
@@ -36,10 +34,10 @@ public class AiConfiguration {
       @Qualifier("embeddingModel") OpenAiEmbeddingModel embeddingModel) {
     return new OpenAiClient(
         json,
-        environment.getRequiredProperty("ai.api-key"),
+        environment.getRequiredProperty("spring.ai.openai.api-key"),
         environment.getRequiredProperty("ai.generation-model"),
         environment.getRequiredProperty("ai.analysis-model"),
-        environment.getRequiredProperty("ai.answer-model"),
+        environment.getRequiredProperty("spring.ai.openai.chat.options.model"),
         environment.getRequiredProperty("ai.embedding-model"),
         environment.getRequiredProperty("ai.generation-reasoning-effort"),
         environment.getRequiredProperty("ai.analysis-reasoning-effort"),
@@ -51,7 +49,7 @@ public class AiConfiguration {
   @Bean
   AiTransport aiTransport(
       ObjectMapper json,
-      @Value("${ai.api-key}") String key,
+      @Value("${spring.ai.openai.api-key}") String key,
       @Value("${ai.api-base}") String base) {
     return new AiTransport(json, key, base);
   }
@@ -60,7 +58,7 @@ public class AiConfiguration {
   @Bean("openAiApi")
   OpenAiApi openAiApi(
       AiTransport transport,
-      @Value("${ai.api-key}") String key,
+      @Value("${spring.ai.openai.api-key}") String key,
       @Value("${ai.api-base}") String base) {
     return api(transport, key, base);
   }

@@ -159,7 +159,11 @@ MyBatis의 실제 SQL은 `backend/src/main/resources/mybatis/mapper/`의 엔티�
 `VectorConfiguration`, `AnalysisConfiguration`에 복사했다. `!clone-lab` 프로필에서만
 활성화되며, 기존 Lab 설정은 `clone-lab` 프로필에서 그대로 사용한다.
 
-일반 AI 설정은 `application-ai.properties`의 `ai.*`와 `AI_*` 환경변수로 관리한다.
+일반 AI 설정은 `application.properties`의 `ai.*`와 `AI_*` 환경변수로 관리한다.
+API 키와 답변 모델은 중복 `ai.*` 키 없이 `spring.ai.openai.api-key`와
+`spring.ai.openai.chat.options.model`을 사용한다. 생성·분석 모델과 단계별 추론 강도는 `ai.*`로 유지한다.
+Lab AI 설정은 `application-clone-lab.properties`의 `lab.*`와 `LAB_*` 환경변수로 관리한다.
+별도 `application-ai.properties`와 이를 읽던 `@PropertySource`는 제거했다.
 API 키는 기존 `OPENAI_API_KEY`를 사용한다. 생성 low, 분석·요약 medium, 답변 추론 강도
 미지정 및 기존 모델 기본값을 유지한다.
 

@@ -14,6 +14,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -80,6 +81,7 @@ class MigrationWiringTests {
     when(source.getConnection()).thenReturn(connection);
     PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
     return new ApplicationContextRunner()
+        .withInitializer(new ConfigDataApplicationContextInitializer())
         .withBean(ObjectMapper.class, ObjectMapper::new)
         .withBean(JdbcTemplate.class, () -> new JdbcTemplate(source))
         .withBean(PlatformTransactionManager.class, () -> transactions)
