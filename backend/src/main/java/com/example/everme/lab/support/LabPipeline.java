@@ -8,7 +8,7 @@ import com.example.everme.lab.service.LabAnalysisService;
 import com.example.everme.lab.ai.LabCallContext;
 import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
-import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.dao.LabRunDao;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,7 +27,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 @Profile("clone-lab")
 public class LabPipeline {
-  private final LabDao labDao;
+  private final LabRunDao labRunDao;
   private final LabUserService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
@@ -35,8 +35,8 @@ public class LabPipeline {
   private final LabOwnerConversationService conversations;
   private final LabAnalysisService analysis;
 
-  public LabPipeline(LabDao labDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabProfileService profiles, LabOwnerConversationService conversations, LabAnalysisService analysis) {
-    this.labDao = labDao;
+  public LabPipeline(LabRunDao labRunDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabProfileService profiles, LabOwnerConversationService conversations, LabAnalysisService analysis) {
+    this.labRunDao = labRunDao;
     this.records = records;
     this.json = json;
     this.tx = tx;
@@ -50,7 +50,7 @@ public class LabPipeline {
 
   // DB에 저장된 최신 실행 상태를 조회한다.
   private Map<String, Object> state(Long user) {
-    return LabJson.parseMap(json, labDao.selectLatestRun(user));
+    return LabJson.parseMap(json, labRunDao.selectLatestRun(user));
   }
 
   private boolean running(Long user, AtomicReference<String> error) {
@@ -95,7 +95,7 @@ public class LabPipeline {
     tx.executeWithoutResult(
         s -> {
           Map<String, Object> row = records.lockUser(user);
-          Map<String, Object> run = LabJson.parseMap(json, labDao.selectLatestRun(user));
+          Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
           long now = System.currentTimeMillis();
           run.put(
               "wallElapsedMs",
@@ -108,12 +108,12 @@ public class LabPipeline {
                   ? "failed"
                   : LabJson.integer(run.get("savedPairs")) >= 1000 ? "completed" : "paused");
           run.put("error", error.get());
-          labDao.insertRunState(user, LabJson.write(json, run));
+          labRunDao.insertRunState(user, LabJson.write(json, run));
           if ("completed".equals(LabJson.text(run.get("status")))) {
             Map<String, Object> snapshot = new LinkedHashMap<>();
             snapshot.put("profileVersion", ((Number) row.get("profile_version")).longValue());
             snapshot.put("elements", profiles.profile(user));
-            labDao.updateRunResult(user, LabJson.write(json, snapshot));
+            labRunDao.updateRunResult(user, LabJson.write(json, snapshot));
           }
         });
   }
@@ -192,7 +192,7 @@ public class LabPipeline {
         tx.execute(
             s -> {
               Map<String, Object> row = records.lockUser(user);
-              Map<String, Object> run = LabJson.parseMap(json, labDao.selectLatestRun(user));
+              Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
               int generated = LabJson.integer(run.get("generatedPairs"));
               if (error.get() != null
                   || !"running".equals(LabJson.text(run.get("status")))
@@ -206,7 +206,7 @@ public class LabPipeline {
               run.put("generationReservation", reservation);
               run.put("generationPhase", "generating");
               run.put("heartbeatAt", System.currentTimeMillis());
-              labDao.insertRunState(user, LabJson.write(json, run));
+              labRunDao.insertRunState(user, LabJson.write(json, run));
               return true;
             }));
   }
@@ -216,13 +216,13 @@ public class LabPipeline {
         tx.execute(
             s -> {
               Map<String, Object> row = records.lockUser(user);
-              Map<String, Object> run = LabJson.parseMap(json, labDao.selectLatestRun(user));
+              Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
               if (error.get() != null || !"running".equals(LabJson.text(run.get("status")))) {
                 return false;
               }
               run.put("analysisPhase", phase);
               run.put("heartbeatAt", System.currentTimeMillis());
-              labDao.insertRunState(user, LabJson.write(json, run));
+              labRunDao.insertRunState(user, LabJson.write(json, run));
               return true;
             }));
   }
@@ -231,9 +231,9 @@ public class LabPipeline {
     tx.executeWithoutResult(
         s -> {
           Map<String, Object> row = records.lockUser(user);
-          Map<String, Object> run = LabJson.parseMap(json, labDao.selectLatestRun(user));
+          Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
           run.put("retryCount", LabJson.integer(run.get("retryCount")) + 1);
-          labDao.insertRunState(user, LabJson.write(json, run));
+          labRunDao.insertRunState(user, LabJson.write(json, run));
         });
   }
 }

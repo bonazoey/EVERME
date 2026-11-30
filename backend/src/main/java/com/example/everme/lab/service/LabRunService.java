@@ -7,7 +7,8 @@ import com.example.everme.lab.ai.LabAi;
 import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.common.LabRunPolicy;
-import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.dao.LabSessionDao;
+import com.example.everme.lab.dao.LabRunDao;
 import com.example.everme.lab.entity.Sessions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
@@ -26,7 +27,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Profile("clone-lab")
 public class LabRunService {
   private final LabAi ai;
-  private final LabDao labDao;
+  private final LabSessionDao labSessionDao;
+  private final LabRunDao labRunDao;
   private final LabUserService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
@@ -34,9 +36,10 @@ public class LabRunService {
   private final Set<Long> active = ConcurrentHashMap.newKeySet();
   private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
-  public LabRunService(LabDao labDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabPipeline pipeline, LabAi ai) {
+  public LabRunService(LabSessionDao labSessionDao, LabRunDao labRunDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabPipeline pipeline, LabAi ai) {
     this.ai = ai;
-    this.labDao = labDao;
+    this.labSessionDao = labSessionDao;
+    this.labRunDao = labRunDao;
     this.records = records;
     this.json = json;
     this.tx = tx;
@@ -52,11 +55,11 @@ public class LabRunService {
 
   // 서버 종료로 중단된 실행의 체크포인트를 복구해 재개 가능 상태로 바꾼다.
   public void recoverInterrupted() {
-    for (Long user : labDao.selectAllInterruptedUsers()) {
+    for (Long user : labRunDao.selectAllInterruptedUsers()) {
       tx.executeWithoutResult(
           s -> {
             Map<String, Object> row = records.lockUser(user);
-            Map<String, Object> state = LabJson.parseMap(json, labDao.selectLatestRun(user));
+            Map<String, Object> state = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
             if (LabRunPolicy.PIPELINE_MODE.equals(LabJson.text(state.get("mode")))
                 && state.containsKey("activeSince")) {
               state.put(
@@ -70,7 +73,7 @@ public class LabRunService {
             }
             state.put("status", "paused");
             state.put("error", "서버가 재시작되었습니다. 재개하면 현재 배치부터 이어집니다.");
-            labDao.insertRunState(user, LabJson.write(json, state));
+            labRunDao.insertRunState(user, LabJson.write(json, state));
           });
     }
   }
@@ -78,7 +81,7 @@ public class LabRunService {
   // DB에 저장된 최신 실행 상태를 조회한다.
   public Map<String, Object> state(Long user) {
     records.requireUser(user);
-    Map<String, Object> state = LabJson.parseMap(json, labDao.selectLatestRun(user));
+    Map<String, Object> state = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
     if (LabRunPolicy.PIPELINE_MODE.equals(LabJson.text(state.get("mode")))
         && state.containsKey("activeSince")) {
       state.put(
@@ -101,7 +104,7 @@ public class LabRunService {
           if (row == null) {
             throw new LabException(404, "테스트 사용자를 찾을 수 없습니다.");
           }
-          Map<String, Object> old = LabJson.parseMap(json, labDao.selectLatestRun(user));
+          Map<String, Object> old = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
           String oldStatus = LabJson.text(old.get("status"));
           Map<String, Object> state;
           if (Set.of("running", "stopping").contains(oldStatus)) {
@@ -134,11 +137,11 @@ public class LabRunService {
             state.put("retryCount", 0);
             Long batch = records.nextId("sessions", "session_id");
             state.put("batchId", batch.toString());
-            labDao.insertOwnerSession(batch, user, topic);
+            labSessionDao.insertOwnerSession(batch, user, topic);
             Map<String, Object> details = new LinkedHashMap<>();
             details.put("segments", LabJson.array());
             details.put("processedSourceIds", LabJson.array());
-            labDao.updateSessionAnalysis(batch, LabJson.write(json, details));
+            labSessionDao.updateSessionAnalysis(batch, LabJson.write(json, details));
             state.put("completedBatches", 0);
             state.put("inputTokens", 0);
             state.put("outputTokens", 0);
@@ -150,7 +153,7 @@ public class LabRunService {
           }
           state.put("status", "running");
           state.put("error", null);
-          labDao.insertRunState(user, LabJson.write(json, state));
+          labRunDao.insertRunState(user, LabJson.write(json, state));
         });
     active.add(user);
     executor.submit(() -> execute(user));
@@ -165,11 +168,11 @@ public class LabRunService {
           if (row == null) {
             throw new LabException(404, "사용자를 찾을 수 없습니다.");
           }
-          Map<String, Object> state = LabJson.parseMap(json, labDao.selectLatestRun(user));
+          Map<String, Object> state = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
           if ("running".equals(LabJson.text(state.get("status")))) {
             state.put("status", "stopping");
           }
-          labDao.insertRunState(user, LabJson.write(json, state));
+          labRunDao.insertRunState(user, LabJson.write(json, state));
         });
     return state(user);
   }

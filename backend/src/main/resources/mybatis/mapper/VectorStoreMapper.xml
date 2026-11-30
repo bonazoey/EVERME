@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.lab.dao.LabDao">
+<mapper namespace="com.example.everme.lab.dao.LabMemoryDao">
   <insert id="insertArchivedMemory"><![CDATA[
     INSERT INTO clone_lab.vector_store(owner_id,source_session_record_id,content,embedding,metadata)
     SELECT s.owner_id,m.id,m.content,m.embedding,m.metadata

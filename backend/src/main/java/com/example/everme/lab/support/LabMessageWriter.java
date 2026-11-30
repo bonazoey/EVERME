@@ -3,7 +3,8 @@ package com.example.everme.lab.support;
 import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.common.LabVectors;
-import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.dao.LabSessionDao;
+import com.example.everme.lab.dao.LabMessageDao;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.Map;
@@ -14,11 +15,13 @@ import org.springframework.stereotype.Component;
 @Component
 @Profile("clone-lab")
 public class LabMessageWriter {
-  private final LabDao labDao;
+  private final LabSessionDao labSessionDao;
+  private final LabMessageDao labMessageDao;
   private final ObjectMapper json;
 
-  public LabMessageWriter(LabDao labDao, ObjectMapper json) {
-    this.labDao = labDao;
+  public LabMessageWriter(LabSessionDao labSessionDao, LabMessageDao labMessageDao, ObjectMapper json) {
+    this.labSessionDao = labSessionDao;
+    this.labMessageDao = labMessageDao;
     this.json = json;
   }
 
@@ -50,7 +53,7 @@ public class LabMessageWriter {
       Instant answered,
       boolean synthetic,
       Object response) {
-    Map<String, Object> selected = labDao.selectSessionForUpdate(session);
+    Map<String, Object> selected = labSessionDao.selectSessionForUpdate(session);
     if (selected == null
         || !owner.equals(((Number) selected.get("owner_id")).longValue())
         || !actor.equals(((Number) selected.get("viewer_id")).longValue())
@@ -71,7 +74,7 @@ public class LabMessageWriter {
     if (response != null) {
       meta.put("response", response);
     }
-    labDao.insertSessionMessage(
+    labMessageDao.insertSessionMessage(
             id,
             content(user, assistant),
             vector == null ? null : LabVectors.format(vector),

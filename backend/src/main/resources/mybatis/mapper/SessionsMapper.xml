@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.lab.dao.LabDao">
+<mapper namespace="com.example.everme.lab.dao.LabSessionDao">
   <sql id="sessionColumns"><![CDATA[
     session_id AS id, owner_id AS user_id, viewer_id, conversation_type, topic, created_at, analysis::text,
     COALESCE((analysis->>'turnCount')::int,0) AS turn_count,

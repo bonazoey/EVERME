@@ -6,7 +6,8 @@ import com.example.everme.lab.support.LabValidation;
 import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.common.LabSqlIdentifiers;
-import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.dao.LabUserDao;
+import com.example.everme.lab.dao.LabProfileDao;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -24,13 +25,15 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @Profile("clone-lab")
 public class LabProfileService {
-  private final LabDao labDao;
+  private final LabUserDao labUserDao;
+  private final LabProfileDao labProfileDao;
   private final ObjectMapper json;
   private final LabCatalog catalog;
   private final TransactionTemplate tx;
 
-  public LabProfileService(LabDao labDao, ObjectMapper json, LabCatalog catalog, TransactionTemplate tx) {
-    this.labDao = labDao;
+  public LabProfileService(LabUserDao labUserDao, LabProfileDao labProfileDao, ObjectMapper json, LabCatalog catalog, TransactionTemplate tx) {
+    this.labUserDao = labUserDao;
+    this.labProfileDao = labProfileDao;
     this.json = json;
     this.catalog = catalog;
     this.tx = tx;
@@ -79,39 +82,39 @@ public class LabProfileService {
 
   private void insertProfile(String domain, Long userId) {
     switch (domain) {
-      case "emotion" -> labDao.insertProfileEmotionRow(userId);
-      case "values" -> labDao.insertProfileValuesRow(userId);
-      case "interests" -> labDao.insertProfileInterestsRow(userId);
-      case "decision" -> labDao.insertProfileDecisionRow(userId);
-      case "habits" -> labDao.insertProfileHabitsRow(userId);
-      case "relations" -> labDao.insertProfileRelationsRow(userId);
-      case "expression" -> labDao.insertProfileExpressionRow(userId);
+      case "emotion" -> labProfileDao.insertProfileEmotionRow(userId);
+      case "values" -> labProfileDao.insertProfileValuesRow(userId);
+      case "interests" -> labProfileDao.insertProfileInterestsRow(userId);
+      case "decision" -> labProfileDao.insertProfileDecisionRow(userId);
+      case "habits" -> labProfileDao.insertProfileHabitsRow(userId);
+      case "relations" -> labProfileDao.insertProfileRelationsRow(userId);
+      case "expression" -> labProfileDao.insertProfileExpressionRow(userId);
       default -> throw new IllegalArgumentException("Unknown profile domain");
     }
   }
 
   private String selectProfile(String domain, Long userId) {
     return switch (domain) {
-      case "emotion" -> labDao.selectProfileEmotionRow(userId);
-      case "values" -> labDao.selectProfileValuesRow(userId);
-      case "interests" -> labDao.selectProfileInterestsRow(userId);
-      case "decision" -> labDao.selectProfileDecisionRow(userId);
-      case "habits" -> labDao.selectProfileHabitsRow(userId);
-      case "relations" -> labDao.selectProfileRelationsRow(userId);
-      case "expression" -> labDao.selectProfileExpressionRow(userId);
+      case "emotion" -> labProfileDao.selectProfileEmotionRow(userId);
+      case "values" -> labProfileDao.selectProfileValuesRow(userId);
+      case "interests" -> labProfileDao.selectProfileInterestsRow(userId);
+      case "decision" -> labProfileDao.selectProfileDecisionRow(userId);
+      case "habits" -> labProfileDao.selectProfileHabitsRow(userId);
+      case "relations" -> labProfileDao.selectProfileRelationsRow(userId);
+      case "expression" -> labProfileDao.selectProfileExpressionRow(userId);
       default -> throw new IllegalArgumentException("Unknown profile domain");
     };
   }
 
   private void updateProfile(String domain, Long userId, Map<String, Object> scores, String metadata) {
     switch (domain) {
-      case "emotion" -> labDao.updateProfileEmotionRow(userId, scores, metadata);
-      case "values" -> labDao.updateProfileValuesRow(userId, scores, metadata);
-      case "interests" -> labDao.updateProfileInterestsRow(userId, scores, metadata);
-      case "decision" -> labDao.updateProfileDecisionRow(userId, scores, metadata);
-      case "habits" -> labDao.updateProfileHabitsRow(userId, scores, metadata);
-      case "relations" -> labDao.updateProfileRelationsRow(userId, scores, metadata);
-      case "expression" -> labDao.updateProfileExpressionRow(userId, scores, metadata);
+      case "emotion" -> labProfileDao.updateProfileEmotionRow(userId, scores, metadata);
+      case "values" -> labProfileDao.updateProfileValuesRow(userId, scores, metadata);
+      case "interests" -> labProfileDao.updateProfileInterestsRow(userId, scores, metadata);
+      case "decision" -> labProfileDao.updateProfileDecisionRow(userId, scores, metadata);
+      case "habits" -> labProfileDao.updateProfileHabitsRow(userId, scores, metadata);
+      case "relations" -> labProfileDao.updateProfileRelationsRow(userId, scores, metadata);
+      case "expression" -> labProfileDao.updateProfileExpressionRow(userId, scores, metadata);
       default -> throw new IllegalArgumentException("Unknown profile domain");
     }
   }
@@ -120,7 +123,7 @@ public class LabProfileService {
   public Map<String, Object> snapshot(Long user) {
     return tx.execute(
         s -> {
-          Map<String, Object> row = labDao.selectUserForUpdate(user);
+          Map<String, Object> row = labUserDao.selectUserForUpdate(user);
           if (row == null) {
             throw new LabException(404, "테스트 사용자를 찾을 수 없습니다.");
           }

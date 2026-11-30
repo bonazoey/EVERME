@@ -14,7 +14,8 @@ import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.common.LabSqlIdentifiers;
 import com.example.everme.lab.common.LabUsage;
-import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.dao.LabUserDao;
+import com.example.everme.lab.dao.LabSessionDao;
 import com.example.everme.lab.dto.LabQueryResponse;
 import com.example.everme.lab.entity.Users;
 import com.example.everme.lab.prompt.LabPrompts;
@@ -30,7 +31,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @Profile("clone-lab")
 public class LabUserService {
-  private final LabDao labDao;
+  private final LabUserDao labUserDao;
+  private final LabSessionDao labSessionDao;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
   private final LabCatalog catalog;
@@ -38,8 +40,9 @@ public class LabUserService {
   private final LabAi ai;
   private final LabProfileService profiles;
 
-  public LabUserService(LabDao labDao, ObjectMapper json, TransactionTemplate tx, LabCatalog catalog, LabSchemas schemas, LabAi ai, LabProfileService profiles) {
-    this.labDao = labDao;
+  public LabUserService(LabUserDao labUserDao, LabSessionDao labSessionDao, ObjectMapper json, TransactionTemplate tx, LabCatalog catalog, LabSchemas schemas, LabAi ai, LabProfileService profiles) {
+    this.labUserDao = labUserDao;
+    this.labSessionDao = labSessionDao;
     this.json = json;
     this.tx = tx;
     this.catalog = catalog;
@@ -50,7 +53,7 @@ public class LabUserService {
 
   // 사용자 존재를 확인하고 없으면 조회 오류를 발생시킨다.
   public Map<String, Object> requireUser(Long id) {
-    Map<String, Object> row = labDao.selectUser(id);
+    Map<String, Object> row = labUserDao.selectUser(id);
     if (row == null) {
       throw new LabException(404, "테스트 사용자를 찾을 수 없습니다.");
     }
@@ -59,12 +62,12 @@ public class LabUserService {
 
   // 후속 저장이 사용할 사용자 행 잠금을 획득한다.
   public Map<String, Object> lockUser(Long id) {
-    return labDao.selectUserForUpdate(id);
+    return labUserDao.selectUserForUpdate(id);
   }
 
   // 선택한 소유자의 사용자 대화 세션인지 확인한다.
   public Map<String, Object> requireBatch(Long user, Long batch) {
-    Map<String, Object> row = labDao.selectOwnerSession(user, batch);
+    Map<String, Object> row = labSessionDao.selectOwnerSession(user, batch);
     if (row == null) {
       throw new LabException(404, "대화 배치를 찾을 수 없습니다.");
     }
@@ -74,7 +77,7 @@ public class LabUserService {
   // 허용된 테이블·컬럼인지 확인하고 다음 시퀀스 값을 조회한다.
   public Long nextId(String table, String column) {
     LabSqlIdentifiers.sequence(table, column);
-    return labDao.selectNextSerialValue(table, column);
+    return labUserDao.selectNextSerialValue(table, column);
   }
 
   @Data
@@ -95,7 +98,7 @@ public class LabUserService {
 
   // 테스트 사용자 선택 목록을 조회한다.
   public List<LabQueryResponse.User> users() {
-    return labDao.selectAllUsers().stream().map(LabQueryResponse.User::from).toList();
+    return labUserDao.selectAllUsers().stream().map(LabQueryResponse.User::from).toList();
   }
 
   // 인물 설정을 생성하고 사용자와 초기 프로필을 저장한다.
@@ -126,7 +129,7 @@ public class LabUserService {
     Long id = nextId("users", "id");
     tx.executeWithoutResult(
         s -> {
-          labDao.insertUser(id, name, LabJson.write(json, persona));
+          labUserDao.insertUser(id, name, LabJson.write(json, persona));
           for (String domain : catalog.domains().keySet()) {
             profiles.initialize(domain, id);
           }

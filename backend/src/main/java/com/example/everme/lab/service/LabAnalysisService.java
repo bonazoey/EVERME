@@ -11,7 +11,10 @@ import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.common.LabRunPolicy;
 import com.example.everme.lab.common.LabTiming;
 import com.example.everme.lab.common.LabUsage;
-import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.dao.LabUserDao;
+import com.example.everme.lab.dao.LabSessionDao;
+import com.example.everme.lab.dao.LabMessageDao;
+import com.example.everme.lab.dao.LabRunDao;
 import com.example.everme.lab.prompt.LabPrompts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -34,7 +37,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @Profile("clone-lab")
 public class LabAnalysisService {
-  private final LabDao labDao;
+  private final LabUserDao labUserDao;
+  private final LabSessionDao labSessionDao;
+  private final LabMessageDao labMessageDao;
+  private final LabRunDao labRunDao;
   private final LabUserService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
@@ -46,8 +52,11 @@ public class LabAnalysisService {
   private final LabOwnerConversationService conversations;
   private final LabMemoryService memory;
 
-  public LabAnalysisService(LabDao labDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabCatalog catalog, LabSchemas schemas, LabAi ai, LabValidation validation, LabProfileService profiles, LabOwnerConversationService conversations, LabMemoryService memory) {
-    this.labDao = labDao;
+  public LabAnalysisService(LabUserDao labUserDao, LabSessionDao labSessionDao, LabMessageDao labMessageDao, LabRunDao labRunDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabCatalog catalog, LabSchemas schemas, LabAi ai, LabValidation validation, LabProfileService profiles, LabOwnerConversationService conversations, LabMemoryService memory) {
+    this.labUserDao = labUserDao;
+    this.labSessionDao = labSessionDao;
+    this.labMessageDao = labMessageDao;
+    this.labRunDao = labRunDao;
     this.records = records;
     this.json = json;
     this.tx = tx;
@@ -66,7 +75,7 @@ public class LabAnalysisService {
 
   Set<String> duplicateTexts(Long user) {
     HashSet<String> set = new HashSet<String>();
-    for (Map<String, Object> row : labDao.selectAllSavedSources(user)) {
+    for (Map<String, Object> row : labMessageDao.selectAllSavedSources(user)) {
       set.add(normalized(row.get("user_text").toString()));
     }
     return set;
@@ -75,7 +84,7 @@ public class LabAnalysisService {
   private List<Object> freshSources(Long user, Long batch) {
     Set<String> seen = duplicateTexts(user);
     List<Object> source = LabJson.array();
-    for (Map<String, Object> t : labDao.selectAllSessionMessages(batch)) {
+    for (Map<String, Object> t : labMessageDao.selectAllSessionMessages(batch)) {
       String text = t.get("user_text").toString();
       if (("pending".equals(t.get("status").toString())
           || "analyzed".equals(t.get("status").toString()))
@@ -131,10 +140,10 @@ public class LabAnalysisService {
             if (((Number) records.requireBatch(user, batch).get("turn_count")).intValue() != turnCount) {
               throw LabException.conflict("분석 중 대화가 추가되었습니다. 다시 분석해 주세요.");
             }
-            if (labDao.updateSessionAnalysis(batch, LabJson.write(json, analysis)) != 1) {
+            if (labSessionDao.updateSessionAnalysis(batch, LabJson.write(json, analysis)) != 1) {
               throw LabException.conflict("이미 저장된 배치입니다.");
             }
-            labDao.updateMessagesAnalyzed(batch);
+            labMessageDao.updateMessagesAnalyzed(batch);
           });
       timing.mark("save_analysis_draft");
       Map<String, Object> response = conversations.batch(user, batch);
@@ -146,7 +155,7 @@ public class LabAnalysisService {
 
   // 10쌍 분석 창과 이전 요약을 구성하고 관찰 결과를 병합한다.
   private Map<String, Object> analyzeWindows(Long user, Long batch, List<Object> sources) {
-    ArrayList<Map<String, Object>> history = new ArrayList<>(labDao.selectAllSessionMessages(batch));
+    ArrayList<Map<String, Object>> history = new ArrayList<>(labMessageDao.selectAllSessionMessages(batch));
     Map<String, Object> output = new LinkedHashMap<>();
     List<Object> observations = LabJson.childList(output, "observations");
     List<Object> memories = LabJson.childList(output, "memories");
@@ -323,7 +332,7 @@ public class LabAnalysisService {
                 sourceIds(freshSources(user, batch)),
                 Math.max(40, ((sources.size() + 9) / 10) * 40));
             profiles.updateProfile(user, merged);
-            List<Map<String, Object>> currentTurns = labDao.selectAllSessionMessages(batch);
+            List<Map<String, Object>> currentTurns = labMessageDao.selectAllSessionMessages(batch);
             Map<String, Object> persisted = LabJson.copy(analysis);
             persisted.put("updatePolicyVersion", catalog.policyVersion());
             persisted.put("maxWeights", input.get("maxWeights"));
@@ -352,8 +361,8 @@ public class LabAnalysisService {
                     .filter(t -> Set.of("pending", "analyzed").contains(t.get("status").toString()))
                     .map(t -> t.get("id").toString())
                     .collect(Collectors.toSet()));
-            if (labDao.updateSessionAnalysis(batch, LabJson.write(json, persisted)) != 1
-                || labDao.updateProfileVersion(user, version) != 1) {
+            if (labSessionDao.updateSessionAnalysis(batch, LabJson.write(json, persisted)) != 1
+                || labUserDao.updateProfileVersion(user, version) != 1) {
               throw LabException.conflict("저장 충돌입니다.");
             }
             memory.retain(user, user, "owner");
@@ -374,7 +383,7 @@ public class LabAnalysisService {
   }
 
   private void manualAllowed(Map<String, Object> row, boolean automatic) {
-    LabRunPolicy.checkManual(LabJson.parseMap(json, labDao.selectLatestRun(((Number) row.get("id")).longValue())), automatic);
+    LabRunPolicy.checkManual(LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) row.get("id")).longValue())), automatic);
   }
 
   // 영구 원문 ID를 반영 근거로 기록하고 처리 완료 상태를 갱신한다.
@@ -394,7 +403,7 @@ public class LabAnalysisService {
           item.put("user_text", turn.get("user_text").toString());
           evidence.add(item);
         }
-        labDao.updateMessageStatus(Long.valueOf(id), "saved");
+        labMessageDao.updateMessageStatus(Long.valueOf(id), "saved");
       }
     }
   }
@@ -418,7 +427,7 @@ public class LabAnalysisService {
     }
     Set<String> seen = duplicateTexts(user);
     List<Object> result = LabJson.array();
-    for (Map<String, Object> turn : labDao.selectAllSessionMessages(batch)) {
+    for (Map<String, Object> turn : labMessageDao.selectAllSessionMessages(batch)) {
       if (ids.contains(turn.get("id").toString())
           && seen.add(normalized(turn.get("user_text").toString()))) {
         Map<String, Object> item = LabJson.object();
@@ -440,7 +449,7 @@ public class LabAnalysisService {
       }
       List<Object> sources = fresh(user, batch, selected);
       List<Object> summaries = LabJson.array();
-      List<Map<String, Object>> turns = labDao.selectAllSessionMessages(batch);
+      List<Map<String, Object>> turns = labMessageDao.selectAllSessionMessages(batch);
       for (int prior = Math.max(1, number - 5); prior < number; prior++) {
         Map<String, Object> old = segment(details(user, batch), prior);
         if (!LabJson.isText(old.get("summary"))) {
@@ -473,11 +482,10 @@ public class LabAnalysisService {
                 if (!item.containsKey("summary")) {
                   item.put("summary", result.data().get("summary"));
                   item.put("summaryMetrics", LabUsage.metrics(result));
-                  labDao
-                      .updateSessionAnalysis(batch, LabJson.write(json, latest));
-                  Map<String, Object> run = LabJson.parseMap(json, labDao.selectLatestRun(((Number) row.get("id")).longValue()));
+                  labSessionDao.updateSessionAnalysis(batch, LabJson.write(json, latest));
+                  Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) row.get("id")).longValue()));
                   LabUsage.accumulate(run, LabUsage.metrics(result));
-                  labDao.insertRunState(user, LabJson.write(json, run));
+                  labRunDao.insertRunState(user, LabJson.write(json, run));
                 }
               });
           old = segment(details(user, batch), prior);
@@ -523,16 +531,16 @@ public class LabAnalysisService {
             current.put("analysis", analysis);
             current.put("status", "analyzed");
             for (Object id : LabJson.list(current.get("sourceIds"))) {
-              labDao.updateMessageStatus(Long.valueOf(LabJson.text(id)), "analyzed");
+              labMessageDao.updateMessageStatus(Long.valueOf(LabJson.text(id)), "analyzed");
             }
-            labDao.updateSessionAnalysis(batch, LabJson.write(json, latest));
-            Map<String, Object> run = LabJson.parseMap(json, labDao.selectLatestRun(((Number) row.get("id")).longValue()));
+            labSessionDao.updateSessionAnalysis(batch, LabJson.write(json, latest));
+            Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) row.get("id")).longValue()));
             run.put("analyzedPairs", LabJson.integer(current.get("to")));
             run.put("analysisPhase", "ready_to_save");
             if (result != null) {
               LabUsage.accumulate(run, LabUsage.metrics(result));
             }
-            labDao.insertRunState(user, LabJson.write(json, run));
+            labRunDao.insertRunState(user, LabJson.write(json, run));
           });
       timing.mark("persist_draft");
       timing.success();
@@ -557,7 +565,7 @@ public class LabAnalysisService {
       tx.executeWithoutResult(
           s -> {
             Map<String, Object> row = records.lockUser(user);
-            Map<String, Object> run = LabJson.parseMap(json, labDao.selectLatestRun(((Number) row.get("id")).longValue()));
+            Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) row.get("id")).longValue()));
             Map<String, Object> latest = details(user, batch);
             Map<String, Object> current = segment(latest, number);
             if ("saved".equals(LabJson.text(current.get("status")))) {
@@ -571,7 +579,7 @@ public class LabAnalysisService {
             Map<String, Object> old = profiles.profile(user);
             Map<String, Object> merged = profiles.merge(old, observations);
             profiles.updateProfile(user, merged);
-            List<Map<String, Object>> currentTurns = labDao.selectAllSessionMessages(batch);
+            List<Map<String, Object>> currentTurns = labMessageDao.selectAllSessionMessages(batch);
             Set<String> completedIds = new HashSet<>();
             LabJson.list(selected.get("sourceIds"))
                 .forEach(id -> completedIds.add(LabJson.text(id)));
@@ -615,7 +623,7 @@ public class LabAnalysisService {
             latest.put("changes", changes);
             latest.put("updatePolicyVersion", catalog.policyVersion());
             latest.put("maxWeights", caps);
-            if (labDao.updateProfileVersion(user, version) != 1) {
+            if (labUserDao.updateProfileVersion(user, version) != 1) {
               throw LabException.conflict("프로필 저장 충돌");
             }
             run.put("savedPairs", LabJson.integer(current.get("to")));
@@ -623,10 +631,9 @@ public class LabAnalysisService {
             run.put("completedBatches", number);
             run.put("analysisPhase", number == 100 ? "completed" : "waiting");
             run.put("heartbeatAt", System.currentTimeMillis());
-            labDao
-                .updateSessionAnalysis(
+            labSessionDao.updateSessionAnalysis(
                     batch, LabJson.write(json, latest));
-            labDao.insertRunState(user, LabJson.write(json, run));
+            labRunDao.insertRunState(user, LabJson.write(json, run));
             memory.retain(user, user, "owner");
           });
       timing.mark("merge_and_commit");

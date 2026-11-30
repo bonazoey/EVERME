@@ -11,7 +11,8 @@ import com.example.everme.lab.ai.LabSchemas;
 import com.example.everme.lab.ai.OpenAiLabClient;
 import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
-import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.dao.LabSessionDao;
+import com.example.everme.lab.dao.LabMessageDao;
 import com.example.everme.lab.entity.SessionMessages;
 import com.example.everme.lab.entity.Sessions;
 import com.example.everme.lab.prompt.LabPrompts;
@@ -33,7 +34,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @Profile("clone-lab")
 public class LabCloneConversationService {
-  private final LabDao labDao;
+  private final LabSessionDao labSessionDao;
+  private final LabMessageDao labMessageDao;
   private final LabUserService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
@@ -45,8 +47,9 @@ public class LabCloneConversationService {
   private final LabMemoryService memory;
   private final LabCloneTools cloneTools;
 
-  public LabCloneConversationService(LabDao labDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabContextService contexts, LabMessageWriter messages, LabAi ai, LabCatalog catalog, LabSchemas schemas, LabMemoryService memory, LabCloneTools cloneTools) {
-    this.labDao = labDao;
+  public LabCloneConversationService(LabSessionDao labSessionDao, LabMessageDao labMessageDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabContextService contexts, LabMessageWriter messages, LabAi ai, LabCatalog catalog, LabSchemas schemas, LabMemoryService memory, LabCloneTools cloneTools) {
+    this.labSessionDao = labSessionDao;
+    this.labMessageDao = labMessageDao;
     this.records = records;
     this.json = json;
     this.tx = tx;
@@ -89,7 +92,7 @@ public class LabCloneConversationService {
     tx.executeWithoutResult(
         status -> {
           records.lockUser(owner);
-          labDao.insertViewerSession(session, owner, actor, LabJson.write(json, details));
+          labSessionDao.insertViewerSession(session, owner, actor, LabJson.write(json, details));
         });
     return history(owner, actor);
   }
@@ -103,7 +106,7 @@ public class LabCloneConversationService {
   public Map<String, Object> history(Long owner, Long actor) {
     records.requireUser(owner);
     records.requireUser(actor);
-    Map<String, Object> selected = labDao.selectCurrentViewerSession(owner, actor);
+    Map<String, Object> selected = labSessionDao.selectCurrentViewerSession(owner, actor);
     Map<String, Object> result = LabJson.object();
     if (selected == null) return result;
     Long session = (Long) selected.get("session_id");
@@ -113,7 +116,7 @@ public class LabCloneConversationService {
     result.put("version", LabJson.longValue(details.get("version")));
     result.put("batchId", details.get("batchId"));
     List<Object> messages = LabJson.childList(result, "messages");
-    for (Map<String, Object> turn : labDao.selectAllViewerMessages(owner, actor, session)) {
+    for (Map<String, Object> turn : labMessageDao.selectAllViewerMessages(owner, actor, session)) {
       Map<String, Object> metadata = LabJson.parseMap(json, turn.get("metadata"));
       Map<String, Object> message = LabJson.object();
       message.put("question", LabJson.text(metadata.get("user_text")));
@@ -345,7 +348,7 @@ public class LabCloneConversationService {
           if (!sessionId.toString().equals(LabJson.text(now.get("sessionId")))
               || LabJson.longValue(now.get("version")) != version)
             throw LabException.conflict("대화가 변경되었습니다. 다시 질문해 주세요.");
-          Map<String, Object> selected = labDao.selectCurrentViewerSession(user, actor);
+          Map<String, Object> selected = labSessionDao.selectCurrentViewerSession(user, actor);
           Map<String, Object> next = LabJson.parseMap(json, selected.get("analysis"));
           next.put("version", version + 1);
           messages.turn(
@@ -362,7 +365,7 @@ public class LabCloneConversationService {
               answeredAt,
               false,
               result);
-          labDao.updateSessionAnalysis(sessionId, LabJson.write(json, next));
+          labSessionDao.updateSessionAnalysis(sessionId, LabJson.write(json, next));
           memory.retain(user, actor, "viewer");
         });
     contexts.recorded(sessionId);

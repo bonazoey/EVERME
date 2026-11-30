@@ -4,7 +4,9 @@ import com.example.everme.lab.support.LabCatalog;
 
 import com.example.everme.lab.ai.LabAi;
 import com.example.everme.lab.common.LabJson;
-import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.dao.LabSessionDao;
+import com.example.everme.lab.dao.LabMemoryDao;
+import com.example.everme.lab.dao.LabRunDao;
 import com.example.everme.lab.dto.LabQueryResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
@@ -18,7 +20,9 @@ import org.springframework.stereotype.Service;
 @Service
 @Profile("clone-lab")
 public class LabExperimentService {
-  private final LabDao labDao;
+  private final LabSessionDao labSessionDao;
+  private final LabMemoryDao labMemoryDao;
+  private final LabRunDao labRunDao;
   private final LabUserService records;
   private final ObjectMapper json;
   private final LabCatalog catalog;
@@ -26,8 +30,10 @@ public class LabExperimentService {
   private final LabProfileService profiles;
   private final LabOwnerConversationService conversations;
 
-  public LabExperimentService(LabDao labDao, LabUserService records, ObjectMapper json, LabCatalog catalog, LabAi ai, LabProfileService profiles, LabOwnerConversationService conversations) {
-    this.labDao = labDao;
+  public LabExperimentService(LabSessionDao labSessionDao, LabMemoryDao labMemoryDao, LabRunDao labRunDao, LabUserService records, ObjectMapper json, LabCatalog catalog, LabAi ai, LabProfileService profiles, LabOwnerConversationService conversations) {
+    this.labSessionDao = labSessionDao;
+    this.labMemoryDao = labMemoryDao;
+    this.labRunDao = labRunDao;
     this.records = records;
     this.json = json;
     this.catalog = catalog;
@@ -50,10 +56,10 @@ public class LabExperimentService {
   public LabQueryResponse.Export export(Long user) {
     Map<String, Object> profile = profiles.snapshot(user);
     List<LabQueryResponse.Detail> all = new ArrayList<>();
-    for (Map<String, Object> b : labDao.selectAllOwnerSessions(user)) {
+    for (Map<String, Object> b : labSessionDao.selectAllOwnerSessions(user)) {
       all.add(LabQueryResponse.Detail.from(conversations.batch(user, (Long) b.get("id"))));
     }
-    Object run = LabJson.parse(json, labDao.selectLatestRun(user));
+    Object run = LabJson.parse(json, labRunDao.selectLatestRun(user));
     // Ground truth is evaluator-only and is never returned by normal profile/chat
     // APIs.
     Object truth = LabJson.path(LabJson.parse(json, records.requireUser(user).get("persona")), "scores");
@@ -85,7 +91,7 @@ public class LabExperimentService {
     evaluation.put("errors", errors);
     evaluation.put("note", "합성 인물의 관찰된 요소만 비교한 실험 지표입니다. 실제 사람 재현 정확도를 의미하지 않습니다.");
     return new LabQueryResponse.Export(profile, catalog.document(), all,
-        labDao.selectAllMemories(user).stream().map(LabQueryResponse.Memory::from).toList(),
+        labMemoryDao.selectAllMemories(user).stream().map(LabQueryResponse.Memory::from).toList(),
         run, evaluation);
   }
 }

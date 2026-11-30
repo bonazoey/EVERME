@@ -14,7 +14,7 @@ import com.example.everme.lab.ai.LabCloneTools;
 import com.example.everme.lab.ai.LabSchemas;
 import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
-import com.example.everme.lab.dao.LabDao;
+
 import com.fasterxml.jackson.databind.*;
 
 class LabValidationTests {
@@ -27,7 +27,7 @@ class LabValidationTests {
   void setup() throws Exception {
     catalog = LabCatalog.load(json);
     validation = new LabValidation(catalog);
-    profiles = new LabProfileService(null, json, catalog, null);
+    profiles = new LabProfileService(null, null, json, catalog, null);
   }
 
   private Map<String, Object> readMap(String text) {

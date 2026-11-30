@@ -19,13 +19,15 @@ class LabDaoMappingTests {
     try (InputStream input = getClass().getClassLoader().getResourceAsStream(resource)) {
       configuration = new XMLConfigBuilder(input).parse();
     }
-    assertTrue(configuration.hasMapper(LabDao.class));
-    for (Method method : LabDao.class.getDeclaredMethods()) {
+    for (Class<?> dao : new Class<?>[] {LabUserDao.class, LabSessionDao.class, LabMessageDao.class, LabContextDao.class, LabMemoryDao.class, LabProfileDao.class, LabRunDao.class}) {
+    assertTrue(configuration.hasMapper(dao));
+    for (Method method : dao.getDeclaredMethods()) {
       assertTrue(Modifier.isAbstract(method.getModifiers()), method.getName());
       if (Modifier.isAbstract(method.getModifiers())) {
-        assertTrue(configuration.hasStatement(LabDao.class.getName() + "." + method.getName()),
+        assertTrue(configuration.hasStatement(dao.getName() + "." + method.getName()),
             method.getName());
       }
+    }
     }
   }
 }

@@ -45,7 +45,13 @@ lab/
 │  └─ LabAnswerEvidence.java          # 답변 출처·자료 확인 현황 검증
 │
 ├─ dao/                               # DB 접근
-│  └─ LabDao.java                     # MyBatis SQL 매핑 인터페이스
+│  ├─ LabUserDao.java                 # 사용자·프로필 버전·시퀀스 조회
+│  ├─ LabSessionDao.java              # 대화방·참여자·분석 JSON
+│  ├─ LabMessageDao.java              # 원문·임베딩·처리 상태
+│  ├─ LabContextDao.java              # ChatMemory·요약
+│  ├─ LabMemoryDao.java               # 장기기억 저장·조회
+│  ├─ LabProfileDao.java              # 7개 분야 프로필
+│  └─ LabRunDao.java                  # 자동 실행 상태·결과
 │
 ├─ ai/                                # 모델 호출과 도구
 │  ├─ LabAi.java                      # AI 기능 호출 인터페이스
@@ -110,12 +116,12 @@ clone-lab/
        ├─ LabAi → OpenAiLabClient → 모델 API
        ├─ ChatMemory → JDBC 저장소
        ├─ 검색 서비스 → VectorStore
-       └─ LabDao (MyBatis 인터페이스) → PostgreSQL
+       └─ 데이터 책임별 LabXxxDao (MyBatis 인터페이스) → PostgreSQL
 ```
 
 각 Service는 담당 기능에 따라 필요한 의존성을 사용한다. 모든 요청이 AI·검색·DB 경로를 전부 거치는 것은 아니다.
 
-MyBatis의 실제 SQL은 `backend/src/main/resources/mybatis/mapper/`의 엔티티별 XML 14개에 있다. `UsersMapper.xml`, `SessionsMapper.xml`, `SessionMessagesMapper.xml` 등은 공통 `LabDao` namespace를 사용하며 고유한 statement ID로 연결된다. `mybatis_config.xml`이 XML과 Entity 타입 별칭을 등록한다. `LabDao`는 `@Mapper` 인터페이스이며 MyBatis가 구현체를 생성한다. 프로필 조립·갱신은 `LabProfileService`, JSON 변환은 `LabJson`이 담당한다. ChatMemory와 VectorStore는 각각의 저장소 구현을 통해 DB에 접근하므로 모든 DB 접근이 `LabDao`를 거치는 것은 아니다.
+MyBatis의 실제 SQL은 `backend/src/main/resources/mybatis/mapper/`의 엔티티별 XML 14개에 있다. 각 XML의 namespace는 담당 `LabXxxDao` 인터페이스에 연결된다. Context와 ContextSummaries XML은 `LabContextDao`, 프로필 XML 7개는 `LabProfileDao`를 공유한다. `mybatis_config.xml`의 기존 14개 XML 등록은 유지하며 XML 로딩으로 해당 DAO가 등록된다. 서비스는 필요한 DAO만 생성자 주입받고 트랜잭션 경계를 유지한다. 프로필 조립·갱신은 `LabProfileService`, JSON 변환은 `LabJson`이 담당한다. ChatMemory와 VectorStore는 각각의 저장소 구현을 통해 DB에도 접근한다.
 
 요청 DTO에서 Entity로의 필드 설정과 처리 결과에서 응답 DTO로의 구성은 Controller 코드에서 직접 수행한다. 별도의 Java 변환 Mapper 클래스는 사용하지 않는다. 현재 내부 DAO 조회의 Map 반환은 유지하며, 모든 DB 반환이 Entity로 전환된 상태는 아니다.
 

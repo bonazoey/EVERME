@@ -12,7 +12,9 @@ import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.common.LabRunPolicy;
 import com.example.everme.lab.common.LabTiming;
 import com.example.everme.lab.common.LabUsage;
-import com.example.everme.lab.dao.LabDao;
+import com.example.everme.lab.dao.LabSessionDao;
+import com.example.everme.lab.dao.LabMessageDao;
+import com.example.everme.lab.dao.LabRunDao;
 import com.example.everme.lab.dto.LabQueryResponse;
 import com.example.everme.lab.entity.SessionMessages;
 import com.example.everme.lab.entity.Sessions;
@@ -35,7 +37,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Profile("clone-lab")
 public class LabOwnerConversationService {
   private final LabMemoryService memory;
-  private final LabDao labDao;
+  private final LabSessionDao labSessionDao;
+  private final LabMessageDao labMessageDao;
+  private final LabRunDao labRunDao;
   private final LabUserService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
@@ -45,9 +49,11 @@ public class LabOwnerConversationService {
   private final LabMessageWriter messages;
   private final LabContextService contexts;
 
-  public LabOwnerConversationService(LabDao labDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabCatalog catalog, LabSchemas schemas, LabAi ai, LabMessageWriter messages, LabContextService contexts, LabMemoryService memory) {
+  public LabOwnerConversationService(LabSessionDao labSessionDao, LabMessageDao labMessageDao, LabRunDao labRunDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabCatalog catalog, LabSchemas schemas, LabAi ai, LabMessageWriter messages, LabContextService contexts, LabMemoryService memory) {
     this.memory = memory;
-    this.labDao = labDao;
+    this.labSessionDao = labSessionDao;
+    this.labMessageDao = labMessageDao;
+    this.labRunDao = labRunDao;
     this.records = records;
     this.json = json;
     this.tx = tx;
@@ -102,7 +108,7 @@ public class LabOwnerConversationService {
       manualAllowed(row, automatic);
       Map<String, Object> target = existing == null ? null : records.requireBatch(user, existing);
       List<Map<String, Object>> original = existing == null ? List.<Map<String, Object>>of()
-          : labDao.selectAllSessionMessages(existing);
+          : labMessageDao.selectAllSessionMessages(existing);
       // 인물 설정은 합성 대화 생성에만 전달하며 분석·대변인 답변에는 전달하지 않는다.
       Map<String, Object> input = new LinkedHashMap<>();
       input.put("topic", topic);
@@ -159,7 +165,7 @@ public class LabOwnerConversationService {
         throw LabException.bad("주제를 확인해 주세요.");
       }
       List<Map<String, Object>> original = existing == null ? List.<Map<String, Object>>of()
-          : labDao.selectAllSessionMessages(existing);
+          : labMessageDao.selectAllSessionMessages(existing);
       Map<String, Object> input = new LinkedHashMap<>();
       input.put("topic", topic);
       input.put("content", content);
@@ -259,13 +265,13 @@ public class LabOwnerConversationService {
             Map<String, Object> current = records.lockUser(user);
             manualAllowed(current, automatic);
             int n = 0;
-            Map<String, Object> run = LabJson.parseMap(json, labDao.selectLatestRun(((Number) current.get("id")).longValue()));
+            Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) current.get("id")).longValue()));
             boolean pipeline = automatic && LabRunPolicy.PIPELINE_MODE.equals(LabJson.text(run.get("mode")));
             if (existing == null) {
-              labDao.insertOwnerSession(batch, user, storedTopic);
+              labSessionDao.insertOwnerSession(batch, user, storedTopic);
             } else {
               Map<String, Object> now = records.requireBatch(user, batch);
-              List<Map<String, Object>> existingTurns = labDao.selectAllSessionMessages(batch);
+              List<Map<String, Object>> existingTurns = labMessageDao.selectAllSessionMessages(batch);
               if (!Objects.equals(now.get("turn_count"), target.get("turn_count"))
                   || (!pipeline
                       && (!Objects.equals(now.get("status"), target.get("status"))
@@ -293,12 +299,12 @@ public class LabOwnerConversationService {
                 checkpoint.put("summaryCache", cachedSummaries);
               }
               if (!pipeline) {
-                labDao.updateSessionAnalysis(batch, LabJson.write(json, checkpoint));
-                labDao.updateMessagesPending(batch);
+                labSessionDao.updateSessionAnalysis(batch, LabJson.write(json, checkpoint));
+                labMessageDao.updateMessagesPending(batch);
               }
               n = ((Number) now.get("turn_count")).intValue();
               if (!storedTopic.equals(topic)) {
-                labDao.updateSessionTopic(batch, storedTopic);
+                labSessionDao.updateSessionTopic(batch, storedTopic);
               }
             }
             List<Object> createdIds = LabJson.array();
@@ -324,7 +330,7 @@ public class LabOwnerConversationService {
             }
             Map<String, Object> counted = LabJson.parseMap(json, records.requireBatch(user, batch).get("analysis"));
             counted.put("turnCount", n);
-            labDao.updateSessionAnalysis(batch, LabJson.write(json, counted));
+            labSessionDao.updateSessionAnalysis(batch, LabJson.write(json, counted));
             memory.retain(user, user, "owner");
             if (pipeline) {
               if (LabJson.integer(LabJson.path(run, "generationReservation", "from")) != from
@@ -340,15 +346,15 @@ public class LabOwnerConversationService {
               segment.put("sourceIds", createdIds);
               segment.put("status", "generated");
               segment.put("generationMetrics", LabUsage.metrics(result));
-              labDao.updateSessionAnalysis(batch, LabJson.write(json, details));
+              labSessionDao.updateSessionAnalysis(batch, LabJson.write(json, details));
               run.put("generatedPairs", n);
               run.put("generationPhase", n >= 1000 ? "completed" : "waiting");
               run.remove("generationReservation");
               LabUsage.accumulate(run, LabUsage.metrics(result));
-              labDao.insertRunState(user, LabJson.write(json, run));
+              labRunDao.insertRunState(user, LabJson.write(json, run));
             }
             if (automatic && !pipeline) {
-              Map<String, Object> state = LabJson.parseMap(json, labDao.selectLatestRun(((Number) current.get("id")).longValue()));
+              Map<String, Object> state = LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) current.get("id")).longValue()));
               state.put("batchId", batch.toString());
               if ("single-session-v1".equals(LabJson.text(state.get("mode")))) {
                 state.put("generatedPairs", n);
@@ -363,7 +369,7 @@ public class LabOwnerConversationService {
               } else {
                 state.put("generationMetrics", LabUsage.metrics(result));
               }
-              labDao.insertRunState(user, LabJson.write(json, state));
+              labRunDao.insertRunState(user, LabJson.write(json, state));
             }
           });
       timing.mark("db_transaction");
@@ -376,7 +382,7 @@ public class LabOwnerConversationService {
   // 소유자의 대화 세션 목록을 조회한다.
   public List<LabQueryResponse.Session> batches(Long user) {
     records.requireUser(user);
-    return labDao.selectAllOwnerSessions(user).stream().map(LabQueryResponse.Session::from).toList();
+    return labSessionDao.selectAllOwnerSessions(user).stream().map(LabQueryResponse.Session::from).toList();
   }
 
   // 세션의 원문과 분석 초안을 조회한다.
@@ -384,11 +390,11 @@ public class LabOwnerConversationService {
     Map<String, Object> row = records.requireBatch(user, batch);
     Map<String, Object> r = new LinkedHashMap<>(row);
     r.put("analysis", LabJson.parse(json, row.get("analysis")));
-    r.put("turns", labDao.selectAllSessionMessages(batch));
+    r.put("turns", labMessageDao.selectAllSessionMessages(batch));
     return r;
   }
 
   private void manualAllowed(Map<String, Object> row, boolean automatic) {
-    LabRunPolicy.checkManual(LabJson.parseMap(json, labDao.selectLatestRun(((Number) row.get("id")).longValue())), automatic);
+    LabRunPolicy.checkManual(LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) row.get("id")).longValue())), automatic);
   }
 }
