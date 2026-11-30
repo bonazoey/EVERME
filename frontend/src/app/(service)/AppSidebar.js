@@ -4,6 +4,7 @@ import { Fragment, useCallback, useContext, useEffect, useRef, useState } from "
 import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import EvermeMascot from "@/components/EvermeMascot";
 import Icon from "@/components/Icon";
 import Modal from "@/components/Modal";
@@ -15,7 +16,7 @@ const historyItemClasses =
   "h-[32px] flex items-center justify-between relative gap-1 rounded-md px-[5px] text-[14px] text-green-light [&.ui-appsidebar-selected]:bg-sidebar-selected [&.ui-appsidebar-selected]:font-bold [&_>_a]:overflow-hidden [&_>_a]:text-ellipsis [&_>_a]:whitespace-nowrap [&_.ui-history-menu-trigger]:opacity-0 [&:hover_.ui-history-menu-trigger]:opacity-100 [&:focus-within_.ui-history-menu-trigger]:opacity-100 [&_.ui-history-menu-trigger[aria-expanded=true]]:opacity-100 [@media(hover:_none)]:[&_.ui-history-menu-trigger]:opacity-100";
 
 export default function AppSidebar({ viewer, active, chat }) {
-  const { logout } = useContext(AuthContext);
+  const { logout, user } = useContext(AuthContext);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -408,11 +409,10 @@ export default function AppSidebar({ viewer, active, chat }) {
               onClick={() => setProfileOpen(!profileOpen)}
             >
               <span className="ui-avatar w-10 h-10 bg-green-light text-green rounded-full inline-flex items-center justify-center shrink-0 font-semibold [&.ui-common-large]:w-16 [&.ui-common-large]:h-16 [&.ui-common-large]:text-[22px]">
-                영
+                <Image src="/mascots/everme-01-sprout.svg" alt="" width={40} height={40} className="h-full w-full rounded-full object-contain" />
               </span>
               <div className="min-w-0 flex-1 [&_strong]:block [&_strong]:truncate [&_small]:truncate">
-                <strong>김영희</strong>
-                <small>younghee@email.com</small>
+                <strong>{user?.name ?? "사용자"}</strong>
               </div>
               <span
                 className={`transition-transform duration-200 motion-reduce:transition-none ${profileOpen ? "rotate-180" : ""}`}

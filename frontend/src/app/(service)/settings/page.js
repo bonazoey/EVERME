@@ -26,7 +26,7 @@ export default function Page() {
         <p className="ui-muted text-muted">
           내 정보와 개인정보 활용, 음성 환경을 관리하세요.
         </p>
-        <BasicSettings onSave={() => setSaved(true)} onOpenModal={setModal} />
+        <BasicSettings onOpenModal={setModal} />
         <EvermeSettings
           personality={personality}
           voice={voice}

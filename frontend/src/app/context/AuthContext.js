@@ -7,6 +7,8 @@ export const AuthContext = createContext(null);
 
 export default function AuthContextProvider({ children }) {
   const [jwt, setJwt] = useState("");
+  const [user, setUser] = useState(null);
+  const [profileStatus, setProfileStatus] = useState("idle");
   const [isInitialized, setIsInitialized] = useState(false);
 
   useEffect(() => {
@@ -22,20 +24,43 @@ export default function AuthContextProvider({ children }) {
     /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
+  useEffect(() => {
+    if (!jwt) return;
+    let cancelled = false;
+    api.get("/api/me", { headers: { Authorization: `Bearer ${jwt}` } })
+      .then((response) => {
+        if (!cancelled) {
+          setUser(response.data);
+          setProfileStatus("ready");
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setUser(null);
+          setProfileStatus(error.response?.status === 401 ? "unauthorized" : "error");
+        }
+      });
+    return () => { cancelled = true; };
+  }, [jwt]);
+
   function login(token) {
+    setUser(null);
+    setProfileStatus("idle");
     localStorage.setItem("jwt", token);
     api.defaults.headers.common.Authorization = `Bearer ${token}`;
     setJwt(token);
   }
 
   function logout() {
+    setUser(null);
+    setProfileStatus("idle");
     localStorage.removeItem("jwt");
     delete api.defaults.headers.common.Authorization;
     setJwt("");
   }
 
   return (
-    <AuthContext.Provider value={{ jwt, login, logout, isInitialized }}>
+    <AuthContext.Provider value={{ jwt, user, profileStatus, login, logout, isInitialized }}>
       {children}
     </AuthContext.Provider>
   );

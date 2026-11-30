@@ -1,12 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { useContext } from "react";
+import { AuthContext } from "@/app/context/AuthContext";
 import Card from "@/components/Card";
 import Button from "@/components/Button";
 import Field from "@/components/Field";
 import Icon from "@/components/Icon";
 
-export default function BasicSettings({ onSave, onOpenModal }) {
+export default function BasicSettings({ onOpenModal }) {
+  const { user } = useContext(AuthContext);
   return (
     <section aria-labelledby="basic-settings" className="mt-10">
       <h2 id="basic-settings" className="mb-5 text-[22px] font-bold">
@@ -15,11 +18,11 @@ export default function BasicSettings({ onSave, onOpenModal }) {
       <div className="grid grid-cols-2 items-stretch gap-6 [&_>_.ui-card]:m-0 [&_>_.ui-card]:min-w-0 [@media(max-width:_1100px)]:grid-cols-1">
         <Card>
           <h3>내 정보</h3>
-          <Field label="이름" defaultValue="김영희" />
+          <Field label="이름" value={user?.name ?? ""} readOnly />
           <Field
             label="이메일"
             type="email"
-            defaultValue="younghee@email.com"
+            value={user?.email ?? ""}
             disabled
             className="disabled:cursor-not-allowed disabled:bg-surface disabled:text-muted"
           />
@@ -28,17 +31,23 @@ export default function BasicSettings({ onSave, onOpenModal }) {
               label="생년월일"
               type="date"
               name="birthDate"
+              value={user?.birthDate ?? ""}
+              readOnly
               autoComplete="bday"
             />
             <Field
               label="국적"
               name="nationality"
+              value={user?.nationality ?? ""}
+              readOnly
               placeholder="예: 대한민국"
             />
             <Field
               label="전화번호"
               type="tel"
               name="phone"
+              value={user?.phone ?? ""}
+              readOnly
               autoComplete="tel"
               placeholder="010-1234-5678"
             />
@@ -46,7 +55,8 @@ export default function BasicSettings({ onSave, onOpenModal }) {
               <span>성별</span>
               <select
                 name="gender"
-                defaultValue=""
+                value={user?.gender ?? ""}
+                disabled
                 className="h-12.5 w-full rounded-lg border border-line bg-white px-4 text-ink"
               >
                 <option value="" disabled>
@@ -60,7 +70,7 @@ export default function BasicSettings({ onSave, onOpenModal }) {
             </label>
           </div>
           <div className="flex justify-end">
-            <Button onClick={onSave}>변경사항 저장</Button>
+            <Button disabled>변경사항 저장</Button>
           </div>
         </Card>
         <Card>
