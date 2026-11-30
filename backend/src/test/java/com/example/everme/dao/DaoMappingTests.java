@@ -36,7 +36,7 @@ class DaoMappingTests {
     var sequence = configuration.getMappedStatement(MemberDao.class.getName() + ".selectNextSerialValue")
         .getBoundSql(Map.of("schemaName", "public", "tableName", "sessions", "columnName", "session_id"));
     assertEquals("schemaName", sequence.getParameterMappings().getFirst().getProperty());
-    for (Class<?> dao : new Class<?>[] {MemberDao.class, SessionDao.class, MessageDao.class, ContextDao.class, MemoryDao.class, ProfileDao.class, RunDao.class}) {
+    for (Class<?> dao : new Class<?>[] {MemberDao.class, SessionDao.class, MessageDao.class, ContextDao.class, MemoryDao.class, ProfileDao.class, RunDao.class, InvitationDao.class}) {
     assertTrue(configuration.hasMapper(dao));
     for (Method method : dao.getDeclaredMethods()) {
       assertTrue(Modifier.isAbstract(method.getModifiers()), method.getName());

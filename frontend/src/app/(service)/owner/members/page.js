@@ -8,6 +8,10 @@ import Notice from "@/components/Notice";
 import Modal from "@/components/Modal";
 import Field from "@/components/Field";
 import Icon from "@/components/Icon";
+import {
+  invitationErrorMessage,
+  sendInvitation,
+} from "../../../../../apis/invitationApi";
 const people = [
   {
     name: "김민수",
@@ -69,7 +73,9 @@ function AccessSlider({
   return (
     <div className={`${fullWidth ? "w-full" : "w-60"} py-1`}>
       <div className="text-[12px] font-medium text-green">
-        {mixed ? "개별 설정 · 변경 시 일괄 적용" : accessLevels[value - 1]}
+        {mixed
+          ? "개별 설정 · 변경 시 일괄 적용"
+          : `L${value} · ${accessLevels[value - 1]}`}
       </div>
       <div className={`relative h-4 ${disabled ? "opacity-40" : ""}`}>
         <div
@@ -92,7 +98,9 @@ function AccessSlider({
           disabled={disabled}
           aria-label={`${label} 접근 범위`}
           aria-valuetext={
-            mixed ? "구성원별 접근 범위가 다름" : accessLevels[value - 1]
+            mixed
+              ? "구성원별 접근 범위가 다름"
+              : `L${value} ${accessLevels[value - 1]}`
           }
           onChange={(event) => onChange(Number(event.target.value))}
           className="relative z-10 m-0 block h-4 w-full cursor-pointer appearance-none bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green disabled:cursor-not-allowed [&::-webkit-slider-runnable-track]:h-1.5 [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-thumb]:-mt-0.75 [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-green [&::-moz-range-track]:h-1.5 [&::-moz-range-track]:bg-transparent [&::-moz-range-thumb]:size-3 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-green"
@@ -104,6 +112,52 @@ function AccessSlider({
 export default function MembersPage() {
   const [members, setMembers] = useState(people);
   const [inviteLevel, setInviteLevel] = useState(1);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteError, setInviteError] = useState("");
+  const [inviting, setInviting] = useState(false);
+  const [inviteNotice, setInviteNotice] = useState(null);
+  async function submitInvite(event) {
+    event.preventDefault();
+    const email = inviteEmail.trim();
+    if (!email) {
+      setInviteError("초대할 이메일을 입력해 주세요.");
+      return;
+    }
+    setInviting(true);
+    setInviteError("");
+    try {
+      const { data } = await sendInvitation(email, inviteLevel);
+      // 정보이용자 목록 API 연결 전까지는 화면 목록에 초대 중 상태로 추가한다.
+      setMembers((current) => [
+        ...current.filter((person) => person.email !== data.inviteeEmail),
+        {
+          name: data.inviteeEmail.split("@")[0],
+          email: data.inviteeEmail,
+          group: null,
+          status: "초대 중",
+          level: data.maxAccessLevel,
+        },
+      ]);
+      setInviteNotice(
+        data.inviteeRegistered === false
+          ? {
+              tone: "warning",
+              text: `${data.inviteeEmail}은(는) 아직 가입하지 않은 이메일이에요. 이 주소로 가입하면 7일 안에 ${data.accessLabel} 초대를 수락할 수 있어요. 주소에 오타가 없는지 확인해 주세요.`,
+            }
+          : {
+              tone: "success",
+              text: `${data.inviteeEmail}님에게 ${data.accessLabel} 초대를 보냈어요. 7일 안에 수락할 수 있어요.`,
+            },
+      );
+      setInviteEmail("");
+      setInviteLevel(1);
+      setModal(null);
+    } catch (error) {
+      setInviteError(invitationErrorMessage(error));
+    } finally {
+      setInviting(false);
+    }
+  }
   const [groups, setGroups] = useState([
     { name: "가족", level: 2 },
     { name: "친구", level: 1 },
@@ -167,8 +221,35 @@ export default function MembersPage() {
               그룹별로 정보이용자와 접근 등급을 함께 관리하세요.
             </p>
           </div>
-          <Button onClick={() => setModal("invite")}>정보이용자 초대</Button>
+          <Button
+            onClick={() => {
+              setInviteError("");
+              setModal("invite");
+            }}
+          >
+            정보이용자 초대
+          </Button>
         </div>
+        {inviteNotice && (
+          <div
+            role="status"
+            className={`mt-4 flex items-start justify-between gap-3 rounded-lg p-[10px_16px] text-[14px] ${
+              inviteNotice.tone === "warning"
+                ? "bg-[#fff6e7] text-[#946015]"
+                : "bg-green-light text-green"
+            }`}
+          >
+            <p className="m-0">{inviteNotice.text}</p>
+            <button
+              type="button"
+              className="shrink-0 text-[18px] leading-none opacity-80 hover:opacity-100"
+              onClick={() => setInviteNotice(null)}
+              aria-label="안내 닫기"
+            >
+              ×
+            </button>
+          </div>
+        )}
         <Card>
           <div className="flex justify-between items-center gap-5 [&_h2]:m-0 [&_p]:m-[8px_0_20px]">
             <div>
@@ -347,10 +428,16 @@ export default function MembersPage() {
       </main>
       {modal === "invite" && (
         <Modal title="내 이야기를 나눌 사람 초대" onClose={closeModal}>
+          <form onSubmit={submitInvite}>
           <Field
             label="초대할 이메일"
             type="email"
+            name="invite-email"
             placeholder="이메일 주소를 입력해 주세요"
+            value={inviteEmail}
+            onChange={(event) => setInviteEmail(event.target.value)}
+            error={inviteError}
+            required
           />
           <div className="my-[22px] flex flex-col gap-3 text-[14px]">
             <span>최대 접근 등급</span>
@@ -368,8 +455,11 @@ export default function MembersPage() {
             <Button onClick={closeModal} variant="secondary">
               취소
             </Button>
-            <Button onClick={closeModal}>초대 보내기</Button>
+            <Button type="submit" disabled={inviting}>
+              {inviting ? "보내는 중..." : "초대 보내기"}
+            </Button>
           </div>
+          </form>
         </Modal>
       )}
       {["group-create", "group-edit"].includes(modal) && (

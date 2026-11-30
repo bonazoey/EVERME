@@ -1,8 +1,22 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useRouter } from "next/navigation";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
+import { AuthContext } from "@/app/context/AuthContext";
+import {
+  createViewerConversation,
+  getViewerConversation,
+  sendViewerMessage,
+  viewerErrorMessage,
+} from "../../../../../apis/viewerApi";
 import ChatInput from "./ChatInput";
 import EvermeMascot from "@/components/EvermeMascot";
 import Button from "@/components/Button";
@@ -45,11 +59,41 @@ const topicSets = [
     "오늘의 작은 행복은 뭐였나요?",
   ],
 ];
+
+// 백엔드 답변 단계(stage)를 화면 문구로 바꾼다.
+const stageLabels = {
+  CHAT_CONTEXT: "현재 대화",
+  SUMMARY: "대화 요약",
+  VIEWER_RAG: "이전 대변인 대화",
+  SESSION_RAG: "기록된 대화",
+  CONTEXT: "기록된 대화",
+  MEMORY: "장기 기억",
+  PROFILE: "분석 프로필",
+  INSUFFICIENT: "근거 부족",
+};
+
+// 출처 종류마다 다른 본문 필드 중 표시할 문장을 고른다.
+function sourceText(source) {
+  for (const key of ["content", "summary", "text", "userText", "value"]) {
+    if (typeof source[key] === "string" && source[key].trim()) return source[key];
+  }
+  return "원문을 표시할 수 없는 출처예요.";
+}
+
+// 대화 이력의 질문·응답 쌍을 화면 대화 형식으로 바꾼다.
+function toViewerTurns(history) {
+  return (history?.messages ?? []).map((item) => ({
+    user: item.question,
+    response: item.response ?? null,
+  }));
+}
+
 export default function ChatContent({
   viewer = false,
   conversationId,
   initialEmpty = false,
   owner = "김영희",
+  ownerEmail: requestedOwnerEmail,
   level = "L2 개인",
 }) {
   const base = viewer
@@ -72,11 +116,45 @@ export default function ChatContent({
   const [sentTurns, setSentTurns] = useState([]);
   const [deletedMessages, setDeletedMessages] = useState([]);
   const [answerFeedback, setAnswerFeedback] = useState({});
-  const [evidenceOpen, setEvidenceOpen] = useState(false);
-  const empty = !message && (conversationId ? !conversation : initialEmpty);
+  const { user } = useContext(AuthContext);
+  // 클론 접근 권한 연동 전에는 백엔드가 본인 클론만 허용하므로 기본값은 로그인 회원이다.
+  const ownerEmail = requestedOwnerEmail || user?.email;
+  // 화면에는 선택한 클론 소유자 이름(페이지가 전달한 owner)을 표시한다.
+  const ownerName = owner;
+  const backendConversation = /^\d+$/.test(conversationId ?? "")
+    ? conversationId
+    : null;
+  const [viewerSessionId, setViewerSessionId] = useState(backendConversation);
+  const [viewerTurns, setViewerTurns] = useState([]);
+  const [viewerLoading, setViewerLoading] = useState(
+    viewer && Boolean(backendConversation),
+  );
+  const [viewerLoadError, setViewerLoadError] = useState("");
+  const [evidenceTurn, setEvidenceTurn] = useState(null);
+  const empty = viewer
+    ? viewerTurns.length === 0 && !viewerLoading && !viewerLoadError
+    : !message && (conversationId ? !conversation : initialEmpty);
+
+  useEffect(() => {
+    if (!viewer || !backendConversation) return;
+    let cancelled = false;
+    getViewerConversation(backendConversation)
+      .then(({ data }) => {
+        if (!cancelled) setViewerTurns(toViewerTurns(data));
+      })
+      .catch((error) => {
+        if (!cancelled) setViewerLoadError(viewerErrorMessage(error));
+      })
+      .finally(() => {
+        if (!cancelled) setViewerLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewer, backendConversation]);
   const messageListRef = useRef(null);
   const [showJump, setShowJump] = useState(false);
-  const sentCount = sentTurns.length;
+  const sentCount = viewer ? viewerTurns.length : sentTurns.length;
   const updateScrollPosition = useCallback((list) => {
     setShowJump(list.scrollHeight - list.clientHeight - list.scrollTop > 4);
   }, []);
@@ -109,11 +187,53 @@ export default function ChatContent({
       ? "어머니는 어떤 음식을 좋아하시나요?"
       : "오늘 저녁에는 가족들과 함께 국수를 먹었어.");
   const exampleTurns = viewer ? null : conversation?.turns;
-  const turns = [
-    ...(exampleTurns ?? (sentTurns.length ? [] : [{ user: currentMessage }])),
-    ...sentTurns,
-  ];
+  const turns = viewer
+    ? viewerTurns
+    : [
+        ...(exampleTurns ??
+          (sentTurns.length ? [] : [{ user: currentMessage }])),
+        ...sentTurns,
+      ];
+  function updateViewerTurn(index, values) {
+    setViewerTurns((previous) =>
+      previous.map((turn, position) =>
+        position === index ? { ...turn, ...values } : turn,
+      ),
+    );
+  }
+  async function sendViewer(text) {
+    if (viewerTurns.some((turn) => turn.pending)) return;
+    const index = viewerTurns.length;
+    setViewerTurns((previous) => [...previous, { user: text, pending: true }]);
+    try {
+      if (!ownerEmail) throw new Error("로그인 정보를 확인하지 못했어요.");
+      let sessionId = viewerSessionId;
+      if (!sessionId) {
+        const { data } = await createViewerConversation(ownerEmail);
+        sessionId = data.sessionId;
+        setViewerSessionId(sessionId);
+        completeConversation(mode, text, sessionId, base);
+        // 페이지를 다시 마운트하지 않고 주소에만 대화 ID를 남겨 응답 대기 상태를 유지한다.
+        const params = new URLSearchParams(window.location.search);
+        params.set("conversation", sessionId);
+        window.history.replaceState(null, "", `${base}?${params}`);
+      }
+      const { data } = await sendViewerMessage(sessionId, text);
+      updateViewerTurn(index, { pending: false, response: data });
+    } catch (error) {
+      updateViewerTurn(index, {
+        pending: false,
+        error: error.response || error.request
+          ? viewerErrorMessage(error)
+          : error.message,
+      });
+    }
+  }
   function send(text) {
+    if (viewer) {
+      sendViewer(text);
+      return;
+    }
     setMessage(text);
     setSentTurns((previous) => [
       ...previous,
@@ -129,7 +249,6 @@ export default function ChatContent({
     }
   }
   const questionSets = viewer ? viewerQuestionSets : topicSets;
-  const showEvidence = viewer && !empty && evidenceOpen;
   return (
     <div className="flex h-full min-h-0">
       <div
@@ -140,11 +259,11 @@ export default function ChatContent({
           <header className="shrink-0 p-[22px_28px] [border-bottom:1px_solid_var(--line)] [&_h2]:mb-3 [&_p]:text-[14px] [&_p]:mb-0 [&_h2_.ui-badge]:ml-3 [&_h2_.ui-badge]:[vertical-align:middle] [@media(max-width:_760px)]:p-5 [@media(max-width:_760px)]:[&_h2]:text-[18px]">
             <h2>
               <>
-                {owner}님의 AI 대변인 <Badge>{level}</Badge>
+                {ownerName}님의 AI 대변인 <Badge>{level}</Badge>
               </>
             </h2>
             <p className="ui-muted text-muted">
-              {`AI가 ${owner}님을 대신해 답변합니다.`}
+              {`AI가 ${ownerName}님을 대신해 답변합니다.`}
             </p>
           </header>
         )}
@@ -167,7 +286,7 @@ export default function ChatContent({
               </span>
               <h1 className="mb-2 text-[clamp(22px,3vw,34px)] font-bold leading-tight tracking-tight text-balance">
                 {viewer
-                  ? `${owner}님에 대해 무엇이 궁금하세요?`
+                  ? `${ownerName}님에 대해 무엇이 궁금하세요?`
                   : "오늘은 어떤 이야기를 나눠볼까요?"}
               </h1>
               <p className="m-0 text-muted">
@@ -200,6 +319,13 @@ export default function ChatContent({
                   </button>
                 </div>
             </div>
+          ) : viewerLoading || viewerLoadError ? (
+            <p
+              role={viewerLoadError ? "alert" : "status"}
+              className="mx-auto w-full max-w-200 py-10 text-center text-muted"
+            >
+              {viewerLoadError || "대화를 불러오는 중이에요..."}
+            </p>
           ) : (
             <div className="mx-auto w-full max-w-200 space-y-8 py-4">
               {turns.map((turn, index) => (
@@ -255,35 +381,52 @@ export default function ChatContent({
                       </div>
                     )}
                     <span className="block text-[12px] font-medium text-muted">
-                      {viewer ? `${owner}님의 AI 대변인` : "EVERME"}
+                      {viewer ? `${ownerName}님의 AI 대변인` : "EVERME"}
                     </span>
                     <div data-answer className="relative max-w-full space-y-4 rounded-[20px] rounded-tl-sm bg-surface px-5 py-3 before:absolute before:-left-1.5 before:top-3 before:size-3 before:rotate-45 before:rounded-[2px] before:bg-surface">
                       {viewer ? (
-                        <>
-                          <p>
-                            <Badge>기록된 사실</Badge>
+                        turn.pending ? (
+                          <p role="status" className="text-muted">
+                            답변을 준비하고 있어요...
                           </p>
-                          <p>
-                            국수를 좋아하고, 가족과 함께 먹는 시간을 소중히
-                            여긴다고 기록되어 있어요.
+                        ) : turn.error || !turn.response ? (
+                          <p role="alert" className="text-muted">
+                            {turn.error ?? "저장된 답변이 없어요."}
                           </p>
-                          <p>
-                            <Badge tone="blue">AI 추론</Badge>
-                          </p>
-                          <p>담백한 음식을 선호하실 가능성이 있어요.</p>
-                          <button
-                            type="button"
-                            className="block text-[12px] text-muted hover:text-green"
-                            aria-expanded={evidenceOpen}
-                            aria-controls="answer-evidence"
-                            onClick={() => setEvidenceOpen((open) => !open)}
-                          >
-                            응답 근거 보기 →
-                          </button>
-                          <small className="block text-muted">
-                            AI 추론은 현재의 생각이나 확정된 의사가 아닙니다.
-                          </small>
-                        </>
+                        ) : (
+                          <>
+                            <p>
+                              {turn.response.stage === "INSUFFICIENT" ? (
+                                <Badge tone="amber">근거 부족</Badge>
+                              ) : turn.response.inferred ? (
+                                <Badge tone="blue">AI 추론</Badge>
+                              ) : (
+                                <Badge>기록된 사실</Badge>
+                              )}
+                            </p>
+                            <p className="whitespace-pre-wrap">
+                              {turn.response.answer}
+                            </p>
+                            <button
+                              type="button"
+                              className="block text-[12px] text-muted hover:text-green"
+                              aria-expanded={evidenceTurn === index}
+                              aria-controls="answer-evidence"
+                              onClick={() =>
+                                setEvidenceTurn((current) =>
+                                  current === index ? null : index,
+                                )
+                              }
+                            >
+                              응답 근거 보기 →
+                            </button>
+                            {turn.response.inferred && (
+                              <small className="block text-muted">
+                                AI 추론은 현재의 생각이나 확정된 의사가 아닙니다.
+                              </small>
+                            )}
+                          </>
+                        )
                       ) : (
                         <>
                           <p>
@@ -410,82 +553,73 @@ export default function ChatContent({
           </form>
         </Modal>
       )}
-      {showEvidence && (
-        <EvidencePanel level={level} onClose={() => setEvidenceOpen(false)} />
+      {viewer && !empty && turns[evidenceTurn]?.response && (
+        <EvidencePanel
+          response={turns[evidenceTurn].response}
+          level={level}
+          onClose={() => setEvidenceTurn(null)}
+        />
       )}
     </div>
   );
 }
 
-const evidence = {
-  reliability: 72,
-  breakdown: [
-    { label: "기록된 사실", value: 58, color: "var(--green)" },
-    { label: "AI 추론", value: 14, color: "#7FA88D" },
-    { label: "불확실", value: 28, color: "var(--line)" },
-  ],
-  reasons: [
-    "국수를 좋아한다는 본인 발언이 직접 기록되어 있어요.",
-    "가족과의 식사 시간을 소중히 여긴다는 대화를 함께 참고했어요.",
-    "“담백해서 자주 먹는다”는 표현에서 담백한 음식 선호를 추론했어요.",
-  ],
-  uncertainty: "최근의 음식 선호를 직접 확인한 기록이 부족해요.",
-  sources: [
-    {
-      date: "11월 20일",
-      title: "좋아하는 음식 이야기",
-      quote: "나는 국수가 좋아. 담백해서 자주 먹어.",
-      match: 91,
-    },
-    {
-      date: "11월 14일",
-      title: "가족 저녁 식사",
-      quote: "가족이랑 둘러앉아 밥 먹는 시간이 제일 좋아.",
-      match: 64,
-    },
-  ],
-};
+// 인용 출처의 평균 관련도(벡터 유사도)를 응답 신뢰도로 사용한다.
+// 관련도 점수가 있는 출처가 없거나 근거 부족 답변이면 계산하지 않는다.
+function reliabilityOf(response) {
+  const sources = response.provenance?.sources ?? [];
+  const scores = sources
+    .map((source) => source.similarity)
+    .filter((score) => typeof score === "number");
+  if (response.stage === "INSUFFICIENT" || !scores.length) return null;
+  const average = scores.reduce((sum, score) => sum + score, 0) / scores.length;
+  return Math.round(Math.min(Math.max(average, 0), 1) * 100);
+}
 
-function ReliabilityDonut({ value, segments }) {
+function ReliabilityDonut({ value }) {
   const radius = 52;
   const circumference = 2 * Math.PI * radius;
-  let offset = 0;
+  const length = ((value ?? 0) / 100) * circumference;
   return (
     <div className="relative mx-auto size-40">
       <svg viewBox="0 0 128 128" className="size-full -rotate-90" aria-hidden="true">
-        {segments.map((segment) => {
-          const length = (segment.value / 100) * circumference;
-          const circle = (
-            <circle
-              key={segment.label}
-              cx="64"
-              cy="64"
-              r={radius}
-              fill="none"
-              stroke={segment.color}
-              strokeWidth="14"
-              strokeDasharray={`${length} ${circumference - length}`}
-              strokeDashoffset={-offset}
-            />
-          );
-          offset += length;
-          return circle;
-        })}
+        <circle cx="64" cy="64" r={radius} fill="none" stroke="var(--line)" strokeWidth="14" />
+        {value != null && (
+          <circle
+            cx="64"
+            cy="64"
+            r={radius}
+            fill="none"
+            stroke="var(--green)"
+            strokeWidth="14"
+            strokeLinecap={value > 0 && value < 100 ? "round" : "butt"}
+            strokeDasharray={`${length} ${circumference - length}`}
+          />
+        )}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <strong className="text-[30px] leading-none text-ink">{value}%</strong>
+        <strong className="text-[30px] leading-none text-ink">
+          {value == null ? "—" : `${value}%`}
+        </strong>
         <span className="mt-1 text-[12px] text-muted">응답 신뢰도</span>
       </div>
     </div>
   );
 }
 
-function EvidencePanel({ level, onClose }) {
+function EvidencePanel({ response, level, onClose }) {
+  const sources = response.provenance?.sources ?? [];
+  const reliability = reliabilityOf(response);
+  const typeCounts = sources.reduce((counts, source) => {
+    const label = stageLabels[source.type] ?? source.type ?? "기타";
+    counts[label] = (counts[label] ?? 0) + 1;
+    return counts;
+  }, {});
   return (
     <aside
       id="answer-evidence"
       aria-label="응답 근거"
-      className="flex h-full w-[300px] shrink-0 flex-col overflow-y-auto overscroll-contain bg-white [border-left:1px_solid_var(--line)] [@media(max-width:_1100px)]:fixed [@media(max-width:_1100px)]:inset-y-0 [@media(max-width:_1100px)]:right-0 [@media(max-width:_1100px)]:z-50 [@media(max-width:_1100px)]:w-[300px] [@media(max-width:_1100px)]:max-w-full [@media(max-width:_1100px)]:shadow-[0_20px_70px_#17212b30]"
+      className="flex h-full w-[300px] shrink-0 flex-col overflow-y-auto overscroll-contain bg-white [border-left:1px_solid_var(--line)] [@media(max-width:_1100px)]:fixed [@media(max-width:_1100px)]:inset-y-0 [@media(max-width:_1100px)]:right-0 [@media(max-width:_1100px)]:z-50 [@media(max-width:_1100px)]:max-w-full [@media(max-width:_1100px)]:shadow-[0_20px_70px_#17212b30]"
     >
       <header className="flex items-center justify-between gap-3 p-[22px_24px] [border-bottom:1px_solid_var(--line)]">
         <h2 className="m-0 text-[18px]">응답 근거</h2>
@@ -503,42 +637,39 @@ function EvidencePanel({ level, onClose }) {
           <h3 id="evidence-reliability" className="mb-4 text-[14px] font-bold text-green">
             신뢰성
           </h3>
-          <ReliabilityDonut
-            value={evidence.reliability}
-            segments={evidence.breakdown}
-          />
-          <ul className="mt-5 space-y-2 text-[13px]">
-            {evidence.breakdown.map((item) => (
-              <li key={item.label} className="flex items-center gap-2">
-                <span
-                  className="size-3 shrink-0 rounded-full [border:1px_solid_var(--line)]"
-                  style={{ background: item.color }}
-                  aria-hidden="true"
-                />
-                <span className="flex-1 text-ink">{item.label}</span>
-                <span className="font-semibold text-muted">{item.value}%</span>
-              </li>
-            ))}
-          </ul>
+          <ReliabilityDonut value={reliability} />
+          <p className="mt-4 mb-0 text-center text-[12px] leading-[1.6] text-muted">
+            {reliability == null
+              ? "관련도 점수가 있는 출처가 없어 신뢰도를 계산하지 않았어요."
+              : "인용한 출처의 평균 관련도로 계산했어요."}
+          </p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <Badge tone={response.inferred ? "blue" : ""}>
+              {response.inferred ? "AI 추론" : "기록된 사실"}
+            </Badge>
+            <Badge tone={response.stage === "INSUFFICIENT" ? "amber" : ""}>
+              {stageLabels[response.stage] ?? response.stage}
+            </Badge>
+          </div>
         </section>
 
         <section aria-labelledby="evidence-reasons">
           <h3 id="evidence-reasons" className="mb-3 text-[14px] font-bold text-green">
             추론 근거
           </h3>
-          <ol className="space-y-3 text-[13px] leading-[1.7]">
-            {evidence.reasons.map((reason, index) => (
-              <li key={reason} className="flex gap-2">
-                <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-green-light text-[11px] font-bold text-green">
-                  {index + 1}
-                </span>
-                <span>{reason}</span>
-              </li>
-            ))}
-          </ol>
-          <p className="mt-3 rounded-lg bg-surface p-3 text-[12px] leading-[1.7] text-muted">
-            불확실성 · {evidence.uncertainty}
+          <p className="m-0 whitespace-pre-line rounded-lg bg-surface p-3 text-[13px] leading-[1.7]">
+            {response.reason || "판단 근거가 기록되지 않았어요."}
           </p>
+          {Object.keys(typeCounts).length > 0 && (
+            <ul className="mt-3 space-y-1 text-[12px] text-muted">
+              {Object.entries(typeCounts).map(([label, count]) => (
+                <li key={label} className="flex justify-between">
+                  <span>{label}</span>
+                  <span className="font-semibold">{count}건</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         <section aria-labelledby="evidence-sources">
@@ -548,39 +679,49 @@ function EvidencePanel({ level, onClose }) {
             </h3>
             <Badge>{level}</Badge>
           </div>
-          <p className="mb-3 text-[12px] text-muted">
-            허용된 {level.split(" ")[0]} 이하의 원본만 표시해요.
-          </p>
-          <ul className="space-y-3">
-            {evidence.sources.map((source) => (
-              <li
-                key={source.title}
-                className="rounded-xl border border-line p-3 text-[13px]"
-              >
-                <div className="flex items-center justify-between gap-2 text-[12px] text-muted">
-                  <span>{source.date}</span>
-                  <span className="font-semibold text-green">
-                    관련도 {source.match}%
-                  </span>
-                </div>
-                <p className="mt-1 mb-1 font-semibold">{source.title}</p>
-                <p className="m-0 text-muted">“{source.quote}”</p>
-                <div
-                  className="mt-2 h-1.5 overflow-hidden rounded-full bg-line"
-                  role="meter"
-                  aria-label={`${source.title} 관련도`}
-                  aria-valuenow={source.match}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                >
-                  <div
-                    className="h-full rounded-full bg-green"
-                    style={{ width: `${source.match}%` }}
-                  />
-                </div>
-              </li>
-            ))}
-          </ul>
+          {sources.length ? (
+            <ul className="space-y-3">
+              {sources.map((source) => {
+                const match =
+                  typeof source.similarity === "number"
+                    ? Math.round(Math.min(Math.max(source.similarity, 0), 1) * 100)
+                    : null;
+                return (
+                  <li
+                    key={source.id}
+                    className="rounded-xl border border-line p-3 text-[13px]"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-muted">
+                      <span>{stageLabels[source.type] ?? source.type}</span>
+                      {match != null && (
+                        <span className="font-semibold text-green">관련도 {match}%</span>
+                      )}
+                    </div>
+                    <p className="mt-1 mb-0 whitespace-pre-line break-words text-ink">
+                      {sourceText(source)}
+                    </p>
+                    {match != null && (
+                      <div
+                        className="mt-2 h-1.5 overflow-hidden rounded-full bg-line"
+                        role="meter"
+                        aria-label="출처 관련도"
+                        aria-valuenow={match}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <div
+                          className="h-full rounded-full bg-green"
+                          style={{ width: `${match}%` }}
+                        />
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="m-0 text-[13px] text-muted">이 답변에 인용된 출처가 없어요.</p>
+          )}
         </section>
       </div>
     </aside>

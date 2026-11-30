@@ -225,29 +225,9 @@ export const initialConversations = [
   },
 ];
 
-export const initialViewerConversations = [
-  {
-    id: "viewer-food",
-    title: "어머니가 좋아하시는 음식",
-    message: "어머니는 어떤 음식을 좋아하시나요?",
-    path: "/viewer/chat",
-    updatedAt: "2026-11-23T12:00:00+09:00",
-  },
-  {
-    id: "viewer-family",
-    title: "가족과의 식사에 담긴 기억",
-    message: "어머니는 가족과 함께 먹는 시간을 어떻게 기억하시나요?",
-    path: "/viewer/chat",
-    updatedAt: "2026-11-12T12:00:00+09:00",
-  },
-  {
-    id: "viewer-park",
-    title: "아버지의 음식 취향",
-    message: "아버지가 좋아하시는 음식이 궁금해요.",
-    path: "/viewer/chat/park",
-    updatedAt: "2026-10-28T12:00:00+09:00",
-  },
-];
+// 대변인 대화는 백엔드 세션으로 저장된다. 목록 조회 API(GET /api/viewer/conversations)가
+// 구현되기 전까지는 이번 실행에서 시작한 대화만 사이드바에 표시한다.
+export const initialViewerConversations = [];
 
 export function getInitialConversations(mode) {
   return mode === "viewer" ? initialViewerConversations : initialConversations;

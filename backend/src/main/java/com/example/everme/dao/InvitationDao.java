@@ -1,0 +1,63 @@
+package com.example.everme.dao;
+
+import java.util.List;
+import java.util.Map;
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.springframework.context.annotation.Profile;
+
+// 초대(invitations)와 초대 수락으로 생기는 이용 권한(access_grants)을 다룬다.
+@Mapper
+@Profile("!clone-lab")
+public interface InvitationDao {
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // insert
+  // ------------------------------------------------------------------------------------------------------------------
+
+  // 만료 기한을 지정해 대기 중 초대를 만들고 생성된 ID를 반환한다.
+  Long insertInvitation(@Param("ownerEmail") String ownerEmail, @Param("inviteeEmail") String inviteeEmail,
+      @Param("groupId") Long groupId, @Param("maxAccessLevel") int maxAccessLevel, @Param("validDays") int validDays);
+
+  // 소유자·이용자 한 쌍의 권한을 활성화한다. 철회된 권한이 있으면 같은 행을 다시 활성화한다.
+  void upsertActiveGrant(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail,
+      @Param("groupId") Long groupId, @Param("maxAccessLevel") int maxAccessLevel);
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // update
+  // ------------------------------------------------------------------------------------------------------------------
+
+  // 기한이 지난 소유자·수신자 쌍의 대기 중 초대를 expired로 정리한다.
+  int expireOverdueForPair(@Param("ownerEmail") String ownerEmail, @Param("inviteeEmail") String inviteeEmail);
+
+  // 기한이 지난 수신자의 대기 중 초대를 expired로 정리한다.
+  int expireOverdueForInvitee(@Param("inviteeEmail") String inviteeEmail);
+
+  // 대기 중 초대를 수락·거절 상태로 바꾸고 응답 시각을 기록한다.
+  int updateInvitationResponse(@Param("invitationId") Long invitationId, @Param("status") String status);
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // select
+  // ------------------------------------------------------------------------------------------------------------------
+
+  // 화면 응답 형식으로 초대 한 건을 조회한다.
+  Map<String, Object> selectInvitation(@Param("invitationId") Long invitationId);
+
+  // 응답 처리를 위해 초대 행을 잠그고 조회한다.
+  Map<String, Object> selectInvitationForUpdate(@Param("invitationId") Long invitationId);
+
+  // 수신자가 받은 초대를 최신순으로 조회한다.
+  List<Map<String, Object>> selectInvitationsForInvitee(@Param("inviteeEmail") String inviteeEmail);
+
+  // 소유자·수신자 쌍의 대기 중 초대가 있는지 확인한다.
+  boolean existsPendingInvitation(@Param("ownerEmail") String ownerEmail, @Param("inviteeEmail") String inviteeEmail);
+
+  // 소유자·이용자 쌍의 활성 권한이 있는지 확인한다.
+  boolean existsActiveGrant(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail);
+
+  // 초대받은 이메일로 가입한 활성 회원이 있는지 확인한다(대소문자 무시).
+  boolean existsActiveMember(@Param("email") String email);
+
+  // 소유자의 삭제되지 않은 그룹인지 확인한다.
+  boolean existsOwnerGroup(@Param("ownerEmail") String ownerEmail, @Param("groupId") Long groupId);
+}
