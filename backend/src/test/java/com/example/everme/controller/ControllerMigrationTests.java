@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.example.everme.common.ApiMemberContext;
 import com.example.everme.entity.Member;
+import com.example.everme.dao.AccessGrantDao;
 import com.example.everme.dao.SessionDao;
 import com.example.everme.entity.SessionMessages;
 import com.example.everme.entity.Sessions;
@@ -35,6 +36,8 @@ class ControllerMigrationTests {
   private final AnalysisService analysis = mock(AnalysisService.class);
   private final ProfileService profiles = mock(ProfileService.class);
   private final SessionDao sessions = mock(SessionDao.class);
+  // 권한 행을 반환하지 않으므로 타인 클론 접근은 403으로 거부된다.
+  private final AccessGrantDao grants = mock(AccessGrantDao.class);
   private ApiMemberContext context;
   private MockMvc mvc;
 
@@ -54,7 +57,8 @@ class ControllerMigrationTests {
     mvc = MockMvcBuilders.standaloneSetup(
         new OwnerConversationController(context, provider(OwnerConversationService.class, owner)),
         new ViewerConversationController(context, provider(CloneConversationService.class, viewer),
-            new ConversationAccessService(provider(SessionDao.class, sessions))),
+            new ConversationAccessService(provider(SessionDao.class, sessions),
+                provider(AccessGrantDao.class, grants))),
         new AnalysisController(context, provider(AnalysisService.class, analysis)),
         new ProfileController(context, provider(ProfileService.class, profiles)))
         .setControllerAdvice(new ApiErrorHandler()).build();

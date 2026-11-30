@@ -1,4 +1,7 @@
 import ChatContent from "../../owner/chat/ChatContent";
+
+// 대화 상대 클론은 ?owner=소유자 이메일(새 대화) 또는 대화 ID(기존 대화)로 정해진다.
+// 클론 이름·접근 등급은 ChatContent가 이용 권한(/api/viewer/clones)에서 가져온다.
 export default async function Page({ searchParams }) {
   const params = await searchParams;
   const conversationId =
@@ -9,13 +12,11 @@ export default async function Page({ searchParams }) {
     typeof params.title === "string" && params.title.trim().length > 0;
   return (
     <ChatContent
-      key={conversationId ?? (hasTitle ? params.title : "new")}
+      key={conversationId ?? ownerEmail ?? (hasTitle ? params.title : "new")}
       conversationId={conversationId}
       initialEmpty={!hasTitle}
       viewer={true}
       ownerEmail={ownerEmail}
-      owner="김영희"
-      level="L2 개인"
     />
   );
 }

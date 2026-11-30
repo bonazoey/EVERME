@@ -65,7 +65,10 @@ public class ViewerConversationController {
         if (!conversationId.toString().equals(String.valueOf(history.get("sessionId")))) {
             throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "현재 대화 이외의 이력 조회는 아직 지원하지 않습니다.");
         }
-        return ResponseEntity.ok(new ApiResponse(history));
+        // 화면이 대화 상대 클론을 표시할 수 있도록 서버가 확인한 소유자 이메일을 함께 반환한다.
+        Map<String, Object> result = new java.util.LinkedHashMap<>(history);
+        result.put("ownerEmail", owner);
+        return ResponseEntity.ok(new ApiResponse(result));
     }
 
     /** FR-022; 화면: 대화 제목 변경. */

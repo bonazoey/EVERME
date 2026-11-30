@@ -3,14 +3,16 @@
 import {
   Fragment,
   useCallback,
-  useContext,
   useEffect,
   useRef,
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
-import { AuthContext } from "@/app/context/AuthContext";
+import {
+  cloneErrorMessage,
+  getAvailableClones,
+} from "../../../../../apis/cloneApi";
 import {
   createViewerConversation,
   getViewerConversation,
@@ -94,13 +96,9 @@ export default function ChatContent({
   initialEmpty = false,
   owner = "김영희",
   ownerEmail: requestedOwnerEmail,
-  level = "L2 개인",
+  level: ownerLevel = "L2 개인",
 }) {
-  const base = viewer
-    ? owner === "박정호"
-      ? "/viewer/chat/park"
-      : "/viewer/chat"
-    : "/owner/chat";
+  const base = viewer ? "/viewer/chat" : "/owner/chat";
   const router = useRouter();
   const mode = viewer ? "viewer" : "user";
   const { conversations, completeConversation } = useChatSessions();
@@ -116,14 +114,41 @@ export default function ChatContent({
   const [sentTurns, setSentTurns] = useState([]);
   const [deletedMessages, setDeletedMessages] = useState([]);
   const [answerFeedback, setAnswerFeedback] = useState({});
-  const { user } = useContext(AuthContext);
-  // 클론 접근 권한 연동 전에는 백엔드가 본인 클론만 허용하므로 기본값은 로그인 회원이다.
-  const ownerEmail = requestedOwnerEmail || user?.email;
-  // 화면에는 선택한 클론 소유자 이름(페이지가 전달한 owner)을 표시한다.
-  const ownerName = owner;
   const backendConversation = /^\d+$/.test(conversationId ?? "")
     ? conversationId
     : null;
+  // 대화 상대 클론: 새 대화는 ?owner=, 기존 대화는 서버가 확인한 대화의 소유자 이메일을 쓴다.
+  const [detailOwnerEmail, setDetailOwnerEmail] = useState(null);
+  const ownerEmail = requestedOwnerEmail || detailOwnerEmail;
+  const [clone, setClone] = useState(null);
+  const [cloneError, setCloneError] = useState("");
+  const ownerName = viewer ? (clone?.ownerName ?? "…") : owner;
+  const level = viewer ? (clone?.accessLabel ?? "") : ownerLevel;
+  const viewerBlocked = !viewer
+    ? ""
+    : !ownerEmail && !backendConversation
+      ? "대화할 AI 클론을 먼저 선택해 주세요."
+      : cloneError;
+
+  useEffect(() => {
+    if (!viewer || !ownerEmail) return;
+    let cancelled = false;
+    getAvailableClones()
+      .then(({ data }) => {
+        if (cancelled) return;
+        const found = data.items.find(
+          (item) => item.ownerEmail.toLowerCase() === ownerEmail.toLowerCase(),
+        );
+        if (found) setClone(found);
+        else setCloneError("이용 권한이 없는 클론이에요. 초대를 수락한 클론만 대화할 수 있어요.");
+      })
+      .catch((error) => {
+        if (!cancelled) setCloneError(cloneErrorMessage(error));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewer, ownerEmail]);
   const [viewerSessionId, setViewerSessionId] = useState(backendConversation);
   const [viewerTurns, setViewerTurns] = useState([]);
   const [viewerLoading, setViewerLoading] = useState(
@@ -132,7 +157,10 @@ export default function ChatContent({
   const [viewerLoadError, setViewerLoadError] = useState("");
   const [evidenceTurn, setEvidenceTurn] = useState(null);
   const empty = viewer
-    ? viewerTurns.length === 0 && !viewerLoading && !viewerLoadError
+    ? !viewerBlocked &&
+      viewerTurns.length === 0 &&
+      !viewerLoading &&
+      !viewerLoadError
     : !message && (conversationId ? !conversation : initialEmpty);
 
   useEffect(() => {
@@ -140,7 +168,17 @@ export default function ChatContent({
     let cancelled = false;
     getViewerConversation(backendConversation)
       .then(({ data }) => {
-        if (!cancelled) setViewerTurns(toViewerTurns(data));
+        if (cancelled) return;
+        setViewerTurns(toViewerTurns(data));
+        if (data.ownerEmail) {
+          setDetailOwnerEmail(data.ownerEmail);
+          // 주소에 대화 상대를 남겨 사이드바의 새 대화(+)가 같은 클론으로 열리게 한다.
+          const params = new URLSearchParams(window.location.search);
+          if (!params.get("owner")) {
+            params.set("owner", data.ownerEmail);
+            window.history.replaceState(null, "", `${window.location.pathname}?${params}`);
+          }
+        }
       })
       .catch((error) => {
         if (!cancelled) setViewerLoadError(viewerErrorMessage(error));
@@ -206,7 +244,7 @@ export default function ChatContent({
     const index = viewerTurns.length;
     setViewerTurns((previous) => [...previous, { user: text, pending: true }]);
     try {
-      if (!ownerEmail) throw new Error("로그인 정보를 확인하지 못했어요.");
+      if (!ownerEmail || !clone) throw new Error("대화할 AI 클론을 확인하지 못했어요.");
       let sessionId = viewerSessionId;
       if (!sessionId) {
         const { data } = await createViewerConversation(ownerEmail);
@@ -259,11 +297,14 @@ export default function ChatContent({
           <header className="shrink-0 p-[22px_28px] [border-bottom:1px_solid_var(--line)] [&_h2]:mb-3 [&_p]:text-[14px] [&_p]:mb-0 [&_h2_.ui-badge]:ml-3 [&_h2_.ui-badge]:[vertical-align:middle] [@media(max-width:_760px)]:p-5 [@media(max-width:_760px)]:[&_h2]:text-[18px]">
             <h2>
               <>
-                {ownerName}님의 AI 대변인 <Badge>{level}</Badge>
+                {viewerBlocked ? "AI 대변인" : `${ownerName}님의 AI 대변인`}{" "}
+                {level && <Badge>{level}</Badge>}
               </>
             </h2>
             <p className="ui-muted text-muted">
-              {`AI가 ${ownerName}님을 대신해 답변합니다.`}
+              {viewerBlocked
+                ? "초대를 수락한 클론을 선택하면 대화할 수 있어요."
+                : `AI가 ${ownerName}님을 대신해 답변합니다.`}
             </p>
           </header>
         )}
@@ -318,6 +359,15 @@ export default function ChatContent({
                     다른 질문 보기
                   </button>
                 </div>
+            </div>
+          ) : viewerBlocked ? (
+            <div className="mx-auto w-full max-w-200 py-10 text-center">
+              <p role="alert" className="mb-4 text-muted">
+                {viewerBlocked}
+              </p>
+              <Button href="/viewer/clones" variant="secondary">
+                이용 가능 클론 보기
+              </Button>
             </div>
           ) : viewerLoading || viewerLoadError ? (
             <p
@@ -517,7 +567,7 @@ export default function ChatContent({
               </span>
             </button>
           )}
-          <ChatInput onSend={send} />
+          {!viewerBlocked && <ChatInput onSend={send} />}
           <small className="ui-muted text-muted">
             {viewer
               ? "AI 답변은 참고용이며, 본인의 의사결정이나 동의를 대신하지 않습니다."

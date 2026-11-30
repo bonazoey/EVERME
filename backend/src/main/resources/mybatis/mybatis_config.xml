@@ -25,6 +25,7 @@
         <mapper resource="mybatis/mapper/ProfileRelationsMapper.xml" />
         <mapper resource="mybatis/mapper/ProfileExpressionMapper.xml" />
         <mapper resource="mybatis/mapper/InvitationMapper.xml" />
+        <mapper resource="mybatis/mapper/AccessGrantMapper.xml" />
         <mapper resource="mybatis/mapper/lab/ContextMapper.xml" />
         <mapper resource="mybatis/mapper/lab/ContextSummariesMapper.xml" />
         <mapper resource="mybatis/mapper/lab/ProfileDecisionMapper.xml" />
