@@ -2,14 +2,42 @@ package com.example.everme.controller;
 
 import com.example.everme.dto.*;
 import java.util.UUID;
+import java.util.Map;
+import com.example.everme.common.ApiMemberContext;
+import com.example.everme.service.CloneConversationService;
+import com.example.everme.service.ConversationAccessService;
+import com.example.everme.dto.ApiResponse;
+import com.example.everme.entity.Sessions;
+import com.example.everme.entity.SessionMessages;
+import jakarta.validation.Valid;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-/** ViewerConversation 기능별 엔드포인트 골격. 업무 로직과 계층 주입은 후속 구현한다. */
+// 대변인 대화 시작·현재 이력·질문을 연결하고 미이관 기능의 경로는 유지한다.
 @RestController
 @RequestMapping(value = "/api/viewer/conversations", produces = "application/json")
 public class ViewerConversationController {
+    private final ApiMemberContext members;
+    private final ObjectProvider<CloneConversationService> conversations;
+    private final ConversationAccessService access;
+
+    public ViewerConversationController(ApiMemberContext members, ObjectProvider<CloneConversationService> conversations, ConversationAccessService access) {
+        this.members = members;
+        this.conversations = conversations;
+        this.access = access;
+    }
+
+    private CloneConversationService service() {
+        CloneConversationService service = conversations.getIfAvailable();
+        if (service == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "대변인 대화 서비스를 사용할 수 없습니다.");
+        return service;
+    }
+
+
 
     /** FR-070: 본인 대변인 대화 조회. 현재 클론 권한도 재검증 예정. */
     @GetMapping("")
@@ -17,75 +45,99 @@ public class ViewerConversationController {
         return null;
     }
 
-    /** FR-058,070: 대상 cloneId로 대변인 세션 생성. 현재 권한 검사 후 kind=spokesperson 저장 예정. */
+    // 소유자 이메일로 대변인 세션을 시작한다. 이용자는 인증 회원으로 고정한다.
     @PostMapping("")
-    public ResponseEntity<?> create(@RequestBody ViewerConversationRequest request) {
-        return null;
+    public ResponseEntity<?> create(@RequestHeader(value = "Authorization", required = false) String authorization, @Valid @RequestBody ViewerConversationRequest request) {
+        String viewer = members.email(authorization);
+        if (request.getCloneId() != null) throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "클론 ID 조회는 아직 지원하지 않습니다. 소유자 이메일을 사용해 주세요.");
+        access.requireCloneAccess(request.getOwnerEmail(), viewer);
+        Sessions session = new Sessions();
+        session.setViewerEmail(viewer);
+        return ResponseEntity.status(HttpStatus.CREATED).body(new ApiResponse(service().start(request.getOwnerEmail(), session, null)));
     }
 
     /** FR-070: 본인 대변인 대화 조회. 현재 클론 권한도 재검증 예정. */
     @GetMapping("/{conversationId}")
-    public ResponseEntity<?> detail(@PathVariable("conversationId") UUID conversationId) {
-        return null;
+    public ResponseEntity<?> detail(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId) {
+        String viewer = members.email(authorization);
+        String owner = access.ownerForViewer(viewer, conversationId);
+        Map<String, Object> history = service().history(owner, viewer);
+        if (!conversationId.toString().equals(String.valueOf(history.get("sessionId")))) {
+            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "현재 대화 이외의 이력 조회는 아직 지원하지 않습니다.");
+        }
+        return ResponseEntity.ok(new ApiResponse(history));
     }
 
     /** FR-022; 화면: 대화 제목 변경. */
     @PatchMapping("/{conversationId}")
-    public ResponseEntity<?> rename(@PathVariable("conversationId") UUID conversationId, @RequestBody TitleRequest request) {
+    public ResponseEntity<?> rename(@PathVariable("conversationId") Long conversationId, @RequestBody TitleRequest request) {
         return null;
     }
 
     /** FR-027; NFR-013: 세션 논리 비활성화. */
     @DeleteMapping("/{conversationId}")
-    public ResponseEntity<?> deactivate(@PathVariable("conversationId") UUID conversationId) {
+    public ResponseEntity<?> deactivate(@PathVariable("conversationId") Long conversationId) {
         return null;
     }
 
     /** FR-058,060~068,070: 대변인 질문 저장·RAG·응답 생성. 권한 검색·노출 검사·근거 저장은 후속 서비스 내부 작업. */
     @PostMapping("/{conversationId}/messages")
-    public ResponseEntity<?> send(@PathVariable("conversationId") UUID conversationId, @RequestBody MessageRequest request) {
-        return null;
+    public ResponseEntity<?> send(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @Valid @RequestBody MessageRequest request) {
+        String viewer = members.email(authorization);
+        String owner = access.ownerForViewer(viewer, conversationId);
+        SessionMessages message = new SessionMessages();
+        message.setSessionId(conversationId);
+        message.setUserText(request.getContent());
+        return ResponseEntity.ok(new ApiResponse(service().answer(owner, viewer, message)));
     }
 
     /** FR-013: 응답 스트림 구독 (향후 SSE). */
     @GetMapping("/{conversationId}/messages/{messageId}/events")
-    public ResponseEntity<?> events(@PathVariable("conversationId") UUID conversationId, @PathVariable("messageId") UUID messageId) {
+    public ResponseEntity<?> events(@PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
         return null;
     }
 
     /** FR-018: 응답 생성·음성 출력 중단. */
     @PostMapping("/{conversationId}/messages/{messageId}/stop")
-    public ResponseEntity<?> stop(@PathVariable("conversationId") UUID conversationId, @PathVariable("messageId") UUID messageId) {
+    public ResponseEntity<?> stop(@PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
         return null;
     }
 
     /** FR-027; NFR-013: 메시지 논리 비활성화. */
     @DeleteMapping("/{conversationId}/messages/{messageId}")
-    public ResponseEntity<?> deleteMessage(@PathVariable("conversationId") UUID conversationId, @PathVariable("messageId") UUID messageId) {
+    public ResponseEntity<?> deleteMessage(@PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
         return null;
     }
 
     /** FR-029,070: 대변인 세션 요약. 현재 권한으로 조회 범위를 검사 예정. */
     @GetMapping("/{conversationId}/summary")
-    public ResponseEntity<?> summary(@PathVariable("conversationId") UUID conversationId) {
+    public ResponseEntity<?> summary(@PathVariable("conversationId") Long conversationId) {
         return null;
     }
 
     /** FR-064,069; NFR-023: 응답 지식 버전·출처 조회. 원문은 현재 권한 검사와 마스킹 후 제공 예정. */
     @GetMapping("/{conversationId}/messages/{messageId}/evidence")
-    public ResponseEntity<?> evidence(@PathVariable("conversationId") UUID conversationId, @PathVariable("messageId") UUID messageId) {
+    public ResponseEntity<?> evidence(@PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
         return null;
     }
 
     /** FR-059: 대변인 질문 음성 인식 요청. */
     @PostMapping(value = "/{conversationId}/speech-recognitions", consumes = "multipart/form-data")
-    public ResponseEntity<?> recognize(@PathVariable("conversationId") UUID conversationId, @RequestParam("file") MultipartFile file) {
+    public ResponseEntity<?> recognize(@PathVariable("conversationId") Long conversationId, @RequestParam("file") MultipartFile file) {
         return null;
     }
 
     /** FR-059: 현재 권한 내 검증된 대변인 답변 음성 조회. */
     @GetMapping("/{conversationId}/messages/{messageId}/audio")
-    public ResponseEntity<?> audio(@PathVariable("conversationId") UUID conversationId, @PathVariable("messageId") UUID messageId) {
+    public ResponseEntity<?> audio(@PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
         return null;
+    }
+
+    // 선택한 클론과 로그인 이용자 사이의 최신 대화 이력을 조회한다.
+    @GetMapping("/current")
+    public ApiResponse current(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestParam String ownerEmail) {
+        String viewer = members.email(authorization);
+        access.requireCloneAccess(ownerEmail, viewer);
+        return new ApiResponse(service().history(ownerEmail, viewer));
     }
 }

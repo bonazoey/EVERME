@@ -14,7 +14,7 @@ public class VectorStore {
   // 장기 기억 문서 ID. 재시도 시 source_session_record_id로 기존 행 재사용
   private Long id;
 
-  private Long ownerId;
+  private String ownerEmail;
 
   // 원문 한 쌍당 한 번만 장기 복사
   private Long sourceSessionRecordId;
@@ -25,7 +25,7 @@ public class VectorStore {
   // session_messages.embedding 원값. 재임베딩하지 않음
   private String embedding;
 
-  // owner_id/viewer_id/session_id/message_id/conversation_type/record_type 및 사용자·AI 원문·출처·수신 시각. 선택: kind·occurred_at
+  // owner_email/viewer_email/session_id/message_id/conversation_type/record_type 및 사용자·AI 원문·출처·수신 시각. 선택: kind·occurred_at
   private String metadata;
 
   private String conversationType;

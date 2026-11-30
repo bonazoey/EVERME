@@ -1,6 +1,6 @@
 package com.example.everme.lab.support;
 
-import com.example.everme.lab.service.LabUserService;
+import com.example.everme.lab.service.LabMemberService;
 import com.example.everme.lab.service.LabProfileService;
 import com.example.everme.lab.service.LabOwnerConversationService;
 import com.example.everme.lab.service.LabAnalysisService;
@@ -28,14 +28,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Profile("clone-lab")
 public class LabPipeline {
   private final LabRunDao labRunDao;
-  private final LabUserService records;
+  private final LabMemberService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
   private final LabProfileService profiles;
   private final LabOwnerConversationService conversations;
   private final LabAnalysisService analysis;
 
-  public LabPipeline(LabRunDao labRunDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabProfileService profiles, LabOwnerConversationService conversations, LabAnalysisService analysis) {
+  public LabPipeline(LabRunDao labRunDao, LabMemberService records, ObjectMapper json, TransactionTemplate tx, LabProfileService profiles, LabOwnerConversationService conversations, LabAnalysisService analysis) {
     this.labRunDao = labRunDao;
     this.records = records;
     this.json = json;
@@ -49,11 +49,11 @@ public class LabPipeline {
 
 
   // DB에 저장된 최신 실행 상태를 조회한다.
-  private Map<String, Object> state(Long user) {
+  private Map<String, Object> state(String user) {
     return LabJson.parseMap(json, labRunDao.selectLatestRun(user));
   }
 
-  private boolean running(Long user, AtomicReference<String> error) {
+  private boolean running(String user, AtomicReference<String> error) {
     return error.get() == null && "running".equals(LabJson.text(state(user).get("status")));
   }
 
@@ -62,7 +62,7 @@ public class LabPipeline {
     return Long.valueOf(LabJson.text(state.get("batchId")));
   }
 
-  private Map<String, Object> details(Long user, Long batch) {
+  private Map<String, Object> details(String user, Long batch) {
     return LabJson.parseMap(json, records.requireBatch(user, batch).get("analysis"));
   }
 
@@ -75,7 +75,7 @@ public class LabPipeline {
   }
 
   // 생성·분석·저장 작업을 실행하고 종료 상태를 정리한다.
-  public void execute(Long user) {
+  public void execute(String user) {
     AtomicReference<String> error = new AtomicReference<String>();
     Object signal = new Object();
     try (ExecutorService workers = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -94,7 +94,7 @@ public class LabPipeline {
     }
     tx.executeWithoutResult(
         s -> {
-          Map<String, Object> row = records.lockUser(user);
+          Map<String, Object> row = records.lockMember(user);
           Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
           long now = System.currentTimeMillis();
           run.put(
@@ -118,7 +118,7 @@ public class LabPipeline {
         });
   }
 
-  private void worker(Long user, AtomicReference<String> error, Object signal, boolean producer) {
+  private void worker(String user, AtomicReference<String> error, Object signal, boolean producer) {
     MDC.put("labRunId", LabJson.text(state(user).get("runId")));
     try (LabCallContext context =
         new LabCallContext(() -> running(user, error), () -> recordRetry(user))) {
@@ -187,11 +187,11 @@ public class LabPipeline {
     }
   }
 
-  private boolean reserve(Long user, AtomicReference<String> error) {
+  private boolean reserve(String user, AtomicReference<String> error) {
     return Boolean.TRUE.equals(
         tx.execute(
             s -> {
-              Map<String, Object> row = records.lockUser(user);
+              Map<String, Object> row = records.lockMember(user);
               Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
               int generated = LabJson.integer(run.get("generatedPairs"));
               if (error.get() != null
@@ -211,11 +211,11 @@ public class LabPipeline {
             }));
   }
 
-  private boolean admit(Long user, String phase, AtomicReference<String> error) {
+  private boolean admit(String user, String phase, AtomicReference<String> error) {
     return Boolean.TRUE.equals(
         tx.execute(
             s -> {
-              Map<String, Object> row = records.lockUser(user);
+              Map<String, Object> row = records.lockMember(user);
               Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
               if (error.get() != null || !"running".equals(LabJson.text(run.get("status")))) {
                 return false;
@@ -227,10 +227,10 @@ public class LabPipeline {
             }));
   }
 
-  private void recordRetry(Long user) {
+  private void recordRetry(String user) {
     tx.executeWithoutResult(
         s -> {
-          Map<String, Object> row = records.lockUser(user);
+          Map<String, Object> row = records.lockMember(user);
           Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
           run.put("retryCount", LabJson.integer(run.get("retryCount")) + 1);
           labRunDao.insertRunState(user, LabJson.write(json, run));

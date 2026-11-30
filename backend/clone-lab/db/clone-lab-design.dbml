@@ -4,7 +4,7 @@
 Project CloneLabDesign {
   database_type: 'PostgreSQL'
   Note: '''
-    14개 테이블: users / sessions / session_messages / runs / context / context_summaries / vector_store / profile_* 7개.
+    14개 테이블: member / sessions / session_messages / runs / context / context_summaries / vector_store / profile_* 7개.
     sessions는 대화방, session_messages는 질문·답변 한 쌍의 영구 원문·벡터 저장소다.
     context는 JDBC ChatMemory의 최근 20쌍을 활성 상태로 조회하며 오래된 메시지는 논리 삭제한다. 임베딩은 없다.
     context_summaries는 대화방별 최근 5개 요약만 보존한다. 요약 생성은 최근 원문 창을 비우지 않는다.
@@ -51,12 +51,18 @@ Enum clone_lab.memory_kind {
   RELATIONSHIP [note: '특정 인물과의 관계 정보']
 }
 
-Table clone_lab.users {
-  id bigint [pk, increment, note: 'DB 시퀀스로 발급하는 사용자 ID. 같은 사람도 대화에 따라 owner 또는 viewer가 될 수 있음']
+Table public.member {
+  email varchar(254) [pk, not null]
+  password text
+  birth_date date
+  nationality text
+  phone text
+  gender text
+  active boolean [not null, default: true]
   name text [not null, note: '표시 이름']
   persona jsonb [note: '가상 인물 평가용 배경·정답. viewer에게는 없어도 되며 모델 입력에 전달하지 않음']
   profile_version bigint [not null, default: 0, note: '소유자 프로필 반영 시 증가. 낙관적 충돌 검사와 사용자 행 잠금을 함께 사용']
-  created_at timestamptz [not null, default: `now()`]
+  created_at timestamp [not null, default: `now()`]
 
   Note: '''
     profile_version을 유지한다. viewer 대화 처리로 다른 사람의 프로필 버전을 올리지 않는다.
@@ -69,24 +75,24 @@ Table clone_lab.users {
 Table clone_lab.sessions {
   session_id bigint [pk, increment, note: '주제별 대화방 ID. 정보이용자는 서버가 소유자·이용자 조합으로 현재 대화방을 선택']
   memory_key varchar(36) [not null, unique, note: 'GENERATED ALWAYS AS (session_id::varchar(36)) STORED 예정. JDBC conversation_id의 문자열 FK 대상']
-  owner_id bigint [not null, ref: > clone_lab.users.id, note: '클론 소유자']
-  viewer_id bigint [not null, ref: > clone_lab.users.id, note: '실제 참여자. owner 대화에서는 owner_id와 동일']
+  owner_email varchar(254) [not null, ref: > public.member.email, note: '클론 소유자']
+  viewer_email varchar(254) [not null, ref: > public.member.email, note: '실제 참여자. owner 대화에서는 owner_email와 동일']
   conversation_type clone_lab.conversation_type [not null]
   topic text [not null, default: '', note: '미입력 시 첫 10쌍으로 확정']
   analysis jsonb [not null, default: '{}', note: '고정 분석 구간·session_messages ID·분석 초안·저장 결과·중복 반영 방지 기록. context.id는 영구 근거로 사용하지 않음']
   created_at timestamptz [not null, default: `now()`]
 
   indexes {
-    (owner_id, viewer_id, conversation_type)
+    (owner_email, viewer_email, conversation_type)
   }
   checks {
-    `conversation_type <> 'owner' OR owner_id = viewer_id` [name: 'owner_session_viewer_matches']
+    `conversation_type <> 'owner' OR owner_email = viewer_email` [name: 'owner_session_viewer_matches']
   }
   Note: '''
     세션 전체 status는 없다. 분석 구간 상태는 analysis, 원문 처리 상태는 session_messages.status에 기록한다.
     문맥 요약은 context_summaries에서만 관리한다. 기존 분석용 요약을 유지하는 경우 문맥 요약과 별도로 구분한다.
     owner 분석·기억·완료 기록·profile_version·runs 저장 진행률은 같은 짧은 트랜잭션으로 반영한다.
-    viewer 대화방은 owner_id+viewer_id로 격리하며 새 대화는 새 session_id로 구분한다.
+    viewer 대화방은 owner_email+viewer_email로 격리하며 새 대화는 새 session_id로 구분한다.
     memory_key는 DBML에서 생성 표현식을 실행하지 않는다. 후속 SQL에서 생성 컬럼으로 구현한다.
     원문 pair_no 할당과 요약 전환은 세션별로 직렬화한다. LLM 호출은 DB 잠금 밖에서 수행하고 저장 시 경계를 재검증한다.
   '''
@@ -94,7 +100,7 @@ Table clone_lab.sessions {
 
 Table clone_lab.runs {
   run_id bigint [pk, increment, note: 'DB 시퀀스로 발급하는 자동 실행 ID']
-  clone_owner_id bigint [not null, ref: > clone_lab.users.id, note: '프로필을 생성·갱신할 클론 소유자']
+  owner_email varchar(254) [not null, ref: > public.member.email, note: '프로필을 생성·갱신할 클론 소유자']
   session_id bigint [not null, unique, ref: > clone_lab.sessions.session_id, note: '실행 하나가 이어 쓰는 owner 세션. 재개 시 동일 실행·세션을 사용']
   mode text [not null, default: 'single-session-pipeline-v1', note: '실행 방식의 버전. 실행 시작 후 변경하지 않음']
   topic text [not null, note: '실행 시작 시 주제 스냅샷']
@@ -119,9 +125,9 @@ Table clone_lab.runs {
   finished_at timestamptz [note: 'completed 또는 cancelled가 확정된 시각. paused/failed는 재개할 수 있어 종료 시각을 두지 않음']
 
   indexes {
-    (clone_owner_id, created_at) [name: 'runs_owner_history_idx']
+    (owner_email, created_at) [name: 'runs_owner_history_idx']
     (status, heartbeat_at) [name: 'runs_recovery_idx']
-    (clone_owner_id, status) [name: 'runs_owner_unfinished_lookup_idx']
+    (owner_email, status) [name: 'runs_owner_unfinished_lookup_idx']
   }
   checks {
     `target_pairs > 0 AND target_pairs % 10 = 0` [name: 'runs_target_full_segments']
@@ -136,11 +142,11 @@ Table clone_lab.runs {
 
   Note: '''
     소유자당 미완료 실행은 하나만 허용한다. DBML의 일반 인덱스만으로는 이 규칙을 강제하지 않는다.
-    보완 SQL에 UNIQUE INDEX ON runs(clone_owner_id) WHERE status IN ('running','stopping','paused','failed')를 추가해야 한다.
+    보완 SQL에 UNIQUE INDEX ON runs(owner_email) WHERE status IN ('running','stopping','paused','failed')를 추가해야 한다.
     복구 대상은 running/stopping이다. heartbeat_at까지의 활성 시간을 합산하고 paused로 변경한 뒤 재개한다.
     진행률은 컬럼이 기준이다. state에 같은 값의 별도 사본을 만들지 않는다. 예약을 포함한 미저장 구간 최대 2개 규칙은 서버에서 검증한다.
-    session_id가 가리키는 세션이 owner 종류이고 clone_owner_id와 소유자가 같은지는 서버에서 검증한다.
-    단순 진행률 변경은 runs 행만 잠근다. 프로필 저장은 users → runs → sessions 순으로 잠그고 모든 경로가 같은 순서를 따른다.
+    session_id가 가리키는 세션이 owner 종류이고 owner_email와 소유자가 같은지는 서버에서 검증한다.
+    단순 진행률 변경은 runs 행만 잠근다. 프로필 저장은 member → runs → sessions 순으로 잠그고 모든 경로가 같은 순서를 따른다.
     외부 LLM·임베딩 호출은 트랜잭션 밖에서 수행한다. 최종 프로필·기억·구간 완료·실행 진행률은 하나의 짧은 트랜잭션으로 반영한다.
     stopping은 현재 작업을 마친 뒤 paused 또는 cancelled로 확정한다. 취소 의도는 state의 종료 요청으로 구분한다.
     cancelled는 이후 처리를 중단하는 기능이며 이미 반영한 점수·기억의 롤백을 의미하지 않는다.
@@ -156,7 +162,7 @@ Table clone_lab.session_messages {
   session_id bigint [not null, ref: > clone_lab.sessions.session_id]
   content text [not null, note: 'USER/ASSISTANT 역할이 구분된 질문·응답 전체 원문']
   embedding vector(1536) [note: 'owner는 사용자 발언, viewer는 질문·응답 쌍을 임베딩. viewer 검색은 해당 대화방으로 제한. 미준비 시 NULL']
-  metadata jsonb [not null, default: '{}', note: 'VectorStore 검색용 owner_id/viewer_id/session_id/message_id는 10진 ID 문자열, conversation_type은 owner/viewer. 서버가 sessions 기준으로 설정. 선택: synthetic·시각 의미·응답 부가 정보']
+  metadata jsonb [not null, default: '{}', note: 'VectorStore 검색용 owner_email/viewer_email/session_id/message_id는 10진 ID 문자열, conversation_type은 owner/viewer. 서버가 sessions 기준으로 설정. 선택: synthetic·시각 의미·응답 부가 정보']
   user_text text [not null]
   assistant_text text [not null]
   user_received_at timestamptz [not null, note: '질문 수신 시각. 합성 데이터는 요청 시각과 synthetic 표시를 함께 기록']
@@ -178,7 +184,7 @@ Table clone_lab.session_messages {
     화면은 세션별 전체 원문을 조회한다. archived여도 삭제하지 않는다. 처리된 원문을 같은 ID로 수정하지 않는다.
     소유자·참여자·대화 종류는 sessions에서만 관리하고 session_id FK로 연결한다. 권한 검증의 기준은 sessions다.
     metadata의 검색용 사본은 서버가 sessions 기준으로 설정·검증한다. metadata만으로 접근 권한을 판단하지 않는다.
-    최신 100쌍은 sessions를 JOIN해 sessions.owner_id와 sessions.conversation_type='owner'로 필터하고 sequence_no 역순으로 먼저 선정한다.
+    최신 100쌍은 sessions를 JOIN해 sessions.owner_email와 sessions.conversation_type='owner'로 필터하고 sequence_no 역순으로 먼저 선정한다.
     그 후보 안에서 embedding이 있는 문서만 유사도 검색한다. 세션 JOIN에는 (session_id, sequence_no) 인덱스를 사용한다.
     viewer는 질문·응답을 임베딩하고 최초 상태 saved다. 검색은 owner/viewer/session 범위를 모두 고정한다.
     최신 범위 판단에 status를 사용하지 않는다. 임베딩 누락을 오래된 대화로 채워 100쌍 범위를 넓히지 않는다.
@@ -247,17 +253,17 @@ Table clone_lab.context_summaries {
 
 Table clone_lab.vector_store {
   id bigint [pk, increment, note: '장기 기억 문서 ID. 재시도 시 source_session_record_id로 기존 행 재사용']
-  owner_id bigint [not null, ref: > clone_lab.users.id]
+  owner_email varchar(254) [not null, ref: > public.member.email]
   source_session_record_id bigint [not null, unique, ref: > clone_lab.session_messages.id, note: '원문 한 쌍당 한 번만 장기 복사']
   content text [not null, note: 'session_messages.content 원값. 역할 구분과 사용자·AI 원문 보존']
   embedding vector(1536) [not null, note: 'session_messages.embedding 원값. 재임베딩하지 않음']
-  metadata jsonb [not null, default: '{}', note: 'owner_id/viewer_id/session_id/message_id/conversation_type/record_type 및 사용자·AI 원문·출처·수신 시각. 선택: kind·occurred_at']
+  metadata jsonb [not null, default: '{}', note: 'owner_email/viewer_email/session_id/message_id/conversation_type/record_type 및 사용자·AI 원문·출처·수신 시각. 선택: kind·occurred_at']
   conversation_type clone_lab.conversation_type [not null, default: 'owner']
   kind clone_lab.memory_kind [note: '전체 원문 복사는 NULL 허용. 대화 전체를 FACT로 단정하지 않음']
   created_at timestamptz [not null, default: `clock_timestamp()`]
 
   indexes {
-    (owner_id, created_at)
+    (owner_email, created_at)
   }
   checks {
     `conversation_type = 'owner'` [name: 'long_term_owner_only']
@@ -266,10 +272,10 @@ Table clone_lab.vector_store {
     최신 100쌍 밖 owner 대화만 conversation_archive로 저장한다. viewer 대화·요약은 저장하지 않는다.
     서버는 출처가 같은 owner의 owner 대화인지, 분석 저장·embedding 준비가 완료됐는지 확인한다.
     content·embedding 복사와 원문 archived 갱신은 원자적이다. 실패 시 원문 상태를 유지하며 영구 원문은 삭제하지 않는다.
-    metadata.record_type=conversation_archive, owner_id 검색 필터와 원문 ID·내용·수신 시각을 서버가 설정한다.
+    metadata.record_type=conversation_archive, owner_email 검색 필터와 원문 ID·내용·수신 시각을 서버가 설정한다.
     kind는 독립 nullable enum 컬럼이다. 복사 시 NULL이며 향후 사실 분류를 붙이더라도 AI 답변을 소유자 사실 근거로 사용하지 않는다.
     occurred_at은 명시된 실제 사건 시점이며 최초 저장·질문·응답 수신 시각과 다르다. 근거 없이 날짜를 만들지 않는다.
-    최근 session_messages 후보 검색으로 부족할 때 owner_id 범위에서 검색한다. 후속 SQL에 embedding HNSW 인덱스를 추가한다.
+    최근 session_messages 후보 검색으로 부족할 때 owner_email 범위에서 검색한다. 후속 SQL에 embedding HNSW 인덱스를 추가한다.
     profile_*는 추론·선택을 보완할 뿐 사건·날짜·인물의 사실을 만들어내는 근거가 아니다.
   '''
 }
@@ -279,7 +285,7 @@ Table clone_lab.vector_store {
 
 Table clone_lab.profile_emotion {
   id bigint [pk, increment]
-  user_id bigint [not null, unique, ref: - clone_lab.users.id]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
   uncertainty_anxiety decimal(5,2) [check: `uncertainty_anxiety BETWEEN 0 AND 100`, note: '불확실한 상황에서의 불안; 0~100 / NULL=미확인']
   threat_fear decimal(5,2) [check: `threat_fear BETWEEN 0 AND 100`, note: '위협·위험에 대한 두려움; 0~100 / NULL=미확인']
   blocked_frustration decimal(5,2) [check: `blocked_frustration BETWEEN 0 AND 100`, note: '목표가 막혔을 때의 좌절 반응; 0~100 / NULL=미확인']
@@ -307,7 +313,7 @@ Table clone_lab.profile_emotion {
 
 Table clone_lab.profile_values {
   id bigint [pk, increment]
-  user_id bigint [not null, unique, ref: - clone_lab.users.id]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
   autonomy decimal(5,2) [check: `autonomy BETWEEN 0 AND 100`, note: '자율성; 0~100 / NULL=미확인']
   security decimal(5,2) [check: `security BETWEEN 0 AND 100`, note: '안전·안정; 0~100 / NULL=미확인']
   achievement decimal(5,2) [check: `achievement BETWEEN 0 AND 100`, note: '성취; 0~100 / NULL=미확인']
@@ -335,7 +341,7 @@ Table clone_lab.profile_values {
 
 Table clone_lab.profile_interests {
   id bigint [pk, increment]
-  user_id bigint [not null, unique, ref: - clone_lab.users.id]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
   technology decimal(5,2) [check: `technology BETWEEN 0 AND 100`, note: '기술·디지털; 0~100 / NULL=미확인']
   science decimal(5,2) [check: `science BETWEEN 0 AND 100`, note: '과학; 0~100 / NULL=미확인']
   history decimal(5,2) [check: `history BETWEEN 0 AND 100`, note: '역사; 0~100 / NULL=미확인']
@@ -363,7 +369,7 @@ Table clone_lab.profile_interests {
 
 Table clone_lab.profile_decision {
   id bigint [pk, increment]
-  user_id bigint [not null, unique, ref: - clone_lab.users.id]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
   research_depth decimal(5,2) [check: `research_depth BETWEEN 0 AND 100`, note: '정보 탐색의 깊이; 0~100 / NULL=미확인']
   source_verification decimal(5,2) [check: `source_verification BETWEEN 0 AND 100`, note: '근거 출처 검증; 0~100 / NULL=미확인']
   alternative_breadth decimal(5,2) [check: `alternative_breadth BETWEEN 0 AND 100`, note: '대안 비교의 폭; 0~100 / NULL=미확인']
@@ -391,7 +397,7 @@ Table clone_lab.profile_decision {
 
 Table clone_lab.profile_habits {
   id bigint [pk, increment]
-  user_id bigint [not null, unique, ref: - clone_lab.users.id]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
   wake_regularity decimal(5,2) [check: `wake_regularity BETWEEN 0 AND 100`, note: '기상 시각 규칙성; 0~100 / NULL=미확인']
   sleep_regularity decimal(5,2) [check: `sleep_regularity BETWEEN 0 AND 100`, note: '취침 시각 규칙성; 0~100 / NULL=미확인']
   meal_regularity decimal(5,2) [check: `meal_regularity BETWEEN 0 AND 100`, note: '식사 시각 규칙성; 0~100 / NULL=미확인']
@@ -419,7 +425,7 @@ Table clone_lab.profile_habits {
 
 Table clone_lab.profile_relations {
   id bigint [pk, increment]
-  user_id bigint [not null, unique, ref: - clone_lab.users.id]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
   social_orientation decimal(5,2) [check: `social_orientation BETWEEN 0 AND 100`, note: '사회적 교류 지향; 0~100 / NULL=미확인']
   stranger_approach decimal(5,2) [check: `stranger_approach BETWEEN 0 AND 100`, note: '낯선 사람에게 먼저 접근; 0~100 / NULL=미확인']
   contact_initiation decimal(5,2) [check: `contact_initiation BETWEEN 0 AND 100`, note: '관계 유지 연락 주도; 0~100 / NULL=미확인']
@@ -447,7 +453,7 @@ Table clone_lab.profile_relations {
 
 Table clone_lab.profile_expression {
   id bigint [pk, increment]
-  user_id bigint [not null, unique, ref: - clone_lab.users.id]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
   formality decimal(5,2) [check: `formality BETWEEN 0 AND 100`, note: '격식; 0~100 / NULL=미확인']
   directness decimal(5,2) [check: `directness BETWEEN 0 AND 100`, note: '직설성; 0~100 / NULL=미확인']
   certainty decimal(5,2) [check: `certainty BETWEEN 0 AND 100`, note: '단정성; 0~100 / NULL=미확인']
@@ -476,7 +482,7 @@ Table clone_lab.profile_expression {
 
 
 TableGroup conversation {
-  clone_lab.users
+  public.member
   clone_lab.sessions
   clone_lab.context
 }

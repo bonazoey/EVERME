@@ -29,8 +29,8 @@ public interface LabMemoryDao {
   // ------------------------------------------------------------------------------------------------------------------
 
   // 소유자 대화 중 최신 100쌍을 벗어난 원문 ID를 조회한다.
-  List<Map<String, Object>> selectAllOverflowMessages(@Param("ownerId") Long ownerId);
+  List<Map<String, Object>> selectAllOverflowMessages(@Param("ownerEmail") String ownerEmail);
 
   // 소유자의 장기기억 전체를 생성 시각과 ID 순으로 조회한다.
-  List<Map<String, Object>> selectAllMemories(@Param("ownerId") Long ownerId);
+  List<Map<String, Object>> selectAllMemories(@Param("ownerEmail") String ownerEmail);
 }

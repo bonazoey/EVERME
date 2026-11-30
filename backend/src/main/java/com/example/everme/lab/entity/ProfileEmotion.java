@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
 public class ProfileEmotion {
   private Long id;
 
-  private Long userId;
+  private String memberEmail;
 
   // 불확실한 상황에서의 불안; 0~100 / NULL=미확인
   private BigDecimal uncertaintyAnxiety;

@@ -22,14 +22,14 @@ public final class LabQueryResponse {
   @Data
   @NoArgsConstructor
   @AllArgsConstructor
-  public static class User {
-    private Long id;
+  public static class Member {
+    private String email;
     private String name;
     private @JsonProperty("profile_version") Long profileVersion;
     private @JsonProperty("created_at") Date createdAt;
 
-    public static User from(Map<String, Object> row) {
-      return new User(identifier(row, "id"), (String) row.get("name"),
+    public static Member from(Map<String, Object> row) {
+      return new Member((String) row.get("email"), (String) row.get("name"),
           identifier(row, "profile_version"), (Date) row.get("created_at"));
     }
   }
@@ -41,8 +41,8 @@ public final class LabQueryResponse {
   @AllArgsConstructor
   public static class Session {
     private Long id;
-    private @JsonProperty("user_id") Long userId;
-    private @JsonProperty("viewer_id") Long viewerId;
+    private @JsonProperty("member_email") String memberEmail;
+    private @JsonProperty("viewer_email") String viewerEmail;
     private @JsonProperty("conversation_type") String conversationType;
     private String topic;
     private @JsonProperty("created_at") Date createdAt;
@@ -51,7 +51,7 @@ public final class LabQueryResponse {
 
     public static Session from(Map<String, Object> row) {
       Number count = (Number) row.get("turn_count");
-      return new Session(identifier(row, "id"), identifier(row, "user_id"), identifier(row, "viewer_id"),
+      return new Session(identifier(row, "id"), (String) row.get("member_email"), (String) row.get("viewer_email"),
           (String) row.get("conversation_type"), (String) row.get("topic"),
           (Date) row.get("created_at"), count == null ? null : count.intValue(),
           (String) row.get("status"));

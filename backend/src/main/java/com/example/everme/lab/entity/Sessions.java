@@ -18,10 +18,10 @@ public class Sessions {
   private String memoryKey;
 
   // 클론 소유자
-  private Long ownerId;
+  private String ownerEmail;
 
-  // 실제 참여자. owner 대화에서는 owner_id와 동일
-  private Long viewerId;
+  // 실제 참여자. owner 대화에서는 owner_email와 동일
+  private String viewerEmail;
 
   private String conversationType;
 

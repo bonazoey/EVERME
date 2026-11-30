@@ -20,10 +20,10 @@ public class MemberService {
     }
 
     public Member getMember(String email){
-        return memberDao.selectById(email);
+        return memberDao.selectMemberByEmail(email);
     }
     public int signup(Member member) {
-        if (memberDao.selectById(member.getEmail()) != null) {
+        if (memberDao.selectMemberByEmail(member.getEmail()) != null) {
             throw new DuplicateKeyException("이미 가입된 이메일입니다.");
         }
         BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
@@ -36,7 +36,7 @@ public class MemberService {
                 || member.getPassword() == null || member.getPassword().isEmpty()) {
             return "wrongPassword";
         }
-        Member db = memberDao.selectById(member.getEmail());
+        Member db = memberDao.selectMemberByEmail(member.getEmail());
         if (db == null || !db.isActive() || db.getPassword() == null) {
             return "wrongPassword";
         }

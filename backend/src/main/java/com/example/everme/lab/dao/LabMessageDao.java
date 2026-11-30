@@ -41,20 +41,20 @@ public interface LabMessageDao {
   List<Map<String, Object>> selectAllSessionPairs(@Param("sessionId") Long sessionId);
 
   // 중복 반영 방지를 위해 이미 프로필에 반영된 사용자 발언을 조회한다.
-  List<Map<String, Object>> selectAllSavedSources(@Param("ownerId") Long ownerId);
+  List<Map<String, Object>> selectAllSavedSources(@Param("ownerEmail") String ownerEmail);
 
   // 소유자·정보이용자·세션 범위를 확인해 대변인 대화 이력을 조회한다.
-  List<Map<String, Object>> selectAllViewerMessages(@Param("ownerId") Long ownerId, @Param("viewerId") Long viewerId, @Param("sessionId") Long sessionId);
+  List<Map<String, Object>> selectAllViewerMessages(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail, @Param("sessionId") Long sessionId);
 
   // 현재 정보이용자 세션에서 임베딩이 없는 원문을 최대 32쌍 조회한다.
-  List<Map<String, Object>> selectAllViewerMessagesWithoutEmbedding(@Param("ownerId") Long ownerId, @Param("viewerId") Long viewerId, @Param("sessionId") Long sessionId);
+  List<Map<String, Object>> selectAllViewerMessagesWithoutEmbedding(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail, @Param("sessionId") Long sessionId);
 
   // 세션의 전체 대화 원문과 상태를 증가 순번대로 조회한다.
   List<Map<String, Object>> selectAllSessionMessages(@Param("sessionId") Long sessionId);
 
   // 소유자의 전체 사용자 대화에서 최신 100쌍을 선정해 순서대로 조회한다.
-  List<Map<String, Object>> selectAllRecentOwnerMessages(@Param("ownerId") Long ownerId);
+  List<Map<String, Object>> selectAllRecentOwnerMessages(@Param("ownerEmail") String ownerEmail);
 
   // 소유자 대화 중 임베딩 보완이 필요한 원문을 조회한다.
-  List<Map<String, Object>> selectAllOwnerMessagesWithoutEmbedding(@Param("ownerId") Long ownerId);
+  List<Map<String, Object>> selectAllOwnerMessagesWithoutEmbedding(@Param("ownerEmail") String ownerEmail);
 }

@@ -30,8 +30,8 @@ class LabContextRetentionTests {
   private final LabMemoryDao labMemoryDao = mock(LabMemoryDao.class);
   private final ObjectMapper json = new ObjectMapper();
   private final LabMemoryService service = new LabMemoryService(null, null, labSessionDao, labMessageDao, labMemoryDao, json, null, null, null);
-  private final Long owner =
-      ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
+  private final String owner =
+      "owner@example.test";
   private final Long id =
       ThreadLocalRandom.current().nextLong(1, Long.MAX_VALUE);
 

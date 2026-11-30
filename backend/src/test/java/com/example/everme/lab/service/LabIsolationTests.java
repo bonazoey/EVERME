@@ -8,7 +8,7 @@ import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import com.example.everme.lab.ai.LabCloneTools;
 import com.example.everme.lab.config.LabAiConfiguration;
 import com.example.everme.lab.config.LabConfiguration;
-import com.example.everme.lab.controller.LabUserController;
+import com.example.everme.lab.controller.LabMemberController;
 import com.example.everme.lab.controller.LabOwnerConversationController;
 import com.example.everme.lab.controller.LabCloneConversationController;
 import com.example.everme.lab.controller.LabAnalysisController;
@@ -23,7 +23,7 @@ class LabIsolationTests {
     new ApplicationContextRunner()
         .withUserConfiguration(
             LabPageController.class,
-            LabUserController.class,
+            LabMemberController.class,
             LabOwnerConversationController.class,
             LabCloneConversationController.class,
             LabAnalysisController.class,

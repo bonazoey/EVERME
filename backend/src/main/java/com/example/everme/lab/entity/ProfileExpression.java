@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
 public class ProfileExpression {
   private Long id;
 
-  private Long userId;
+  private String memberEmail;
 
   // 격식; 0~100 / NULL=미확인
   private BigDecimal formality;

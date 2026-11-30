@@ -29,10 +29,10 @@ public class LabMessageWriter {
     return "USER: " + user + "\nASSISTANT: " + assistant;
   }
 
-  public Map<String, Object> metadata(Long owner, Long actor, Long session, String type) {
+  public Map<String, Object> metadata(String owner, String actor, Long session, String type) {
     Map<String, Object> meta = LabJson.object();
-    meta.put("owner_id", owner.toString());
-    meta.put("viewer_id", actor.toString());
+    meta.put("owner_email", owner.toString());
+    meta.put("viewer_email", actor.toString());
     meta.put("session_id", session.toString());
     meta.put("conversation_type", type);
     return meta;
@@ -41,8 +41,8 @@ public class LabMessageWriter {
   // 세션 참여자와 종류를 확인하고 수신 시각·원문·임베딩을 기록한다.
   public void turn(
       Long id,
-      Long owner,
-      Long actor,
+      String owner,
+      String actor,
       Long session,
       String type,
       int ordinal,
@@ -55,8 +55,8 @@ public class LabMessageWriter {
       Object response) {
     Map<String, Object> selected = labSessionDao.selectSessionForUpdate(session);
     if (selected == null
-        || !owner.equals(((Number) selected.get("owner_id")).longValue())
-        || !actor.equals(((Number) selected.get("viewer_id")).longValue())
+        || !owner.equals((String) selected.get("owner_email"))
+        || !actor.equals((String) selected.get("viewer_email"))
         || !type.equals(selected.get("conversation_type").toString())) {
       throw LabException.conflict("대화방의 소유자·참여자·종류가 일치하지 않습니다.");
     }

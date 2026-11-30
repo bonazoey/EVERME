@@ -7,24 +7,24 @@
 | GET | /catalog | 7개 영역·140개 요소 명세 |
 | GET | /config | 단계별 모델 ID·추론 강도·`framework: "spring-ai"`·키 설정 여부. 키 자체는 반환하지 않음 |
 | POST | /models/check | 본문 없음. 모델별 GET 접근 확인 |
-| GET | /users | 테스트 사용자 ID·이름·버전·생성시각 |
-| POST | /users | `{name,seed}` → ID·이름·생성 사용량. 인물 설정은 반환하지 않음 |
-| GET | /users/{user}/profile | `{userId,name,version,elements}`. elements는 코드별 score/weight/sourceIds/reason |
-| GET | /users/{user}/export | 현재 프로필·카탈로그·원문·배치 분석·기억·실행 상태·평가 |
-| GET | /users/{user}/batches | 최신 순 배치 목록 |
-| POST | /users/{user}/batches | `{topic}` → 정확히 10쌍 생성, 분석하지 않음 |
-| GET | /users/{user}/batches/{batch} | 배치 상태·원문·현재 분석 초안·저장 변경값 |
-| POST | /users/{user}/batches/{batch}/turns | 본문 없음. 해당 배치의 주제로 10쌍 추가. 기존 대화 유지, 분석 초안 초기화. 이미 저장된 발언은 재반영하지 않음 |
-| POST | /users/{user}/messages | `{batchId:uuid 또는 null,topic:string 또는 null,content}` → 직접 쓴 발언과 AI 답변 1쌍 추가. batchId가 없으면 새 대화 생성. 본문 최대8000자 |
-| POST | /users/{user}/batches/{batch}/analysis | 분석 초안 저장. 프로필 변경 없음 |
-| POST | /users/{user}/batches/{batch}/save | LLM 계산 검증 후 원자 저장. 이미 저장된 배치는 현재 프로필 반환 |
-| POST | /users/{user}/runs | `{topic}` → 새 대화 하나에 1000쌍을 이어 생성하며 10쌍마다 분석·저장 |
-| GET | /users/{user}/runs/current | 상태·현재 배치·완료 수·사용량·실패 이유 |
-| POST | /users/{user}/runs/current/stop | 진행 중인 생성·분석·저장 작업만 완료한 뒤 paused |
-| POST | /users/{user}/runs/current/resume | paused/failed 실행을 마지막 배치부터 재개 |
-| POST | /users/{user}/sessions | `{batchId:uuid 또는 null}` → 새 sessionId·메시지 목록 |
-| GET | /users/{user}/sessions/current | 현재 클론 대화와 버전 |
-| POST | /users/{user}/questions | `{sessionId,question}` → answer/stage/inferred/evidenceIds/trace/metrics |
+| GET | /members | 회원 email·이름·버전·생성시각 |
+| POST | /members | `{email,name,seed}` → email·이름·생성 사용량. 인물 설정은 반환하지 않음 |
+| GET | /members/{email}/profile | `{memberEmail,name,version,elements}`. elements는 코드별 score/weight/sourceIds/reason |
+| GET | /members/{email}/export | 현재 프로필·카탈로그·원문·배치 분석·기억·실행 상태·평가 |
+| GET | /members/{email}/batches | 최신 순 배치 목록 |
+| POST | /members/{email}/batches | `{topic}` → 정확히 10쌍 생성, 분석하지 않음 |
+| GET | /members/{email}/batches/{batch} | 배치 상태·원문·현재 분석 초안·저장 변경값 |
+| POST | /members/{email}/batches/{batch}/turns | 본문 없음. 해당 배치의 주제로 10쌍 추가. 기존 대화 유지, 분석 초안 초기화. 이미 저장된 발언은 재반영하지 않음 |
+| POST | /members/{email}/messages | `{batchId:uuid 또는 null,topic:string 또는 null,content}` → 직접 쓴 발언과 AI 답변 1쌍 추가. batchId가 없으면 새 대화 생성. 본문 최대8000자 |
+| POST | /members/{email}/batches/{batch}/analysis | 분석 초안 저장. 프로필 변경 없음 |
+| POST | /members/{email}/batches/{batch}/save | LLM 계산 검증 후 원자 저장. 이미 저장된 배치는 현재 프로필 반환 |
+| POST | /members/{email}/runs | `{topic}` → 새 대화 하나에 1000쌍을 이어 생성하며 10쌍마다 분석·저장 |
+| GET | /members/{email}/runs/current | 상태·현재 배치·완료 수·사용량·실패 이유 |
+| POST | /members/{email}/runs/current/stop | 진행 중인 생성·분석·저장 작업만 완료한 뒤 paused |
+| POST | /members/{email}/runs/current/resume | paused/failed 실행을 마지막 배치부터 재개 |
+| POST | /members/{email}/sessions | `{batchId:uuid 또는 null}` → 새 sessionId·메시지 목록 |
+| GET | /members/{email}/sessions/current | 현재 클론 대화와 버전 |
+| POST | /members/{email}/questions | `{sessionId,question}` → answer/stage/inferred/evidenceIds/trace/metrics |
 
 주제 최대1000자, 이름80자, 인물 배경3000자, 질문4000자다. 자동 실행 중 수동 생성·분석·저장은409다. 사용자마다 현재 정보이용자 대화 한 개를 유지하며 새 대화 시작은 기존 컨텍스트를 교체한다. 질문을 동시에 보내면 대화 버전 충돌을409로 반환한다.
 

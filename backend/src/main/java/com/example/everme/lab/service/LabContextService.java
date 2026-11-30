@@ -32,7 +32,7 @@ public class LabContextService {
   private final LabMessageDao labMessageDao;
   private final LabContextDao labContextDao;
   private final LabRunDao labRunDao;
-  private final LabUserService records;
+  private final LabMemberService records;
   private final ChatMemory memory;
   private final LabAi ai;
   private final LabSchemas schemas;
@@ -42,7 +42,7 @@ public class LabContextService {
   // 생성자
   public LabContextService(
       LabSessionDao labSessionDao, LabMessageDao labMessageDao, LabContextDao labContextDao, LabRunDao labRunDao,
-      LabUserService records,
+      LabMemberService records,
       ChatMemory memory,
       LabAi ai,
       LabSchemas schemas,
@@ -135,8 +135,8 @@ public class LabContextService {
       LabValidation.text(summary, 1000, "대화 요약");
       tx.executeWithoutResult(
           status -> {
-            Long owner = labSessionDao.selectSessionOwner(session);
-            Map<String, Object> user = records.lockUser(owner);
+            String owner = labSessionDao.selectSessionOwner(session);
+            Map<String, Object> user = records.lockMember(owner);
             labSessionDao.selectSessionForUpdate(session);
             if (labMessageDao.selectAllSessionPairs(session).size() != count)
               throw LabException.conflict("요약 중 대화가 변경되었습니다. 다시 시도해 주세요.");

@@ -11,7 +11,7 @@ import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.common.LabRunPolicy;
 import com.example.everme.lab.common.LabTiming;
 import com.example.everme.lab.common.LabUsage;
-import com.example.everme.lab.dao.LabUserDao;
+import com.example.everme.dao.MemberDao;
 import com.example.everme.lab.dao.LabSessionDao;
 import com.example.everme.lab.dao.LabMessageDao;
 import com.example.everme.lab.dao.LabRunDao;
@@ -37,11 +37,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @Profile("clone-lab")
 public class LabAnalysisService {
-  private final LabUserDao labUserDao;
+  private final MemberDao memberDao;
   private final LabSessionDao labSessionDao;
   private final LabMessageDao labMessageDao;
   private final LabRunDao labRunDao;
-  private final LabUserService records;
+  private final LabMemberService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
   private final LabCatalog catalog;
@@ -52,8 +52,8 @@ public class LabAnalysisService {
   private final LabOwnerConversationService conversations;
   private final LabMemoryService memory;
 
-  public LabAnalysisService(LabUserDao labUserDao, LabSessionDao labSessionDao, LabMessageDao labMessageDao, LabRunDao labRunDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabCatalog catalog, LabSchemas schemas, LabAi ai, LabValidation validation, LabProfileService profiles, LabOwnerConversationService conversations, LabMemoryService memory) {
-    this.labUserDao = labUserDao;
+  public LabAnalysisService(MemberDao memberDao, LabSessionDao labSessionDao, LabMessageDao labMessageDao, LabRunDao labRunDao, LabMemberService records, ObjectMapper json, TransactionTemplate tx, LabCatalog catalog, LabSchemas schemas, LabAi ai, LabValidation validation, LabProfileService profiles, LabOwnerConversationService conversations, LabMemoryService memory) {
+    this.memberDao = memberDao;
     this.labSessionDao = labSessionDao;
     this.labMessageDao = labMessageDao;
     this.labRunDao = labRunDao;
@@ -73,7 +73,7 @@ public class LabAnalysisService {
     return text.strip().replaceAll("\\s+", " ");
   }
 
-  Set<String> duplicateTexts(Long user) {
+  Set<String> duplicateTexts(String user) {
     HashSet<String> set = new HashSet<String>();
     for (Map<String, Object> row : labMessageDao.selectAllSavedSources(user)) {
       set.add(normalized(row.get("user_text").toString()));
@@ -81,7 +81,7 @@ public class LabAnalysisService {
     return set;
   }
 
-  private List<Object> freshSources(Long user, Long batch) {
+  private List<Object> freshSources(String user, Long batch) {
     Set<String> seen = duplicateTexts(user);
     List<Object> source = LabJson.array();
     for (Map<String, Object> t : labMessageDao.selectAllSessionMessages(batch)) {
@@ -107,9 +107,9 @@ public class LabAnalysisService {
   }
 
   // 미반영 원문을 분석하고 프로필을 변경하지 않은 채 초안을 저장한다.
-  public Map<String, Object> analyze(Long user, Long batch, boolean automatic) {
+  public Map<String, Object> analyze(String user, Long batch, boolean automatic) {
     try (LabTiming timing = new LabTiming("analysis.batch")) {
-      manualAllowed(records.requireUser(user), automatic);
+      manualAllowed(records.requireMember(user), automatic);
       Map<String, Object> row = records.requireBatch(user, batch);
       if ("saved".equals(row.get("status"))) {
         Map<String, Object> response = conversations.batch(user, batch);
@@ -136,7 +136,7 @@ public class LabAnalysisService {
         analysis.put("processedEvidence", evidence);
       tx.executeWithoutResult(
           s -> {
-            manualAllowed(records.lockUser(user), automatic);
+            manualAllowed(records.lockMember(user), automatic);
             if (((Number) records.requireBatch(user, batch).get("turn_count")).intValue() != turnCount) {
               throw LabException.conflict("분석 중 대화가 추가되었습니다. 다시 분석해 주세요.");
             }
@@ -154,7 +154,7 @@ public class LabAnalysisService {
   }
 
   // 10쌍 분석 창과 이전 요약을 구성하고 관찰 결과를 병합한다.
-  private Map<String, Object> analyzeWindows(Long user, Long batch, List<Object> sources) {
+  private Map<String, Object> analyzeWindows(String user, Long batch, List<Object> sources) {
     ArrayList<Map<String, Object>> history = new ArrayList<>(labMessageDao.selectAllSessionMessages(batch));
     Map<String, Object> output = new LinkedHashMap<>();
     List<Object> observations = LabJson.childList(output, "observations");
@@ -276,9 +276,9 @@ public class LabAnalysisService {
   }
 
   // 검증된 분석을 프로필·근거·원문 상태에 원자적으로 반영한다.
-  public Map<String, Object> save(Long user, Long batch, boolean automatic) {
+  public Map<String, Object> save(String user, Long batch, boolean automatic) {
     try (LabTiming timing = new LabTiming("profile.save")) {
-      Map<String, Object> row = records.requireUser(user);
+      Map<String, Object> row = records.requireMember(user);
       manualAllowed(row, automatic);
       memory.repairEmbeddings(user);
       Map<String, Object> b = records.requireBatch(user, batch);
@@ -315,7 +315,7 @@ public class LabAnalysisService {
       timing.mark("merge_server");
       tx.executeWithoutResult(
           s -> {
-            Map<String, Object> current = records.lockUser(user);
+            Map<String, Object> current = records.lockMember(user);
             manualAllowed(current, automatic);
             Map<String, Object> currentBatch = records.requireBatch(user, batch);
             if ("saved".equals(currentBatch.get("status"))) {
@@ -362,7 +362,7 @@ public class LabAnalysisService {
                     .map(t -> t.get("id").toString())
                     .collect(Collectors.toSet()));
             if (labSessionDao.updateSessionAnalysis(batch, LabJson.write(json, persisted)) != 1
-                || labUserDao.updateProfileVersion(user, version) != 1) {
+                || memberDao.updateProfileVersion(user, version) != 1) {
               throw LabException.conflict("저장 충돌입니다.");
             }
             memory.retain(user, user, "owner");
@@ -383,7 +383,7 @@ public class LabAnalysisService {
   }
 
   private void manualAllowed(Map<String, Object> row, boolean automatic) {
-    LabRunPolicy.checkManual(LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) row.get("id")).longValue())), automatic);
+    LabRunPolicy.checkManual(LabJson.parseMap(json, labRunDao.selectLatestRun((String) row.get("email"))), automatic);
   }
 
   // 영구 원문 ID를 반영 근거로 기록하고 처리 완료 상태를 갱신한다.
@@ -408,7 +408,7 @@ public class LabAnalysisService {
     }
   }
 
-  private Map<String, Object> details(Long user, Long batch) {
+  private Map<String, Object> details(String user, Long batch) {
     return LabJson.parseMap(json, records.requireBatch(user, batch).get("analysis"));
   }
 
@@ -420,7 +420,7 @@ public class LabAnalysisService {
     return LabJson.map(segments.get(number - 1));
   }
 
-  private List<Object> fresh(Long user, Long batch, Map<String, Object> selected) {
+  private List<Object> fresh(String user, Long batch, Map<String, Object> selected) {
     HashSet<String> ids = new HashSet<String>();
     for (Object id : LabJson.list(selected.get("sourceIds"))) {
       ids.add(LabJson.text(id));
@@ -440,7 +440,7 @@ public class LabAnalysisService {
   }
 
   // 고정된 자동 실행 구간을 분석하고 초안과 진행률을 저장한다.
-  public void analyzeSegment(Long user, Long batch, int number) {
+  public void analyzeSegment(String user, Long batch, int number) {
     try (LabTiming timing = new LabTiming("pipeline.analyze")) {
       Map<String, Object> selected = LabJson.copy(segment(details(user, batch), number));
       if (!"generated".equals(LabJson.text(selected.get("status")))) {
@@ -476,14 +476,14 @@ public class LabAnalysisService {
           final int index = prior;
           tx.executeWithoutResult(
               s -> {
-                Map<String, Object> row = records.lockUser(user);
+                Map<String, Object> row = records.lockMember(user);
                 Map<String, Object> latest = details(user, batch);
                 Map<String, Object> item = segment(latest, index);
                 if (!item.containsKey("summary")) {
                   item.put("summary", result.data().get("summary"));
                   item.put("summaryMetrics", LabUsage.metrics(result));
                   labSessionDao.updateSessionAnalysis(batch, LabJson.write(json, latest));
-                  Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) row.get("id")).longValue()));
+                  Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun((String) row.get("email")));
                   LabUsage.accumulate(run, LabUsage.metrics(result));
                   labRunDao.insertRunState(user, LabJson.write(json, run));
                 }
@@ -519,7 +519,7 @@ public class LabAnalysisService {
       timing.mark("analyze_and_validate");
       tx.executeWithoutResult(
           s -> {
-            Map<String, Object> row = records.lockUser(user);
+            Map<String, Object> row = records.lockMember(user);
             Map<String, Object> latest = details(user, batch);
             Map<String, Object> current = segment(latest, number);
             if (!"generated".equals(LabJson.text(current.get("status")))) {
@@ -534,7 +534,7 @@ public class LabAnalysisService {
               labMessageDao.updateMessageStatus(Long.valueOf(LabJson.text(id)), "analyzed");
             }
             labSessionDao.updateSessionAnalysis(batch, LabJson.write(json, latest));
-            Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) row.get("id")).longValue()));
+            Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun((String) row.get("email")));
             run.put("analyzedPairs", LabJson.integer(current.get("to")));
             run.put("analysisPhase", "ready_to_save");
             if (result != null) {
@@ -548,7 +548,7 @@ public class LabAnalysisService {
   }
 
   // 구간 순서와 중복 근거를 검증하고 프로필·완료 상태·진행률을 함께 저장한다.
-  public void saveSegment(Long user, Long batch, int number) {
+  public void saveSegment(String user, Long batch, int number) {
     try (LabTiming timing = new LabTiming("pipeline.save")) {
       memory.repairEmbeddings(user);
       Map<String, Object> selected = LabJson.copy(segment(details(user, batch), number));
@@ -564,8 +564,8 @@ public class LabAnalysisService {
       validation.analysis(analysis, sourceIds(fresh(user, batch, selected)));
       tx.executeWithoutResult(
           s -> {
-            Map<String, Object> row = records.lockUser(user);
-            Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) row.get("id")).longValue()));
+            Map<String, Object> row = records.lockMember(user);
+            Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun((String) row.get("email")));
             Map<String, Object> latest = details(user, batch);
             Map<String, Object> current = segment(latest, number);
             if ("saved".equals(LabJson.text(current.get("status")))) {
@@ -623,7 +623,7 @@ public class LabAnalysisService {
             latest.put("changes", changes);
             latest.put("updatePolicyVersion", catalog.policyVersion());
             latest.put("maxWeights", caps);
-            if (labUserDao.updateProfileVersion(user, version) != 1) {
+            if (memberDao.updateProfileVersion(user, version) != 1) {
               throw LabException.conflict("프로필 저장 충돌");
             }
             run.put("savedPairs", LabJson.integer(current.get("to")));

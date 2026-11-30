@@ -16,6 +16,6 @@ public class QuestionRequest {
 
     private @NotNull Long sessionId;
     private @NotBlank @Size(max = 4000) String question;
-    private Long actorUserId;
+    private String viewerEmail;
 
 }

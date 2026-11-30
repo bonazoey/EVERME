@@ -16,7 +16,7 @@ import org.springframework.stereotype.Service;
 
 class LabServiceBoundaryTests {
   private static final Set<Class<?>> COMPONENTS = Set.of(
-      LabUserService.class, LabOwnerConversationService.class, LabCloneConversationService.class,
+      LabMemberService.class, LabOwnerConversationService.class, LabCloneConversationService.class,
       LabAnalysisService.class, LabProfileService.class, LabContextService.class,
       LabMemoryService.class, LabRunService.class, LabExperimentService.class,
       LabPipeline.class, LabMessageWriter.class,

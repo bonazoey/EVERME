@@ -8,184 +8,148 @@
     "relationshipMode": "All",
     "tablePositions": [
       {
-        "name": "accounts",
-        "schemaName": "public",
-        "x": 12,
-        "y": 12
-      },
-      {
         "name": "social_identities",
         "schemaName": "public",
-        "x": 500.97265625,
-        "y": 53
-      },
-      {
-        "name": "auth_sessions",
-        "schemaName": "public",
-        "x": 500.97265625,
-        "y": 292
-      },
-      {
-        "name": "password_reset_tokens",
-        "schemaName": "public",
-        "x": 500.97265625,
-        "y": 562
-      },
-      {
-        "name": "deactivation_requests",
-        "schemaName": "public",
-        "x": 500.97265625,
-        "y": 832
-      },
-      {
-        "name": "clones",
-        "schemaName": "public",
-        "x": 500.97265625,
-        "y": 1070
+        "x": 488,
+        "y": 592
       },
       {
         "name": "clone_assessments",
         "schemaName": "public",
-        "x": 1029.56591796875,
-        "y": 484
+        "x": 488,
+        "y": 864
       },
       {
-        "name": "clone_invitations",
+        "name": "member",
         "schemaName": "public",
-        "x": 1029.56591796875,
-        "y": 53
+        "x": 16,
+        "y": 16
       },
       {
-        "name": "clone_permissions",
+        "name": "viewer_groups",
         "schemaName": "public",
-        "x": 1671.3974609375,
-        "y": 53
+        "x": 488,
+        "y": 288
       },
       {
-        "name": "conversation_sessions",
+        "name": "invitations",
         "schemaName": "public",
-        "x": 1029.56591796875,
-        "y": 1120
+        "x": 1192,
+        "y": 16
       },
       {
-        "name": "messages",
+        "name": "access_grants",
         "schemaName": "public",
-        "x": 1671.3974609375,
-        "y": 451
+        "x": 1192,
+        "y": 440
       },
       {
-        "name": "message_revisions",
-        "schemaName": "public",
-        "x": 2238.18408203125,
-        "y": 53
+        "name": "sessions",
+        "schemaName": "clone_lab",
+        "x": 488,
+        "y": 1360
       },
       {
-        "name": "analysis_jobs",
-        "schemaName": "public",
-        "x": 2775.53076171875,
-        "y": 12
+        "name": "runs",
+        "schemaName": "clone_lab",
+        "x": 1192,
+        "y": 2984
       },
       {
-        "name": "knowledge_items",
-        "schemaName": "public",
-        "x": 500.97265625,
-        "y": 1341
+        "name": "session_messages",
+        "schemaName": "clone_lab",
+        "x": 1192,
+        "y": 2488
       },
       {
-        "name": "knowledge_versions",
-        "schemaName": "public",
-        "x": 1029.56591796875,
-        "y": 1540
+        "name": "context",
+        "schemaName": "clone_lab",
+        "x": 1816,
+        "y": 16
       },
       {
-        "name": "knowledge_sources",
-        "schemaName": "public",
-        "x": 3356.09619140625,
-        "y": 12
+        "name": "context_summaries",
+        "schemaName": "clone_lab",
+        "x": 1816,
+        "y": 312
       },
       {
-        "name": "knowledge_conflicts",
-        "schemaName": "public",
-        "x": 1671.3974609375,
-        "y": 1227
+        "name": "vector_store",
+        "schemaName": "clone_lab",
+        "x": 1816,
+        "y": 616
       },
       {
-        "name": "response_segments",
-        "schemaName": "public",
-        "x": 2238.18408203125,
-        "y": 355
+        "name": "profile_emotion",
+        "schemaName": "clone_lab",
+        "x": 488,
+        "y": 1696
       },
       {
-        "name": "response_evidence",
-        "schemaName": "public",
-        "x": 2775.53076171875,
-        "y": 731
+        "name": "profile_values",
+        "schemaName": "clone_lab",
+        "x": 488,
+        "y": 2512
       },
       {
-        "name": "audit_events",
-        "schemaName": "public",
-        "x": 2238.18408203125,
-        "y": 689
+        "name": "profile_interests",
+        "schemaName": "clone_lab",
+        "x": 488,
+        "y": 3320
       },
       {
-        "name": "member_groups",
-        "schemaName": "public",
-        "x": 1029.56591796875,
-        "y": 786
+        "name": "profile_decision",
+        "schemaName": "clone_lab",
+        "x": 488,
+        "y": 4136
       },
       {
-        "name": "knowledge_embeddings",
-        "schemaName": "public",
-        "x": 1671.3974609375,
-        "y": 828
+        "name": "profile_habits",
+        "schemaName": "clone_lab",
+        "x": 488,
+        "y": 4952
       },
       {
-        "name": "embedding_jobs",
-        "schemaName": "public",
-        "x": 1671.3974609375,
-        "y": 1529
+        "name": "profile_relations",
+        "schemaName": "clone_lab",
+        "x": 488,
+        "y": 5768
       },
       {
-        "name": "fact_details",
-        "schemaName": "public",
-        "x": 1671.3974609375,
-        "y": 2056
+        "name": "profile_expression",
+        "schemaName": "clone_lab",
+        "x": 488,
+        "y": 6576
       },
       {
-        "name": "memory_details",
+        "name": "clone_access_history",
         "schemaName": "public",
-        "x": 1671.3974609375,
-        "y": 2390
+        "x": 1192,
+        "y": 872
       },
       {
-        "name": "value_details",
+        "name": "clone_assessment_domains",
         "schemaName": "public",
-        "x": 1671.3974609375,
-        "y": 2724
+        "x": 1192,
+        "y": 1240
       },
       {
-        "name": "preference_details",
+        "name": "clone_validation_cases",
         "schemaName": "public",
-        "x": 1671.3974609375,
-        "y": 3026
+        "x": 1192,
+        "y": 1608
       },
       {
-        "name": "behavior_details",
+        "name": "everme_settings",
         "schemaName": "public",
-        "x": 1671.3974609375,
-        "y": 3360
+        "x": 488,
+        "y": 56
       },
       {
-        "name": "consent_documents",
+        "name": "conversation_starters",
         "schemaName": "public",
-        "x": 12,
-        "y": 3698
-      },
-      {
-        "name": "consent_events",
-        "schemaName": "public",
-        "x": 294.04931640625,
-        "y": 3698
+        "x": 1192,
+        "y": 2064
       }
     ],
     "tableGroupCollapseStates": [],
@@ -193,13 +157,107 @@
     "referencePaths": [
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "accounts",
+        "firstTableName": "member",
         "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "account_id"
+          "owner_email"
+        ],
+        "secondTableName": "viewer_groups",
+        "secondSchemaName": "public",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "owner_email"
+        ],
+        "secondTableName": "invitations",
+        "secondSchemaName": "public",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "owner_email"
+        ],
+        "secondTableName": "access_grants",
+        "secondSchemaName": "public",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "viewer_email"
+        ],
+        "secondTableName": "access_grants",
+        "secondSchemaName": "public",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "group_id",
+          "owner_email"
+        ],
+        "firstTableName": "invitations",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id",
+          "owner_email"
+        ],
+        "secondTableName": "viewer_groups",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "group_id",
+          "owner_email"
+        ],
+        "firstTableName": "access_grants",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "id",
+          "owner_email"
+        ],
+        "secondTableName": "viewer_groups",
+        "secondSchemaName": "public",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "member_email"
         ],
         "secondTableName": "social_identities",
         "secondSchemaName": "public",
@@ -208,16 +266,91 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "accounts",
+        "firstTableName": "member",
         "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "account_id"
+          "owner_email"
         ],
-        "secondTableName": "auth_sessions",
-        "secondSchemaName": "public",
+        "secondTableName": "sessions",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "viewer_email"
+        ],
+        "secondTableName": "sessions",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "owner_email"
+        ],
+        "secondTableName": "runs",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "session_id"
+        ],
+        "firstTableName": "sessions",
+        "firstSchemaName": "clone_lab",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "session_id"
+        ],
+        "secondTableName": "runs",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "session_id"
+        ],
+        "firstTableName": "sessions",
+        "firstSchemaName": "clone_lab",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "session_id"
+        ],
+        "secondTableName": "session_messages",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "memory_key"
+        ],
+        "firstTableName": "sessions",
+        "firstSchemaName": "clone_lab",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "conversation_id"
+        ],
+        "secondTableName": "context",
+        "secondSchemaName": "clone_lab",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -225,14 +358,29 @@
         "firstFieldNames": [
           "id"
         ],
-        "firstTableName": "accounts",
-        "firstSchemaName": "public",
+        "firstTableName": "session_messages",
+        "firstSchemaName": "clone_lab",
         "firstRelation": "1",
         "secondFieldNames": [
-          "account_id"
+          "source_message_id"
         ],
-        "secondTableName": "password_reset_tokens",
-        "secondSchemaName": "public",
+        "secondTableName": "context",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "session_id"
+        ],
+        "firstTableName": "sessions",
+        "firstSchemaName": "clone_lab",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "session_id"
+        ],
+        "secondTableName": "context_summaries",
+        "secondSchemaName": "clone_lab",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -240,14 +388,14 @@
         "firstFieldNames": [
           "id"
         ],
-        "firstTableName": "accounts",
-        "firstSchemaName": "public",
+        "firstTableName": "session_messages",
+        "firstSchemaName": "clone_lab",
         "firstRelation": "1",
         "secondFieldNames": [
-          "account_id"
+          "start_message_id"
         ],
-        "secondTableName": "deactivation_requests",
-        "secondSchemaName": "public",
+        "secondTableName": "context_summaries",
+        "secondSchemaName": "clone_lab",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -255,14 +403,29 @@
         "firstFieldNames": [
           "id"
         ],
-        "firstTableName": "accounts",
+        "firstTableName": "session_messages",
+        "firstSchemaName": "clone_lab",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "end_message_id"
+        ],
+        "secondTableName": "context_summaries",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
         "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "owner_id"
+          "owner_email"
         ],
-        "secondTableName": "clones",
-        "secondSchemaName": "public",
+        "secondTableName": "vector_store",
+        "secondSchemaName": "clone_lab",
         "secondRelation": "*",
         "checkPoints": []
       },
@@ -270,11 +433,176 @@
         "firstFieldNames": [
           "id"
         ],
-        "firstTableName": "clones",
+        "firstTableName": "session_messages",
+        "firstSchemaName": "clone_lab",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "source_session_record_id"
+        ],
+        "secondTableName": "vector_store",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
         "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "clone_id"
+          "member_email"
+        ],
+        "secondTableName": "profile_emotion",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "member_email"
+        ],
+        "secondTableName": "profile_values",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "member_email"
+        ],
+        "secondTableName": "profile_interests",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "member_email"
+        ],
+        "secondTableName": "profile_decision",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "member_email"
+        ],
+        "secondTableName": "profile_habits",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "member_email"
+        ],
+        "secondTableName": "profile_relations",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "member_email"
+        ],
+        "secondTableName": "profile_expression",
+        "secondSchemaName": "clone_lab",
+        "secondRelation": "1",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "owner_email"
+        ],
+        "secondTableName": "clone_access_history",
+        "secondSchemaName": "public",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "viewer_email"
+        ],
+        "secondTableName": "clone_access_history",
+        "secondSchemaName": "public",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "session_id"
+        ],
+        "firstTableName": "sessions",
+        "firstSchemaName": "clone_lab",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "session_id"
+        ],
+        "secondTableName": "clone_access_history",
+        "secondSchemaName": "public",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "member_email"
         ],
         "secondTableName": "clone_assessments",
         "secondSchemaName": "public",
@@ -285,13 +613,13 @@
         "firstFieldNames": [
           "id"
         ],
-        "firstTableName": "clones",
+        "firstTableName": "clone_assessments",
         "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "clone_id"
+          "assessment_id"
         ],
-        "secondTableName": "clone_invitations",
+        "secondTableName": "clone_assessment_domains",
         "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
@@ -300,13 +628,43 @@
         "firstFieldNames": [
           "id"
         ],
-        "firstTableName": "accounts",
+        "firstTableName": "clone_assessments",
         "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "recipient_account_id"
+          "assessment_id"
         ],
-        "secondTableName": "clone_invitations",
+        "secondTableName": "clone_validation_cases",
+        "secondSchemaName": "public",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "member_email"
+        ],
+        "secondTableName": "everme_settings",
+        "secondSchemaName": "public",
+        "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "member_email"
+        ],
+        "secondTableName": "conversation_starters",
         "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
@@ -315,537 +673,13 @@
         "firstFieldNames": [
           "id"
         ],
-        "firstTableName": "clones",
+        "firstTableName": "clone_assessments",
         "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "clone_id"
+          "assessment_id"
         ],
-        "secondTableName": "clone_permissions",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "accounts",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "consumer_id"
-        ],
-        "secondTableName": "clone_permissions",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "accounts",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "participant_id"
-        ],
-        "secondTableName": "conversation_sessions",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "clones",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "clone_id"
-        ],
-        "secondTableName": "conversation_sessions",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "conversation_sessions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "session_id"
-        ],
-        "secondTableName": "messages",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "messages",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "message_id"
-        ],
-        "secondTableName": "message_revisions",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "message_revisions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "source_revision_id"
-        ],
-        "secondTableName": "analysis_jobs",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "accounts",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "owner_id"
-        ],
-        "secondTableName": "analysis_jobs",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "accounts",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "owner_id"
-        ],
-        "secondTableName": "knowledge_items",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "version_id"
-        ],
-        "secondTableName": "knowledge_sources",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "message_revisions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "message_revision_id"
-        ],
-        "secondTableName": "knowledge_sources",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "analysis_jobs",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "analysis_job_id"
-        ],
-        "secondTableName": "knowledge_sources",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "existing_version_id"
-        ],
-        "secondTableName": "knowledge_conflicts",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "incoming_version_id"
-        ],
-        "secondTableName": "knowledge_conflicts",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "messages",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "message_id"
-        ],
-        "secondTableName": "response_segments",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "response_segments",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "segment_id"
-        ],
-        "secondTableName": "response_evidence",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "knowledge_version_id"
-        ],
-        "secondTableName": "response_evidence",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "accounts",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "actor_id"
-        ],
-        "secondTableName": "audit_events",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "accounts",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "owner_id"
-        ],
-        "secondTableName": "audit_events",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "clones",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "clone_id"
-        ],
-        "secondTableName": "audit_events",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "conversation_sessions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "session_id"
-        ],
-        "secondTableName": "audit_events",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "clone_permissions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "permission_id"
-        ],
-        "secondTableName": "audit_events",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "clones",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "clone_id"
-        ],
-        "secondTableName": "member_groups",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "knowledge_version_id"
-        ],
-        "secondTableName": "knowledge_embeddings",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "accounts",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "owner_id"
-        ],
-        "secondTableName": "knowledge_embeddings",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "knowledge_version_id"
-        ],
-        "secondTableName": "embedding_jobs",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "group_id",
-          "clone_id"
-        ],
-        "firstTableName": "clone_permissions",
-        "firstSchemaName": "public",
-        "firstRelation": "*",
-        "secondFieldNames": [
-          "id",
-          "clone_id"
-        ],
-        "secondTableName": "member_groups",
-        "secondSchemaName": "public",
-        "secondRelation": "1",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "item_id",
-          "kind"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "*",
-        "secondFieldNames": [
-          "id",
-          "kind"
-        ],
-        "secondTableName": "knowledge_items",
-        "secondSchemaName": "public",
-        "secondRelation": "1",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id",
-          "kind"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "version_id",
-          "kind"
-        ],
-        "secondTableName": "fact_details",
-        "secondSchemaName": "public",
-        "secondRelation": "1",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id",
-          "kind"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "version_id",
-          "kind"
-        ],
-        "secondTableName": "memory_details",
-        "secondSchemaName": "public",
-        "secondRelation": "1",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id",
-          "kind"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "version_id",
-          "kind"
-        ],
-        "secondTableName": "value_details",
-        "secondSchemaName": "public",
-        "secondRelation": "1",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id",
-          "kind"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "version_id",
-          "kind"
-        ],
-        "secondTableName": "preference_details",
-        "secondSchemaName": "public",
-        "secondRelation": "1",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id",
-          "kind"
-        ],
-        "firstTableName": "knowledge_versions",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "version_id",
-          "kind"
-        ],
-        "secondTableName": "behavior_details",
-        "secondSchemaName": "public",
-        "secondRelation": "1",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "accounts",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "account_id"
-        ],
-        "secondTableName": "consent_events",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "consent_documents",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "document_id"
-        ],
-        "secondTableName": "consent_events",
+        "secondTableName": "conversation_starters",
         "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []

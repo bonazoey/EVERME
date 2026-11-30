@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.lab.dao.LabMessageDao">
+<mapper namespace="com.example.everme.dao.MessageDao">
   <sql id="contextColumns"><![CDATA[
     id, session_id, sequence_no, created_at, status, metadata::text, pair_no::int AS ordinal, user_text, assistant_text
   ]]></sql>
@@ -13,14 +13,14 @@
   <select id="selectAllSavedSources" resultType="map"><![CDATA[
     SELECT e->>'user_text' AS user_text FROM clone_lab.sessions s
     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(s.analysis->'processedEvidence','[]'::jsonb)) e
-    WHERE owner_id=#{ownerId} AND conversation_type='owner'
+    WHERE owner_email=#{ownerEmail} AND conversation_type='owner'
   ]]></select>
 
   <select id="selectAllViewerMessages" resultType="map"><![CDATA[
     SELECT m.id,m.session_id,m.sequence_no,m.created_at,m.status,m.metadata::text,
            m.pair_no::int AS ordinal,m.user_text,m.assistant_text
     FROM clone_lab.session_messages m JOIN clone_lab.sessions s ON s.session_id=m.session_id
-    WHERE s.owner_id=#{ownerId} AND s.viewer_id=#{viewerId} AND s.session_id=#{sessionId}
+    WHERE s.owner_email=#{ownerEmail} AND s.viewer_email=#{viewerEmail} AND s.session_id=#{sessionId}
       AND s.conversation_type='viewer'
     ORDER BY m.sequence_no
   ]]></select>
@@ -28,7 +28,7 @@
   <select id="selectAllViewerMessagesWithoutEmbedding" resultType="map"><![CDATA[
     SELECT m.id,m.user_text,m.assistant_text FROM clone_lab.session_messages m
     JOIN clone_lab.sessions s ON s.session_id=m.session_id
-    WHERE s.session_id=#{sessionId} AND s.owner_id=#{ownerId} AND s.viewer_id=#{viewerId}
+    WHERE s.session_id=#{sessionId} AND s.owner_email=#{ownerEmail} AND s.viewer_email=#{viewerEmail}
       AND s.conversation_type='viewer' AND m.embedding IS NULL ORDER BY m.pair_no LIMIT 32
   ]]></select>
 
@@ -40,7 +40,7 @@
   <select id="selectAllRecentOwnerMessages" resultType="map"><![CDATA[
     SELECT * FROM (
       SELECT m.* FROM clone_lab.session_messages m JOIN clone_lab.sessions s ON s.session_id=m.session_id
-      WHERE s.owner_id=#{ownerId} AND s.conversation_type='owner'
+      WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner'
       ORDER BY m.sequence_no DESC LIMIT 100) r
     ORDER BY sequence_no
   ]]></select>
@@ -48,7 +48,7 @@
   <select id="selectAllOwnerMessagesWithoutEmbedding" resultType="map"><![CDATA[
     SELECT m.id,m.user_text FROM clone_lab.session_messages m
     JOIN clone_lab.sessions s ON s.session_id=m.session_id
-    WHERE s.owner_id=#{ownerId} AND s.conversation_type='owner' AND m.embedding IS NULL
+    WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND m.embedding IS NULL
     ORDER BY m.sequence_no
   ]]></select>
 

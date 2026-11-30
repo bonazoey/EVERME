@@ -2,6 +2,7 @@ package com.example.everme.lab.dao;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.example.everme.dao.MemberDao;
 import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -19,7 +20,7 @@ class LabDaoMappingTests {
     try (InputStream input = getClass().getClassLoader().getResourceAsStream(resource)) {
       configuration = new XMLConfigBuilder(input).parse();
     }
-    for (Class<?> dao : new Class<?>[] {LabUserDao.class, LabSessionDao.class, LabMessageDao.class, LabContextDao.class, LabMemoryDao.class, LabProfileDao.class, LabRunDao.class}) {
+    for (Class<?> dao : new Class<?>[] {MemberDao.class, LabSessionDao.class, LabMessageDao.class, LabContextDao.class, LabMemoryDao.class, LabProfileDao.class, LabRunDao.class}) {
     assertTrue(configuration.hasMapper(dao));
     for (Method method : dao.getDeclaredMethods()) {
       assertTrue(Modifier.isAbstract(method.getModifiers()), method.getName());

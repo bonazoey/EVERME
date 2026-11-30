@@ -43,7 +43,7 @@ public class LabCloneTools {
     this.retrieval = retrieval;
   }
 
-  public ToolCallback memory(Long owner) {
+  public ToolCallback memory(String owner) {
     return callback(
         owner,
         schemas.tool(
@@ -54,7 +54,7 @@ public class LabCloneTools {
   }
 
   // ##### 현재 정보이용자의 대화방 이력 검색 도구를 구성하는 메소드 #####
-  public ToolCallback viewerHistory(Long owner, Long viewer, Long session) {
+  public ToolCallback viewerHistory(String owner, String viewer, Long session) {
     return callback(
         owner,
         schemas.tool(
@@ -62,15 +62,15 @@ public class LabCloneTools {
             "현재 대화 문맥과 요약에 없는 정보이용자 본인의 이전 대화를 현재 대화방에서 검색",
             Map.of("query", schemas.string())),
         String.class,
-        Map.of("ownerId", owner, "viewerId", viewer, "sessionId", session));
+        Map.of("ownerEmail", owner, "viewerEmail", viewer, "sessionId", session));
   }
 
   @Tool(description = "정보이용자 본인의 현재 대화방 이력을 검색합니다. 소유자 사실 근거가 아닙니다.")
   public List<Object> searchViewerHistory(
       @ToolParam(description = "이전 대화 검색어") String query, ToolContext toolContext) {
     LabValidation.text(query, 1000, "검색어");
-    Long owner = owner(toolContext);
-    if (!(toolContext.getContext().get("viewerId") instanceof Long viewer)
+    String owner = owner(toolContext);
+    if (!(toolContext.getContext().get("viewerEmail") instanceof String viewer)
         || !(toolContext.getContext().get("sessionId") instanceof Long session)) {
       throw LabException.invalid("정보이용자 검색 범위가 필요합니다.");
     }
@@ -94,7 +94,7 @@ public class LabCloneTools {
   @Tool(description = "현재 컨텍스트의 근거가 부족할 때 소유자 장기 기억을 검색합니다.")
   public List<Object> searchLongTermMemory(
       @ToolParam(description = "질문과 관련된 기억 검색어") String query, ToolContext toolContext) {
-    Long owner = owner(toolContext);
+    String owner = owner(toolContext);
     LabValidation.text(query, 1000, "검색어");
     List<Object> items = LabJson.array();
     for (Document document : retrieval.memories(owner, query)) {
@@ -119,7 +119,7 @@ public class LabCloneTools {
   }
 
   // ##### 분석 프로필을 조회하는 메소드 #####
-  public ToolCallback profile(Long owner) {
+  public ToolCallback profile(String owner) {
     return callback(
         owner,
         schemas.tool(
@@ -134,7 +134,7 @@ public class LabCloneTools {
   public Map<String, Object> getAnalysisProfile(
       @ToolParam(description = "조회할 분석 요소 코드 목록, 1~20개") List<String> codes,
       ToolContext toolContext) {
-    Long owner = owner(toolContext);
+    String owner = owner(toolContext);
     if (codes == null || codes.isEmpty() || codes.size() > 20) {
       throw LabException.invalid("관련 프로필 요소는 1~20개만 조회할 수 있습니다.");
     }
@@ -169,12 +169,12 @@ public class LabCloneTools {
   }
 
   // ##### 서버가 선택한 소유자와 도구 콜백을 연결하는 메소드 #####
-  private ToolCallback callback(Long owner, Map<String, Object> schema, Class<?> argumentType) {
-    return callback(owner, schema, argumentType, Map.of("ownerId", owner));
+  private ToolCallback callback(String owner, Map<String, Object> schema, Class<?> argumentType) {
+    return callback(owner, schema, argumentType, Map.of("ownerEmail", owner));
   }
 
   private ToolCallback callback(
-      Long owner, Map<String, Object> schema, Class<?> argumentType, Map<String, Object> scope) {
+      String owner, Map<String, Object> schema, Class<?> argumentType, Map<String, Object> scope) {
     ToolDefinition definition =
         ToolDefinition.builder()
             .name(LabJson.text(schema.get("name")))
@@ -234,10 +234,10 @@ public class LabCloneTools {
   }
 
   // ##### 서버 도구 컨텍스트의 소유자를 확인하는 메소드 #####
-  private Long owner(ToolContext toolContext) {
-    if (toolContext == null || !(toolContext.getContext().get("ownerId") instanceof Long ownerId)) {
+  private String owner(ToolContext toolContext) {
+    if (toolContext == null || !(toolContext.getContext().get("ownerEmail") instanceof String ownerEmail)) {
       throw LabException.invalid("도구 실행에 소유자 정보가 필요합니다.");
     }
-    return ownerId;
+    return ownerEmail;
   }
 }

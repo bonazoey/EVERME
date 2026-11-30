@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
 public class ProfileDecision {
   private Long id;
 
-  private Long userId;
+  private String memberEmail;
 
   // 정보 탐색의 깊이; 0~100 / NULL=미확인
   private BigDecimal researchDepth;

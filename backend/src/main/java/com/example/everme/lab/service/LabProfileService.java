@@ -6,7 +6,7 @@ import com.example.everme.lab.support.LabValidation;
 import com.example.everme.lab.common.LabException;
 import com.example.everme.lab.common.LabJson;
 import com.example.everme.lab.common.LabSqlIdentifiers;
-import com.example.everme.lab.dao.LabUserDao;
+import com.example.everme.dao.MemberDao;
 import com.example.everme.lab.dao.LabProfileDao;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
@@ -25,14 +25,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 @Profile("clone-lab")
 public class LabProfileService {
-  private final LabUserDao labUserDao;
+  private final MemberDao memberDao;
   private final LabProfileDao labProfileDao;
   private final ObjectMapper json;
   private final LabCatalog catalog;
   private final TransactionTemplate tx;
 
-  public LabProfileService(LabUserDao labUserDao, LabProfileDao labProfileDao, ObjectMapper json, LabCatalog catalog, TransactionTemplate tx) {
-    this.labUserDao = labUserDao;
+  public LabProfileService(MemberDao memberDao, LabProfileDao labProfileDao, ObjectMapper json, LabCatalog catalog, TransactionTemplate tx) {
+    this.memberDao = memberDao;
     this.labProfileDao = labProfileDao;
     this.json = json;
     this.catalog = catalog;
@@ -40,16 +40,21 @@ public class LabProfileService {
   }
 
   // 사용자 생성 시 허용된 분야 테이블에 초기 행을 만든다.
-  public void initialize(String domain, Long user) {
+  public void initialize(String domain, String user) {
     insertProfile(domain, user);
   }
 
   // 영역별 저장 행을 요소 코드별 점수·가중치·근거로 조립한다.
-  public Map<String, Object> profile(Long user) {
+  public Map<String, Object> profile(String user) {
     Map<String, Object> profile = new LinkedHashMap<>();
     for (Entry<String, List<String>> domain : catalog.domains().entrySet()) {
-      Map<String, Object> row = LabJson.parseMap(json,
-          selectProfile(domain.getKey(), user));
+      String stored = selectProfile(domain.getKey(), user);
+      if (stored == null) {
+        // 일반 회원가입으로 만든 회원도 처음 분석을 사용할 때 분야별 행을 준비한다.
+        insertProfile(domain.getKey(), user);
+        stored = selectProfile(domain.getKey(), user);
+      }
+      Map<String, Object> row = LabJson.parseMap(json, stored);
       for (String code : domain.getValue()) {
         Map<String, Object> point = new LinkedHashMap<>();
         point.put("score", row.get(catalog.column(code)));
@@ -65,7 +70,7 @@ public class LabProfileService {
   }
 
   // 요소별 점수와 근거를 영역별 DB 행에 반영한다.
-  public void updateProfile(Long user, Map<String, Object> profile) {
+  public void updateProfile(String user, Map<String, Object> profile) {
     for (Entry<String, List<String>> domain : catalog.domains().entrySet()) {
       Map<String, Object> scores = new LinkedHashMap<>();
       Map<String, Object> metadata = new LinkedHashMap<>();
@@ -80,55 +85,55 @@ public class LabProfileService {
     }
   }
 
-  private void insertProfile(String domain, Long userId) {
+  private void insertProfile(String domain, String memberEmail) {
     switch (domain) {
-      case "emotion" -> labProfileDao.insertProfileEmotionRow(userId);
-      case "values" -> labProfileDao.insertProfileValuesRow(userId);
-      case "interests" -> labProfileDao.insertProfileInterestsRow(userId);
-      case "decision" -> labProfileDao.insertProfileDecisionRow(userId);
-      case "habits" -> labProfileDao.insertProfileHabitsRow(userId);
-      case "relations" -> labProfileDao.insertProfileRelationsRow(userId);
-      case "expression" -> labProfileDao.insertProfileExpressionRow(userId);
+      case "emotion" -> labProfileDao.insertProfileEmotionRow(memberEmail);
+      case "values" -> labProfileDao.insertProfileValuesRow(memberEmail);
+      case "interests" -> labProfileDao.insertProfileInterestsRow(memberEmail);
+      case "decision" -> labProfileDao.insertProfileDecisionRow(memberEmail);
+      case "habits" -> labProfileDao.insertProfileHabitsRow(memberEmail);
+      case "relations" -> labProfileDao.insertProfileRelationsRow(memberEmail);
+      case "expression" -> labProfileDao.insertProfileExpressionRow(memberEmail);
       default -> throw new IllegalArgumentException("Unknown profile domain");
     }
   }
 
-  private String selectProfile(String domain, Long userId) {
+  private String selectProfile(String domain, String memberEmail) {
     return switch (domain) {
-      case "emotion" -> labProfileDao.selectProfileEmotionRow(userId);
-      case "values" -> labProfileDao.selectProfileValuesRow(userId);
-      case "interests" -> labProfileDao.selectProfileInterestsRow(userId);
-      case "decision" -> labProfileDao.selectProfileDecisionRow(userId);
-      case "habits" -> labProfileDao.selectProfileHabitsRow(userId);
-      case "relations" -> labProfileDao.selectProfileRelationsRow(userId);
-      case "expression" -> labProfileDao.selectProfileExpressionRow(userId);
+      case "emotion" -> labProfileDao.selectProfileEmotionRow(memberEmail);
+      case "values" -> labProfileDao.selectProfileValuesRow(memberEmail);
+      case "interests" -> labProfileDao.selectProfileInterestsRow(memberEmail);
+      case "decision" -> labProfileDao.selectProfileDecisionRow(memberEmail);
+      case "habits" -> labProfileDao.selectProfileHabitsRow(memberEmail);
+      case "relations" -> labProfileDao.selectProfileRelationsRow(memberEmail);
+      case "expression" -> labProfileDao.selectProfileExpressionRow(memberEmail);
       default -> throw new IllegalArgumentException("Unknown profile domain");
     };
   }
 
-  private void updateProfile(String domain, Long userId, Map<String, Object> scores, String metadata) {
+  private void updateProfile(String domain, String memberEmail, Map<String, Object> scores, String metadata) {
     switch (domain) {
-      case "emotion" -> labProfileDao.updateProfileEmotionRow(userId, scores, metadata);
-      case "values" -> labProfileDao.updateProfileValuesRow(userId, scores, metadata);
-      case "interests" -> labProfileDao.updateProfileInterestsRow(userId, scores, metadata);
-      case "decision" -> labProfileDao.updateProfileDecisionRow(userId, scores, metadata);
-      case "habits" -> labProfileDao.updateProfileHabitsRow(userId, scores, metadata);
-      case "relations" -> labProfileDao.updateProfileRelationsRow(userId, scores, metadata);
-      case "expression" -> labProfileDao.updateProfileExpressionRow(userId, scores, metadata);
+      case "emotion" -> labProfileDao.updateProfileEmotionRow(memberEmail, scores, metadata);
+      case "values" -> labProfileDao.updateProfileValuesRow(memberEmail, scores, metadata);
+      case "interests" -> labProfileDao.updateProfileInterestsRow(memberEmail, scores, metadata);
+      case "decision" -> labProfileDao.updateProfileDecisionRow(memberEmail, scores, metadata);
+      case "habits" -> labProfileDao.updateProfileHabitsRow(memberEmail, scores, metadata);
+      case "relations" -> labProfileDao.updateProfileRelationsRow(memberEmail, scores, metadata);
+      case "expression" -> labProfileDao.updateProfileExpressionRow(memberEmail, scores, metadata);
       default -> throw new IllegalArgumentException("Unknown profile domain");
     }
   }
 
   // 사용자 버전과 분야별 프로필을 같은 잠금 범위에서 조회한다.
-  public Map<String, Object> snapshot(Long user) {
+  public Map<String, Object> snapshot(String user) {
     return tx.execute(
         s -> {
-          Map<String, Object> row = labUserDao.selectUserForUpdate(user);
+          Map<String, Object> row = memberDao.selectMemberForUpdate(user);
           if (row == null) {
             throw new LabException(404, "테스트 사용자를 찾을 수 없습니다.");
           }
           Map<String, Object> r = new LinkedHashMap<>();
-          r.put("userId", user.toString());
+          r.put("memberEmail", user.toString());
           r.put("name", row.get("name").toString());
           r.put("version", ((Number) row.get("profile_version")).longValue());
           r.put("elements", profile(user));

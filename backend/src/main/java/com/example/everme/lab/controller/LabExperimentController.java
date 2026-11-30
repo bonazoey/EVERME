@@ -37,8 +37,8 @@ public class LabExperimentController {
   }
 
   // JSON 내보내기 버튼으로 실험 결과를 조회한다.
-  @GetMapping("/users/{user}/export")
-  public LabQueryResponse.Export export(@PathVariable Long user) {
+  @GetMapping("/members/{user}/export")
+  public LabQueryResponse.Export export(@PathVariable String user) {
     return experiments.export(user);
   }
 

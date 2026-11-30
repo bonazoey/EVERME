@@ -5,7 +5,7 @@ import java.util.Set;
 // SQL에 직접 삽입되는 식별자는 서버의 허용 목록으로 제한한다.
 public final class LabSqlIdentifiers {
   private static final Set<String> SEQUENCES =
-      Set.of("users.id", "sessions.session_id", "session_messages.id", "runs.run_id");
+      Set.of("sessions.session_id", "session_messages.id", "runs.run_id");
   private static final Set<String> DOMAINS =
       Set.of("emotion", "values", "interests", "decision", "habits", "relations", "expression");
 

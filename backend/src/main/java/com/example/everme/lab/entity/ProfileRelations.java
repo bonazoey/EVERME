@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
 public class ProfileRelations {
   private Long id;
 
-  private Long userId;
+  private String memberEmail;
 
   // 사회적 교류 지향; 0~100 / NULL=미확인
   private BigDecimal socialOrientation;

@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
 public class ProfileHabits {
   private Long id;
 
-  private Long userId;
+  private String memberEmail;
 
   // 기상 시각 규칙성; 0~100 / NULL=미확인
   private BigDecimal wakeRegularity;

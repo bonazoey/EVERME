@@ -6,10 +6,12 @@ Clone Lab은 사용자 대화 생성·분석·누적 저장과 대변인 답변�
 
 기준 경로: `backend/src/main/java/com/example/everme/lab/`
 
+회원 식별은 이메일 문자열이다. 회원 Entity와 DAO는 일반 백엔드의 `com.example.everme.entity.Member`, `com.example.everme.dao.MemberDao`를 공유한다. 별도 Users Entity와 LabUserDao는 제거했다. 회원·Lab 접속 DB가 실제로 통합된 상태는 아니며, 현재 소스 실행에는 이메일 기반 DB 구조 적용이 선행되어야 한다.
+
 ```text
 lab/
 ├─ controller/                        # HTTP 요청·응답
-│  ├─ LabUserController.java          # 사용자 생성·조회 API
+│  ├─ LabMemberController.java          # 사용자 생성·조회 API
 │  ├─ LabOwnerConversationController.java # 사용자 대화 생성·입력·조회 API
 │  ├─ LabCloneConversationController.java # 정보이용자 대화·답변 API
 │  ├─ LabAnalysisController.java      # 분석 실행·저장 API
@@ -20,14 +22,14 @@ lab/
 │  └─ LabErrorHandler.java            # 예외를 HTTP 오류 응답으로 변환
 │
 ├─ dto/                               # API 요청 데이터와 입력 검증
-│  ├─ UserRequest.java                # 테스트 사용자 생성
+│  ├─ MemberRequest.java                # 테스트 사용자 생성
 │  ├─ TopicRequest.java               # 대화 주제 입력
 │  ├─ OwnerMessageRequest.java        # 사용자 직접 메시지 입력
 │  ├─ SessionRequest.java             # 정보이용자 대화 시작
 │  └─ QuestionRequest.java            # 대변인에게 질문
 │
 ├─ service/                           # 핵심 업무 처리
-│  ├─ LabUserService.java             # 사용자 생성·조회·존재 확인
+│  ├─ LabMemberService.java             # 사용자 생성·조회·존재 확인
 │  ├─ LabOwnerConversationService.java # 사용자 대화 생성·입력·저장·조회
 │  ├─ LabCloneConversationService.java # 정보이용자 대화·대변인 답변
 │  ├─ LabAnalysisService.java         # 수동·자동 분석과 원자적 저장
@@ -45,7 +47,6 @@ lab/
 │  └─ LabAnswerEvidence.java          # 답변 출처·자료 확인 현황 검증
 │
 ├─ dao/                               # DB 접근
-│  ├─ LabUserDao.java                 # 사용자·프로필 버전·시퀀스 조회
 │  ├─ LabSessionDao.java              # 대화방·참여자·분석 JSON
 │  ├─ LabMessageDao.java              # 원문·임베딩·처리 상태
 │  ├─ LabContextDao.java              # ChatMemory·요약
@@ -145,12 +146,78 @@ MyBatis의 실제 SQL은 `backend/src/main/resources/mybatis/mapper/`의 엔티�
 - `LabRunService`는 실행 상태·중단·재개·복구를 관리하고 내부 `LabPipeline`에 실행을 맡긴다. Pipeline은 사용자 대화 서비스로 생성하고 분석 서비스로 구간 분석·저장을 수행한다.
 - `LabAnalysisService`는 수동 분석 창과 자동 고정 구간의 입력 차이를 유지하며 공통 검증·프로필 계산을 사용한다. 프로필·근거·원문 상태·구간 완료·실행 진행률은 기존처럼 동일한 짧은 트랜잭션으로 반영한다.
 - `LabProfileService`는 요소별 가중치 상한과 반올림을 포함한 점수 병합을 담당한다. `LabValidation`은 분석 근거·범위 검증을 담당한다.
-- `LabUserService`는 사용자 행을 조회할 때 실행 상태를 덧붙이지 않는다. 실행 상태가 필요한 호출자가 `runs`를 명시적으로 조회한다.
+- `LabMemberService`는 사용자 행을 조회할 때 실행 상태를 덧붙이지 않는다. 실행 상태가 필요한 호출자가 `runs`를 명시적으로 조회한다.
 - `LabMemoryService`는 소유자 최근 100쌍·정보이용자 현재 세션·소유자 장기기억을 구분해 검색한다. 정보이용자 원문은 장기기억으로 보관하지 않는다.
 - 원문 저장은 두 대화 서비스에서 공통 `LabMessageWriter`를 호출한다. 이 객체는 별도 업무 서비스가 아닌 내부 협력 객체이며 기존 세션 검증과 메타데이터 구성을 유지한다.
 - 서비스 필드는 `private final`로 주입한다. 다른 서비스의 DAO·JSON 변환기·트랜잭션 객체에 필드 접근으로 의존하지 않는다. 의존 그래프와 내부 작업자의 역할은 `LabServiceBoundaryTests`로 검증한다.
 
 ## 개발 자료 위치
+
+### 일반 백엔드 설정 이관
+
+일반 설정은 `com.example.everme.conf`의 `AiConfiguration`, `ChatMemoryConfiguration`,
+`VectorConfiguration`, `AnalysisConfiguration`에 복사했다. `!clone-lab` 프로필에서만
+활성화되며, 기존 Lab 설정은 `clone-lab` 프로필에서 그대로 사용한다.
+
+일반 AI 설정은 `application-ai.properties`의 `ai.*`와 `AI_*` 환경변수로 관리한다.
+API 키는 기존 `OPENAI_API_KEY`를 사용한다. 생성 low, 분석·요약 medium, 답변 추론 강도
+미지정 및 기존 모델 기본값을 유지한다.
+
+AI 구현은 일반 `ai` 패키지로 복사했다. 카탈로그는 일반 `support.Catalog`로 이관했으며
+전체 카탈로그 리소스는 기존 `clone-lab/catalog.json`을 공유한다. 업무 서비스도 일반 패키지로 복사했다.
+ChatMemory와 VectorStore는 현재 SQL과 동일한 `clone_lab` 스키마를 참조한다.
+이 설정은 DB 접속 정보를 바꾸거나 테이블을 생성하지 않는다. Lab의 스키마 초기화와
+자동 실행 복구 ApplicationRunner도 일반 설정에 포함하지 않는다.
+일반 컨트롤러는 일반 서비스·DTO·엔티티를 참조하며 일반 서비스는 일반 DAO·AI·support를 사용한다.
+
+일반 `common`에는 `ApiException`, `JsonUtils`, `RunPolicy`, `SqlIdentifiers`,
+`Timing`, `AiUsage`, `Vectors`를 복사했다. 기존 `ApiMemberContext`도 유지한다.
+일반 API 예외 처리기는 `ApiException`을 처리하며 Lab 예외는 기존 Lab 처리기가 담당한다.
+
+일반 `ai`에는 `Ai`, `OpenAiClient`, `AiTransport`, `AiLogFormatter`,
+`AiCallContext`, `ResponsesChatModel`, `ResponsesOptions`, `AiSchemas`, `CloneTools`가 있다.
+일반 설정은 새 AI 타입을 참조하고 Lab 설정과 소스는 그대로 보존한다.
+`CloneTools`는 일반 기억·프로필 서비스에 연결했으며 일반 환경에서 컴포넌트로 등록한다.
+
+일반 `entity`에는 `Sessions`, `SessionMessages`, `Context`, `ContextSummaries`,
+`VectorStore`, `Runs` 및 7개 `Profile*` 엔티티를 복사했다. 기존 `Member`와 Lab 엔티티는 유지한다.
+필드·타입·Lombok 설정은 동일하게 보존했다. 기존 Lab 호출부는 유지한다.
+MyBatis 자동 별칭은 일반 엔티티 패키지만 등록해 같은 이름의 Lab 엔티티와 충돌하지 않게 한다.
+
+일반 `dao`에는 `SessionDao`, `MessageDao`, `ContextDao`, `MemoryDao`, `ProfileDao`,
+`RunDao`를 복사했다. 기존 `MemberDao`와 Lab DAO는 유지한다. 일반 DAO는 `!clone-lab`
+프로필에서 활성화하고 Lab DAO는 기존 `clone-lab` 조건을 유지한다.
+
+`mybatis/mapper/`의 테이블별 XML은 일반 DAO namespace로 연결한다.
+Lab용 SQL 원본은 `mybatis/mapper/lab/`에 보존하고 Lab DAO namespace로 연결한다.
+두 XML 묶음은 `mybatis_config.xml`에서 각각 한 번 등록한다. SQL 자체와 `clone_lab` 스키마
+참조는 유지하며 실제 DB 변경은 없다. 기존 Map 기반 조회도 이번 작업에서 엔티티로 바꾸지 않는다.
+일반 서비스의 DAO 주입도 일반 패키지로 연결했다.
+
+일반 `prompt.Prompts`에는 기존 고정 프롬프트를 본문 변경 없이 복사했다.
+일반 `support`에는 `Catalog`, `Validation`, `MessageWriter`, `AnswerEvidence`, `Pipeline`을
+복사했다. 일반 분석 설정과 `AiSchemas`, `CloneTools`는 일반 `Catalog`·`Validation`을 참조한다.
+`Validation`과 `MessageWriter`는 `!clone-lab` 프로필에서 활성화한다.
+`Pipeline`은 일반 서비스로 연결했으며 `migration-test` 프로필에서만 빈으로 등록한다.
+
+일반 업무 서비스는 `OwnerConversationService`, `CloneConversationService`, `AnalysisService`,
+`ProfileService`, `ContextService`, `MemoryService`다. 기존 회원가입·로그인 `MemberService`는
+유지하고 대화용 회원 조회·잠금은 `MemberDataService`가 담당한다.
+`QueryResponse`, `ApiResponse`와 실험 요청·응답 DTO도 일반 `dto`로 복사했다.
+
+### 테스트 전용 코드 보존
+
+`RunService`, `ExperimentService`, `Pipeline`은 테스트 코드라는 주석을 달고
+`!clone-lab & migration-test` 프로필에서만 활성화한다. 합성 인물 생성과
+10쌍 대화 생성 메소드도 테스트용임을 표시했다. 일반 실행에서는 테스트 경로가 등록되지 않는다.
+테스트 프로필을 명시해도 시작 시 자동 실행·유료 모델 호출·DB 초기화·실행 복구를 하지 않는다.
+일반 패키지에 중복 복사했던 `Test*Controller` 8개는 제거했다. 테스트 API와 화면은 기존
+`lab/controller`의 `clone-lab` 프로필에서만 제공한다. `migration-test`는 보존된 내부 테스트
+서비스를 활성화할 뿐 `/api/lab` 또는 `/lab` 경로를 등록하지 않는다.
+
+현재 일반 API의 접근·초대 구현, 대화 생성 등 기존 null 골격 메소드, 클론 ID 해석과 과거
+정보이용자 세션 조회 제한은 별도 구현 대상이다. DTO·서비스 이관이 이 기능들을 새로 구현하지는 않는다.
+일반 데이터소스에 이메일 기반 스키마를 실제 적용하는 작업도 이번 소스 이관에 포함하지 않는다.
 
 ```text
 backend/clone-lab/

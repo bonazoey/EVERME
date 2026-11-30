@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.lab.dao.LabProfileDao">
+<mapper namespace="com.example.everme.dao.ProfileDao">
   <insert id="insertProfileExpressionRow">
-    INSERT INTO clone_lab.profile_expression(user_id) VALUES(#{userId})
+    INSERT INTO clone_lab.profile_expression(member_email) VALUES(#{memberEmail}) ON CONFLICT(member_email) DO NOTHING
   </insert>
 
   <select id="selectProfileExpressionRow" resultType="string">
-    SELECT (to_jsonb(p)-'user_id'-'id')::text FROM clone_lab.profile_expression p WHERE user_id=#{userId}
+    SELECT (to_jsonb(p)-'member_email'-'id')::text FROM clone_lab.profile_expression p WHERE member_email=#{memberEmail}
   </select>
 
   <update id="updateProfileExpressionRow">
     UPDATE clone_lab.profile_expression SET
     <foreach collection="scores" index="column" item="score" separator=",">
       ${column}=#{score}
-    </foreach>, metadata=CAST(#{metadata} AS jsonb) WHERE user_id=#{userId}
+    </foreach>, metadata=CAST(#{metadata} AS jsonb) WHERE member_email=#{memberEmail}
   </update>
 </mapper>

@@ -23,14 +23,14 @@ public class LabExperimentService {
   private final LabSessionDao labSessionDao;
   private final LabMemoryDao labMemoryDao;
   private final LabRunDao labRunDao;
-  private final LabUserService records;
+  private final LabMemberService records;
   private final ObjectMapper json;
   private final LabCatalog catalog;
   private final LabAi ai;
   private final LabProfileService profiles;
   private final LabOwnerConversationService conversations;
 
-  public LabExperimentService(LabSessionDao labSessionDao, LabMemoryDao labMemoryDao, LabRunDao labRunDao, LabUserService records, ObjectMapper json, LabCatalog catalog, LabAi ai, LabProfileService profiles, LabOwnerConversationService conversations) {
+  public LabExperimentService(LabSessionDao labSessionDao, LabMemoryDao labMemoryDao, LabRunDao labRunDao, LabMemberService records, ObjectMapper json, LabCatalog catalog, LabAi ai, LabProfileService profiles, LabOwnerConversationService conversations) {
     this.labSessionDao = labSessionDao;
     this.labMemoryDao = labMemoryDao;
     this.labRunDao = labRunDao;
@@ -53,7 +53,7 @@ public class LabExperimentService {
   }
 
   // 대화·프로필·기억·실행 상태와 관찰된 합성 인물의 오차를 내보낸다.
-  public LabQueryResponse.Export export(Long user) {
+  public LabQueryResponse.Export export(String user) {
     Map<String, Object> profile = profiles.snapshot(user);
     List<LabQueryResponse.Detail> all = new ArrayList<>();
     for (Map<String, Object> b : labSessionDao.selectAllOwnerSessions(user)) {
@@ -62,7 +62,7 @@ public class LabExperimentService {
     Object run = LabJson.parse(json, labRunDao.selectLatestRun(user));
     // Ground truth is evaluator-only and is never returned by normal profile/chat
     // APIs.
-    Object truth = LabJson.path(LabJson.parse(json, records.requireUser(user).get("persona")), "scores");
+    Object truth = LabJson.path(LabJson.parse(json, records.requireMember(user).get("persona")), "scores");
     List<Object> errors = LabJson.array();
     double sum = 0;
     int count = 0;

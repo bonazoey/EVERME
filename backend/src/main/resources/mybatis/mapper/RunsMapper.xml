@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.lab.dao.LabRunDao">
+<mapper namespace="com.example.everme.dao.RunDao">
   <select id="selectLatestRun" resultType="string"><![CDATA[
     SELECT state
       || jsonb_build_object('runId',run_id::text,'batchId',session_id::text,'mode',mode,'topic',topic,
@@ -12,14 +12,14 @@
               ELSE jsonb_build_object('activeSince',(extract(epoch from active_since)*1000)::bigint) END
       || CASE WHEN heartbeat_at IS NULL THEN '{}'::jsonb
               ELSE jsonb_build_object('heartbeatAt',(extract(epoch from heartbeat_at)*1000)::bigint) END
-    FROM clone_lab.runs WHERE clone_owner_id=#{cloneOwnerId} ORDER BY run_id DESC LIMIT 1
+    FROM clone_lab.runs WHERE owner_email=#{ownerEmail} ORDER BY run_id DESC LIMIT 1
   ]]></select>
 
   <update id="insertRunState"><![CDATA[
-    INSERT INTO clone_lab.runs(run_id,clone_owner_id,session_id,mode,topic,status,error,
+    INSERT INTO clone_lab.runs(run_id,owner_email,session_id,mode,topic,status,error,
       target_pairs,generated_pairs,analyzed_pairs,saved_pairs,input_tokens,output_tokens,cached_tokens,
       llm_elapsed_ms,wall_elapsed_ms,retry_count,config,state,active_since,heartbeat_at,finished_at)
-    SELECT (j->>'runId')::bigint,#{cloneOwnerId},(j->>'batchId')::bigint,j->>'mode',j->>'topic',
+    SELECT (j->>'runId')::bigint,#{ownerEmail},(j->>'batchId')::bigint,j->>'mode',j->>'topic',
       (j->>'status')::clone_lab.run_status,j->>'error',
       COALESCE((j->>'targetPairs')::int,1000),COALESCE((j->>'generatedPairs')::int,0),
       COALESCE((j->>'analyzedPairs')::int,0),COALESCE((j->>'savedPairs')::int,0),
@@ -44,14 +44,14 @@
       heartbeat_at=EXCLUDED.heartbeat_at,finished_at=EXCLUDED.finished_at
   ]]></update>
 
-  <select id="selectAllInterruptedUsers" resultType="long"><![CDATA[
-    SELECT clone_owner_id FROM clone_lab.runs WHERE status IN ('running','stopping')
+  <select id="selectAllInterruptedMembers" resultType="string"><![CDATA[
+    SELECT owner_email FROM clone_lab.runs WHERE status IN ('running','stopping')
   ]]></select>
 
   <update id="updateRunResult"><![CDATA[
     UPDATE clone_lab.runs SET result=CAST(#{result} AS jsonb)
-    WHERE clone_owner_id=#{cloneOwnerId}
-      AND run_id=(SELECT max(run_id) FROM clone_lab.runs WHERE clone_owner_id=#{cloneOwnerId})
+    WHERE owner_email=#{ownerEmail}
+      AND run_id=(SELECT max(run_id) FROM clone_lab.runs WHERE owner_email=#{ownerEmail})
       AND status='completed'
   ]]></update>
 </mapper>

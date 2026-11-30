@@ -40,7 +40,7 @@ public class LabOwnerConversationService {
   private final LabSessionDao labSessionDao;
   private final LabMessageDao labMessageDao;
   private final LabRunDao labRunDao;
-  private final LabUserService records;
+  private final LabMemberService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
   private final LabCatalog catalog;
@@ -49,7 +49,7 @@ public class LabOwnerConversationService {
   private final LabMessageWriter messages;
   private final LabContextService contexts;
 
-  public LabOwnerConversationService(LabSessionDao labSessionDao, LabMessageDao labMessageDao, LabRunDao labRunDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabCatalog catalog, LabSchemas schemas, LabAi ai, LabMessageWriter messages, LabContextService contexts, LabMemoryService memory) {
+  public LabOwnerConversationService(LabSessionDao labSessionDao, LabMessageDao labMessageDao, LabRunDao labRunDao, LabMemberService records, ObjectMapper json, TransactionTemplate tx, LabCatalog catalog, LabSchemas schemas, LabAi ai, LabMessageWriter messages, LabContextService contexts, LabMemoryService memory) {
     this.memory = memory;
     this.labSessionDao = labSessionDao;
     this.labMessageDao = labMessageDao;
@@ -72,39 +72,39 @@ public class LabOwnerConversationService {
   }
 
   // 가상 인물에 맞는 대화 10쌍을 생성하고 같은 세션에 저장한다.
-  public Map<String, Object> generate(Long ownerId, Sessions session) {
-    return generate(ownerId, session.getTopic(), false);
+  public Map<String, Object> generate(String ownerEmail, Sessions session) {
+    return generate(ownerEmail, session.getTopic(), false);
   }
 
   // 직접 입력한 사용자 발언의 AI 응답을 생성하고 원문을 저장한다.
-  public Map<String, Object> message(Long ownerId, Sessions session, SessionMessages message) {
-    return message(ownerId, session.getSessionId(), session.getTopic(), message.getUserText());
+  public Map<String, Object> message(String ownerEmail, Sessions session, SessionMessages message) {
+    return message(ownerEmail, session.getSessionId(), session.getTopic(), message.getUserText());
   }
 
   // 가상 인물에 맞는 대화 10쌍을 생성하고 같은 세션에 저장한다.
-  public Map<String, Object> generate(Long user, String topic, boolean automatic) {
+  public Map<String, Object> generate(String user, String topic, boolean automatic) {
     return generate(user, topic, automatic, null);
   }
 
   // 선택한 세션의 주제로 대화 10쌍을 이어 생성한다.
-  public Map<String, Object> append(Long user, Long batch) {
+  public Map<String, Object> append(String user, Long batch) {
     return generate(user, records.requireBatch(user, batch).get("topic").toString(), false, batch);
   }
 
   // 자동 실행에서 예약한 세션에 다음 대화 구간을 추가한다.
-  public Map<String, Object> appendAutomatic(Long user, Long batch) {
+  public Map<String, Object> appendAutomatic(String user, Long batch) {
     return generate(user, records.requireBatch(user, batch).get("topic").toString(), true, batch);
   }
 
   // 가상 인물에 맞는 대화 10쌍을 생성하고 같은 세션에 저장한다.
-  private Map<String, Object> generate(Long user, String topic, boolean automatic, Long existing) {
+  private Map<String, Object> generate(String user, String topic, boolean automatic, Long existing) {
     try (LabTiming timing = new LabTiming("dialogue.generate")) {
       Instant receivedAt = Instant.now();
       topic = topic == null ? "" : topic.strip();
       if (topic.length() > 1000) {
         throw LabException.bad("주제를 확인해 주세요.");
       }
-      Map<String, Object> row = records.requireUser(user);
+      Map<String, Object> row = records.requireMember(user);
       manualAllowed(row, automatic);
       Map<String, Object> target = existing == null ? null : records.requireBatch(user, existing);
       List<Map<String, Object>> original = existing == null ? List.<Map<String, Object>>of()
@@ -152,11 +152,11 @@ public class LabOwnerConversationService {
 
   // 직접 입력한 사용자 발언의 AI 응답을 생성하고 원문을 저장한다.
   public Map<String, Object> message(
-      Long user, Long existing, String requestedTopic, String content) {
+      String user, Long existing, String requestedTopic, String content) {
     try (LabTiming timing = new LabTiming("dialogue.message")) {
       Instant receivedAt = Instant.now();
       LabValidation.text(content, 8000, "메시지");
-      manualAllowed(records.requireUser(user), false);
+      manualAllowed(records.requireMember(user), false);
       Map<String, Object> target = existing == null ? null : records.requireBatch(user, existing);
       String topic = target != null
           ? target.get("topic").toString()
@@ -206,7 +206,7 @@ public class LabOwnerConversationService {
 
   // 주제를 확정하고 원문과 자동 실행 체크포인트를 함께 저장한다.
   private Long storeTurns(
-      Long user,
+      String user,
       String topic,
       boolean automatic,
       Long existing,
@@ -249,7 +249,7 @@ public class LabOwnerConversationService {
       } catch (LabException failure) {
         LoggerFactory.getLogger(LabOwnerConversationService.class)
             .warn(
-                "lab_embedding_deferred ownerId={} pairCount={} reason={}",
+                "lab_embedding_deferred ownerEmail={} pairCount={} reason={}",
                 user,
                 turns.size(),
                 failure.getMessage());
@@ -262,10 +262,10 @@ public class LabOwnerConversationService {
       Long batch = existing == null ? records.nextId("sessions", "session_id") : existing;
       tx.executeWithoutResult(
           s -> {
-            Map<String, Object> current = records.lockUser(user);
+            Map<String, Object> current = records.lockMember(user);
             manualAllowed(current, automatic);
             int n = 0;
-            Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) current.get("id")).longValue()));
+            Map<String, Object> run = LabJson.parseMap(json, labRunDao.selectLatestRun((String) current.get("email")));
             boolean pipeline = automatic && LabRunPolicy.PIPELINE_MODE.equals(LabJson.text(run.get("mode")));
             if (existing == null) {
               labSessionDao.insertOwnerSession(batch, user, storedTopic);
@@ -354,7 +354,7 @@ public class LabOwnerConversationService {
               labRunDao.insertRunState(user, LabJson.write(json, run));
             }
             if (automatic && !pipeline) {
-              Map<String, Object> state = LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) current.get("id")).longValue()));
+              Map<String, Object> state = LabJson.parseMap(json, labRunDao.selectLatestRun((String) current.get("email")));
               state.put("batchId", batch.toString());
               if ("single-session-v1".equals(LabJson.text(state.get("mode")))) {
                 state.put("generatedPairs", n);
@@ -380,13 +380,13 @@ public class LabOwnerConversationService {
   }
 
   // 소유자의 대화 세션 목록을 조회한다.
-  public List<LabQueryResponse.Session> batches(Long user) {
-    records.requireUser(user);
+  public List<LabQueryResponse.Session> batches(String user) {
+    records.requireMember(user);
     return labSessionDao.selectAllOwnerSessions(user).stream().map(LabQueryResponse.Session::from).toList();
   }
 
   // 세션의 원문과 분석 초안을 조회한다.
-  public Map<String, Object> batch(Long user, Long batch) {
+  public Map<String, Object> batch(String user, Long batch) {
     Map<String, Object> row = records.requireBatch(user, batch);
     Map<String, Object> r = new LinkedHashMap<>(row);
     r.put("analysis", LabJson.parse(json, row.get("analysis")));
@@ -395,6 +395,6 @@ public class LabOwnerConversationService {
   }
 
   private void manualAllowed(Map<String, Object> row, boolean automatic) {
-    LabRunPolicy.checkManual(LabJson.parseMap(json, labRunDao.selectLatestRun(((Number) row.get("id")).longValue())), automatic);
+    LabRunPolicy.checkManual(LabJson.parseMap(json, labRunDao.selectLatestRun((String) row.get("email"))), automatic);
   }
 }

@@ -53,7 +53,7 @@
 - XML Mapper도 statement를 `insert` → `update` → `delete (논리 삭제 / 물리 삭제)` → `select` → `selectAll` 순서로 배치하고 구역 시작에 `<!-- insert -->`, `<!-- update -->`, `<!-- delete (논리 삭제 / 물리 삭제) -->`, `<!-- select -->`, `<!-- selectAll -->` 구분 주석을 사용한다. 논리 삭제 statement는 삭제 구역에 두되 SQL이 UPDATE라면 `<update>` 태그를 사용한다. 공통 `<sql>` 조각은 statement 구역 앞에 둔다.
 - 각 메소드 위에는 실제 SQL의 역할을 설명하는 한 줄 한국어 `//` 주석을 작성한다. 일반 조회와 잠금 조회, 전체 변경과 조건부 변경 등 중요한 차이를 명시한다.
 - 메소드 파라미터는 개수와 관계없이 줄바꿈 없이 한 줄에 작성한다.
-- 파라미터명은 대응하는 DB 컬럼명의 camelCase로 작성한다(`session_id` → `sessionId`, `owner_id` → `ownerId`, `profile_version` → `profileVersion`). 컬럼이 `id`라면 `id`를 사용하며, `session`, `actor`, `batch`처럼 실제 식별 대상이 불명확한 별칭은 피한다.
+- 파라미터명은 대응하는 DB 컬럼명의 camelCase로 작성한다(`session_id` → `sessionId`, `owner_email` → `ownerEmail`, `profile_version` → `profileVersion`). 컬럼이 `id`라면 `id`를 사용하며, `session`, `actor`, `batch`처럼 실제 식별 대상이 불명확한 별칭은 피한다.
 - 파라미터마다 `@Param`을 명시하고 Java 변수명·`@Param` 값·XML 바인딩 이름을 동일하게 유지한다. 컬럼에 직접 대응하지 않는 식별자·집계·계산용 인자는 `tableName`, `columnName`, `completedBlocks`처럼 목적이 드러나는 이름을 사용한다.
 - 같은 테이블·조건·값을 동일하게 갱신하는 SQL은 호출 목적만 다르다는 이유로 메소드를 나누지 않고 통합한다. 미사용 메소드, SQL에서 사용하지 않는 인자, 결과를 사용하지 않는 조회는 제거한다. 잠금·권한 범위·상태 전이 조건이 다른 SQL은 단순히 형태가 비슷하다는 이유로 합치지 않는다.
 - 동적 테이블·컬럼명이 필요한 경우 Service 또는 공통 검증 클래스에서 허용 목록과 컬럼명 형식을 검사한 후 DAO에 전달한다. 기존 SQL 주입 방지 검증을 제거하지 않는다.
@@ -76,7 +76,7 @@
 
 ## XML Mapper와 Controller 변환 규칙
 
-- Mapper는 DB SQL을 담는 XML을 의미하며 엔티티명 기준으로 `UsersMapper.xml`, `SessionMessagesMapper.xml`처럼 명명한다. DTO 변환을 위해 Java `mapper` 패키지나 변환용 `XxxMapper.java`를 만들지 않는다.
+- Mapper는 DB SQL을 담는 XML을 의미하며 엔티티명 기준으로 `MemberMapper.xml`, `SessionMessagesMapper.xml`처럼 명명한다. DTO 변환을 위해 Java `mapper` 패키지나 변환용 `XxxMapper.java`를 만들지 않는다.
 - Controller에서 Entity의 생성자·setter로 입력 필드를 명시적으로 설정하고 처리 결과로 응답 DTO를 구성한다. Lombok 생성자는 필드 변환을 자동 수행하지 않는다. 별도 변환 라이브러리는 요청 없이 추가하지 않는다.
 - 프로필처럼 여러 테이블이 비슷한 구조여도 XML을 테이블별로 분리하고 테이블명을 명시한다. DAO statement ID는 엔티티명을 포함해 중복을 피하며 동적 컬럼명을 사용하면 기존 검증을 유지한다.
 - 요청 DTO는 API 입력 필드와 입력 검증을, 응답 DTO는 외부에 공개할 필드만 정의한다. Entity는 DB 행 구조를 표현하며 클라이언트에 직접 반환하지 않는다. 순환 참조를 만들지 않도록 Entity와 DTO가 서로 변환 메소드를 호출하는 구조는 피한다.
@@ -101,10 +101,10 @@
 
 ```java
 // 필드
-private final LabUserService labUserService;
+private final LabMemberService labUserService;
 
 // 생성자
-public LabController(LabUserService labUserService) {
+public LabController(LabMemberService labUserService) {
   this.labUserService = labUserService;
 }
 ```

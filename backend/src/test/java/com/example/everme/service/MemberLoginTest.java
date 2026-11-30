@@ -25,7 +25,7 @@ class MemberLoginTest {
 
         Member stored = new Member();
         stored.setPassword(new BCryptPasswordEncoder().encode("password123"));
-        when(dao.selectById(request.getEmail())).thenReturn(stored);
+        when(dao.selectMemberByEmail(request.getEmail())).thenReturn(stored);
         assertEquals("success", service.login(request));
 
         request.setPassword("incorrect");

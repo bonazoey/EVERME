@@ -8,7 +8,7 @@
   // 선택한 사용자·대화·프로필과 비동기 작업 상태를 보관한다.
   const state = {
     catalog: null,
-    user: '',
+    memberEmail: '',
     batch: null,
     profile: null,
     domain: 'emotion',
@@ -133,24 +133,24 @@
   }
 
   // 선택한 사용자에 해당하는 API 경로를 만든다.
-  function userPath() {
-    return '/users/' + state.user;
+  function memberPath() {
+    return '/members/' + encodeURIComponent(state.memberEmail);
   }
 
   // 소유자 화면에서는 본인, 정보이용자 화면에서는 선택한 이용자를 반환한다.
-  function actorId() {
+  function viewerEmail() {
     if (owner) {
-      return state.user;
+      return state.memberEmail;
     }
     if ($('actor').value) {
       return $('actor').value;
     }
-    return state.user;
+    return state.memberEmail;
   }
 
   // 현재 정보이용자와 클론 사이의 대화 이력 조회 경로를 만든다.
   function historyPath() {
-    return userPath() + '/sessions/current?actorUserId=' + encodeURIComponent(actorId());
+    return memberPath() + '/sessions/current?viewerEmail=' + encodeURIComponent(viewerEmail());
   }
 
   // 공통 API 접두사·JSON 전송·오류 처리를 적용해 서버를 호출한다.
@@ -198,7 +198,7 @@
     // 미완료 파이프라인은 일시 정지·실패 상태여도 수동 변경을 잠근다.
     const running = ['running', 'stopping'].includes(state.run.status);
     const resumable = ['paused', 'failed'].includes(state.run.status);
-    const exists = Boolean(state.user);
+    const exists = Boolean(state.memberEmail);
     let unfinished = false;
     let locked = state.busy;
     let manualDisabled = true;
@@ -277,11 +277,11 @@
   }
 
   // 사용자 목록을 불러오고 저장된 선택 또는 새로 생성한 사용자를 선택한다.
-  async function loadUsers(selected) {
+  async function loadMembers(selected) {
     // 두 선택 상자에서 함께 사용하는 사용자 옵션과 선택 가능 여부다.
-    const users = await api('/users');
-    const options = users.map(user => `<option value="${esc(user.id)}">${esc(user.name)}</option>`).join('');
-    const available = users.some(user => String(user.id) === String(selected));
+    const users = await api('/members');
+    const options = users.map(user => `<option value="${esc(user.email)}">${esc(user.name)}</option>`).join('');
+    const available = users.some(user => String(user.email) === String(selected));
 
     $('user').innerHTML = '<option value="">사용자를 선택하세요</option>' + options;
     if (!owner) {
@@ -292,17 +292,17 @@
     }
     if (available) {
       $('user').value = selected;
-      await selectUser(selected);
+      await selectMember(selected);
     }
   }
 
   // 사용자를 바꾸고 해당 화면의 프로필·대화·실행 상태를 불러온다.
-  async function selectUser(id) {
+  async function selectMember(id) {
     // 정보이용자 화면에서 복구할 현재 대화 이력이다.
     let history;
 
     clearTimeout(state.timer);
-    state.user = id;
+    state.memberEmail = id;
     state.batch = null;
     state.profile = null;
     state.session = null;
@@ -325,7 +325,7 @@
 
     localStorage.setItem('everme-lab-user', id);
     if (owner) {
-      state.profile = await api(userPath() + '/profile');
+      state.profile = await api(memberPath() + '/profile');
       await loadBatches();
       await pollRun();
       renderElements();
@@ -355,7 +355,7 @@
   // 사용자 대화 목록을 갱신하고 기존 선택을 가능한 한 유지한다.
   async function loadBatches(preferred) {
     // 화면 종류에 따른 목록과 우선 선택할 배치 ID다.
-    const batches = await api(userPath() + '/batches');
+    const batches = await api(memberPath() + '/batches');
     let available = batches;
     let previous = preferred;
     let placeholder = '<option value="">대화 배치를 선택하세요</option>';
@@ -407,7 +407,7 @@
     // 조회가 끝나기 전에는 기존 선택 상태를 유지한다.
     let batch = null;
     if (id) {
-      batch = await api(userPath() + '/batches/' + id);
+      batch = await api(memberPath() + '/batches/' + id);
     }
     state.batch = batch;
     if (state.batch) {
@@ -619,7 +619,7 @@
 
   // 자동 실행의 저장 진행이 달라지면 프로필과 대화 목록을 다시 읽는다.
   async function refreshRunResults(run) {
-    state.profile = await api(userPath() + '/profile');
+    state.profile = await api(memberPath() + '/profile');
     await loadBatches(run.batchId);
     renderElements();
   }
@@ -643,7 +643,7 @@
   // 자동 실행 상태를 주기적으로 읽고 진행 중인 화면을 갱신한다.
   async function pollRun() {
     // 조회 도중 사용자 선택이 바뀌면 이전 사용자의 응답을 버린다.
-    const user = state.user;
+    const user = state.memberEmail;
     let run;
     let pipeline;
     let progressKey;
@@ -651,11 +651,11 @@
     if (!owner) {
       return;
     }
-    if (!state.user) {
+    if (!state.memberEmail) {
       return;
     }
-    run = await api(userPath() + '/runs/current');
-    if (user !== state.user) {
+    run = await api(memberPath() + '/runs/current');
+    if (user !== state.memberEmail) {
       return;
     }
     state.run = run;
@@ -689,9 +689,9 @@
   async function newSession() {
     const request = {
       batchId: valueOrDefault($('batch').value, null),
-      actorUserId: actorId()
+      viewerEmail: viewerEmail()
     };
-    state.session = await api(userPath() + '/sessions', 'POST', request);
+    state.session = await api(memberPath() + '/sessions', 'POST', request);
     renderHistory();
     notice('새 클론 대화를 시작했습니다.');
     controls();
@@ -868,7 +868,7 @@
       return;
     }
     await action('메시지를 보내고 AI의 답변을 기다리는 중…', async () => {
-      batch = await api(userPath() + '/messages', 'POST', request);
+      batch = await api(memberPath() + '/messages', 'POST', request);
       await loadBatches(batch.id);
       $('owner-message').value = '';
       $('conversation').scrollTop = $('conversation').scrollHeight;
@@ -888,18 +888,19 @@
   }
 
   // 이름과 인물 설정으로 테스트 사용자를 생성한다.
-  async function createUser() {
+  async function createMember() {
     $('create').disabled = true;
     $('create-notice').classList.remove('error');
     $('create-notice').textContent = '고정 인물과 140개 정답 요소를 만드는 중입니다…';
     await action('고정 가상 인물과 140개 정답 요소를 만드는 중…', async () => {
       try {
-        const user = await api('/users', 'POST', {
+        const user = await api('/members', 'POST', {
+          email: $('email').value,
           name: $('name').value,
           seed: $('seed').value
         });
         $('create-dialog').close();
-        await loadUsers(user.id);
+        await loadMembers(user.email);
         notice('가상 인물을 만들었습니다. 대화 주제를 입력하세요.' + metrics(user.metrics));
       } catch (error) {
         $('create-notice').textContent = error.message;
@@ -914,7 +915,7 @@
   // 새 주제로 테스트 대화 10쌍만 생성한다.
   async function generateDialogue() {
     await action('10쌍의 대화를 생성하는 중… 분석은 실행하지 않습니다.', async () => {
-      const batch = await api(userPath() + '/batches', 'POST', { topic: $('topic').value });
+      const batch = await api(memberPath() + '/batches', 'POST', { topic: $('topic').value });
       await loadBatches(batch.id);
       notice('10쌍을 생성했습니다. 분석 버튼으로 분석을 시작하세요.' + metrics(batch.metrics));
     });
@@ -923,7 +924,7 @@
   // 선택한 주제의 기존 대화에 10쌍을 추가한다.
   async function appendDialogue() {
     await action('같은 주제로 대화 10쌍을 이어서 생성하는 중…', async () => {
-      const batch = await api(userPath() + '/batches/' + state.batch.id + '/turns', 'POST');
+      const batch = await api(memberPath() + '/batches/' + state.batch.id + '/turns', 'POST');
       await loadBatches(batch.id);
       $('conversation').scrollTop = $('conversation').scrollHeight;
       notice(`‘${batch.topic}’ 주제로 10쌍을 추가했습니다. 총 ${batch.turns.length}쌍입니다. 다시 분석해 주세요. 기존 DB 저장값은 유지됩니다.` + metrics(batch.metrics));
@@ -933,7 +934,7 @@
   // 선택한 대화를 분석하되 프로필 저장은 따로 실행한다.
   async function analyzeDialogue() {
     await action('사용자 발언을 근거로 분석하는 중…', async () => {
-      const batch = await api(userPath() + '/batches/' + state.batch.id + '/analysis', 'POST');
+      const batch = await api(memberPath() + '/batches/' + state.batch.id + '/analysis', 'POST');
       await loadBatches(batch.id);
       notice('분석을 완료했습니다. 아직 프로필에는 반영하지 않았습니다.' + metrics(batch.analysis?.metrics));
     });
@@ -942,7 +943,7 @@
   // 분석 초안을 누적 프로필에 저장하고 비교 막대를 갱신한다.
   async function saveAnalysis() {
     await action('기존 데이터와 관찰값을 서버에서 계산·검증한 뒤 저장하는 중…', async () => {
-      state.profile = await api(userPath() + '/batches/' + state.batch.id + '/save', 'POST');
+      state.profile = await api(memberPath() + '/batches/' + state.batch.id + '/save', 'POST');
       await loadBatches(state.batch.id);
       renderElements();
       notice('프로필을 갱신하고 기억을 저장했습니다.' + metrics(state.profile.metrics));
@@ -952,7 +953,7 @@
   // 한 대화방에서 생성·분석·저장을 병행하는 1000쌍 테스트를 시작한다.
   async function startRun() {
     await action('1000쌍 자동 테스트를 시작하는 중…', async () => {
-      state.run = await api(userPath() + '/runs', 'POST', { topic: $('topic').value });
+      state.run = await api(memberPath() + '/runs', 'POST', { topic: $('topic').value });
       await pollRun();
       notice('한 대화에 이어서 생성하며 10쌍마다 분석·저장합니다.');
     });
@@ -961,7 +962,7 @@
   // 진행 중인 자동 실행에 현재 작업 후 중단을 요청한다.
   async function stopRun() {
     await action('중단을 요청하는 중…', async () => {
-      state.run = await api(userPath() + '/runs/current/stop', 'POST');
+      state.run = await api(memberPath() + '/runs/current/stop', 'POST');
       notice('현재 배치가 완료되면 중단합니다.');
     });
   }
@@ -969,7 +970,7 @@
   // 저장된 체크포인트부터 자동 실행을 재개한다.
   async function resumeRun() {
     await action('자동 테스트를 재개하는 중…', async () => {
-      state.run = await api(userPath() + '/runs/current/resume', 'POST');
+      state.run = await api(memberPath() + '/runs/current/resume', 'POST');
       await pollRun();
       notice('마지막 미완료 배치부터 이어갑니다.');
     });
@@ -978,12 +979,12 @@
   // 현재 실험 결과를 JSON 파일로 내려받는다.
   async function exportResults() {
     await action('결과를 내보내는 중…', async () => {
-      const result = await api(userPath() + '/export');
+      const result = await api(memberPath() + '/export');
       const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }));
       const link = document.createElement('a');
 
       link.href = url;
-      link.download = 'everme-lab-' + state.user + '.json';
+      link.download = 'everme-lab-' + state.memberEmail + '.json';
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       notice('실험 결과와 평가 지표를 내보냈습니다.');
@@ -994,10 +995,10 @@
   async function sendQuestion() {
     const question = $('question').value;
     await action('클론이 기억과 근거를 확인하고 있습니다…', async () => {
-      await api(userPath() + '/questions', 'POST', {
+      await api(memberPath() + '/questions', 'POST', {
         sessionId: state.session.sessionId,
         question,
-        actorUserId: actorId()
+        viewerEmail: viewerEmail()
       });
       state.session = await api(historyPath());
       $('question').value = '';
@@ -1008,7 +1009,7 @@
 
   // 사용자 선택 상자가 바뀌면 해당 사용자의 자료를 다시 읽는다.
   function handleUserChange() {
-    return action('사용자를 불러오는 중…', () => selectUser($('user').value));
+    return action('사용자를 불러오는 중…', () => selectMember($('user').value));
   }
 
   // 소유자 입력 폼의 기본 제출을 막고 직접 입력 메시지를 전송한다.
@@ -1060,7 +1061,7 @@
   // 사용자 생성 폼을 새 페이지 이동 없이 처리한다.
   function handleCreateSubmit(event) {
     event.preventDefault();
-    return createUser();
+    return createMember();
   }
 
   // 이전 답변의 출처 버튼을 누르면 해당 답변의 근거를 표시한다.
@@ -1080,7 +1081,7 @@
 
   // 정보이용자 선택이 바뀌면 해당 이용자의 이력을 불러온다.
   function handleActorChange() {
-    return action('정보이용자의 대화를 불러오는 중…', () => selectUser(state.user));
+    return action('정보이용자의 대화를 불러오는 중…', () => selectMember(state.memberEmail));
   }
 
   // 새 대화 버튼으로 클론 대화방을 생성한다.
@@ -1120,10 +1121,10 @@
       } else {
         $('model-info').textContent = `답변 ${config.answer}`;
       }
-      await loadUsers(localStorage.getItem('everme-lab-user'));
+      await loadMembers(localStorage.getItem('everme-lab-user'));
       if (!config.keyConfigured) {
         notice('OPENAI_API_KEY를 설정한 뒤 서버를 다시 시작해 주세요.', true);
-      } else if (!state.user) {
+      } else if (!state.memberEmail) {
         notice('새 가상 인물을 만들거나 기존 사용자를 선택하세요.');
       }
     });

@@ -29,14 +29,14 @@ public class LabRunService {
   private final LabAi ai;
   private final LabSessionDao labSessionDao;
   private final LabRunDao labRunDao;
-  private final LabUserService records;
+  private final LabMemberService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
   private final LabPipeline pipeline;
-  private final Set<Long> active = ConcurrentHashMap.newKeySet();
+  private final Set<String> active = ConcurrentHashMap.newKeySet();
   private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
-  public LabRunService(LabSessionDao labSessionDao, LabRunDao labRunDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabPipeline pipeline, LabAi ai) {
+  public LabRunService(LabSessionDao labSessionDao, LabRunDao labRunDao, LabMemberService records, ObjectMapper json, TransactionTemplate tx, LabPipeline pipeline, LabAi ai) {
     this.ai = ai;
     this.labSessionDao = labSessionDao;
     this.labRunDao = labRunDao;
@@ -49,16 +49,16 @@ public class LabRunService {
 
 
   // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
-  public Map<String, Object> start(Long ownerId, Sessions session) {
-    return start(ownerId, session.getTopic(), false);
+  public Map<String, Object> start(String ownerEmail, Sessions session) {
+    return start(ownerEmail, session.getTopic(), false);
   }
 
   // 서버 종료로 중단된 실행의 체크포인트를 복구해 재개 가능 상태로 바꾼다.
   public void recoverInterrupted() {
-    for (Long user : labRunDao.selectAllInterruptedUsers()) {
+    for (String user : labRunDao.selectAllInterruptedMembers()) {
       tx.executeWithoutResult(
           s -> {
-            Map<String, Object> row = records.lockUser(user);
+            Map<String, Object> row = records.lockMember(user);
             Map<String, Object> state = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
             if (LabRunPolicy.PIPELINE_MODE.equals(LabJson.text(state.get("mode")))
                 && state.containsKey("activeSince")) {
@@ -79,8 +79,8 @@ public class LabRunService {
   }
 
   // DB에 저장된 최신 실행 상태를 조회한다.
-  public Map<String, Object> state(Long user) {
-    records.requireUser(user);
+  public Map<String, Object> state(String user) {
+    records.requireMember(user);
     Map<String, Object> state = LabJson.parseMap(json, labRunDao.selectLatestRun(user));
     if (LabRunPolicy.PIPELINE_MODE.equals(LabJson.text(state.get("mode")))
         && state.containsKey("activeSince")) {
@@ -94,13 +94,13 @@ public class LabRunService {
   }
 
   // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
-  public synchronized Map<String, Object> start(Long user, String topic, boolean resume) {
+  public synchronized Map<String, Object> start(String user, String topic, boolean resume) {
     if (active.contains(user)) {
       throw LabException.conflict("이미 자동 실행 중입니다.");
     }
     tx.executeWithoutResult(
         s -> {
-          Map<String, Object> row = records.lockUser(user);
+          Map<String, Object> row = records.lockMember(user);
           if (row == null) {
             throw new LabException(404, "테스트 사용자를 찾을 수 없습니다.");
           }
@@ -161,10 +161,10 @@ public class LabRunService {
   }
 
   // 현재 진행 중인 작업을 보존하고 다음 작업 시작을 중단하도록 요청한다.
-  public Map<String, Object> stop(Long user) {
+  public Map<String, Object> stop(String user) {
     tx.executeWithoutResult(
         s -> {
-          Map<String, Object> row = records.lockUser(user);
+          Map<String, Object> row = records.lockMember(user);
           if (row == null) {
             throw new LabException(404, "사용자를 찾을 수 없습니다.");
           }
@@ -178,7 +178,7 @@ public class LabRunService {
   }
 
   // 생성·분석·저장 작업을 실행하고 종료 상태를 정리한다.
-  private void execute(Long user) {
+  private void execute(String user) {
     try {
       pipeline.execute(user);
     } finally {

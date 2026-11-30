@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
 public class ProfileInterests {
   private Long id;
 
-  private Long userId;
+  private String memberEmail;
 
   // 기술·디지털; 0~100 / NULL=미확인
   private BigDecimal technology;

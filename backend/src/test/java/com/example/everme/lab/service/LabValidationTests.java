@@ -57,7 +57,7 @@ class LabValidationTests {
     LabCloneTools tools = new LabCloneTools(null, catalog, new LabSchemas(), null);
     Object codes =
         LabJson.path(
-            readMap(tools.profile(1L).getToolDefinition().inputSchema()), "properties", "codes");
+            readMap(tools.profile("member@example.test").getToolDefinition().inputSchema()), "properties", "codes");
     assertEquals(1, LabJson.integer(LabJson.path(codes, "minItems")));
     assertEquals(20, LabJson.integer(LabJson.path(codes, "maxItems")));
     assertEquals(140, LabJson.list(LabJson.path(codes, "items", "enum")).size());

@@ -19,8 +19,8 @@ public class LabProfileController {
   }
 
   // 소유자 화면의 사용자 선택·자동 실행 상태 갱신 시 프로필을 조회한다.
-  @GetMapping("/users/{user}/profile")
-  public LabResponse profile(@PathVariable Long user) {
+  @GetMapping("/members/{user}/profile")
+  public LabResponse profile(@PathVariable String user) {
     return new LabResponse(profiles.snapshot(user));
   }
 }

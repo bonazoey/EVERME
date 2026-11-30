@@ -19,14 +19,14 @@ public class LabAnalysisController {
   }
 
   // 분석 버튼으로 대화 분석을 실행한다.
-  @PostMapping("/users/{user}/batches/{batch}/analysis")
-  public LabResponse analyze(@PathVariable Long user, @PathVariable Long batch) {
+  @PostMapping("/members/{user}/batches/{batch}/analysis")
+  public LabResponse analyze(@PathVariable String user, @PathVariable Long batch) {
     return new LabResponse(analysis.analyze(user, batch, false));
   }
 
   // 저장 버튼으로 분석 결과를 프로필에 반영한다.
-  @PostMapping("/users/{user}/batches/{batch}/save")
-  public LabResponse save(@PathVariable Long user, @PathVariable Long batch) {
+  @PostMapping("/members/{user}/batches/{batch}/save")
+  public LabResponse save(@PathVariable String user, @PathVariable Long batch) {
     return new LabResponse(analysis.save(user, batch, false));
   }
 }

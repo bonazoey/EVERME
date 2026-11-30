@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.lab.dao.LabContextDao">
+<mapper namespace="com.example.everme.dao.ContextDao">
   <insert id="insertContextMessages"><![CDATA[
     INSERT INTO clone_lab.context(conversation_id,content,type,timestamp,source_message_id,is_active)
     SELECT s.memory_key,v.content,v.type,v.received_at,m.id,false

@@ -15,7 +15,7 @@ public class Runs {
   private Long runId;
 
   // 프로필을 생성·갱신할 클론 소유자
-  private Long cloneOwnerId;
+  private String ownerEmail;
 
   // 실행 하나가 이어 쓰는 owner 세션. 재개 시 동일 실행·세션을 사용
   private Long sessionId;

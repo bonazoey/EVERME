@@ -19,10 +19,10 @@ class LabQueryResponseTests {
   // 기존 Map 응답과 DTO 응답의 날짜·숫자·필드명 계약을 비교한다.
   @Test
   void userRetainsDatabaseFieldsAndTimestamp() throws Exception {
-    Map<String, Object> row = Map.of("id", 1L, "name", "민서", "profile_version", 2L,
+    Map<String, Object> row = Map.of("email", "member@example.test", "name", "민서", "profile_version", 2L,
         "created_at", Timestamp.from(Instant.parse("2026-11-29T01:00:00Z")));
     assertEquals(json.readTree(json.writeValueAsString(row)),
-        json.readTree(json.writeValueAsString(LabQueryResponse.User.from(row))));
+        json.readTree(json.writeValueAsString(LabQueryResponse.Member.from(row))));
   }
 
   // 세션 정보가 별도 중첩 없이 펼쳐지고 분석 NULL과 원문이 보존되는지 확인한다.
@@ -30,8 +30,8 @@ class LabQueryResponseTests {
   void detailRetainsFlatResponseAndNullAnalysis() throws Exception {
     Map<String, Object> row = new LinkedHashMap<>();
     row.put("id", 2L);
-    row.put("user_id", 1L);
-    row.put("viewer_id", 1L);
+    row.put("member_email", "member@example.test");
+    row.put("viewer_email", "member@example.test");
     row.put("conversation_type", "owner");
     row.put("topic", "일상");
     row.put("turn_count", 1);

@@ -22,7 +22,7 @@ public class SessionMessages {
   // owner는 사용자 발언, viewer는 질문·응답 쌍을 임베딩. viewer 검색은 해당 대화방으로 제한. 미준비 시 NULL
   private String embedding;
 
-  // VectorStore 검색용 owner_id/viewer_id/session_id/message_id는 10진 ID 문자열, conversation_type은 owner/viewer. 서버가 sessions 기준으로 설정. 선택: synthetic·시각 의미·응답 부가 정보
+  // VectorStore 검색용 owner_email/viewer_email/session_id/message_id는 10진 ID 문자열, conversation_type은 owner/viewer. 서버가 sessions 기준으로 설정. 선택: synthetic·시각 의미·응답 부가 정보
   private String metadata;
 
   private String userText;

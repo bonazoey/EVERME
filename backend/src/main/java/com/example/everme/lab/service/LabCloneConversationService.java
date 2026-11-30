@@ -36,7 +36,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class LabCloneConversationService {
   private final LabSessionDao labSessionDao;
   private final LabMessageDao labMessageDao;
-  private final LabUserService records;
+  private final LabMemberService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
   private final LabContextService contexts;
@@ -47,7 +47,7 @@ public class LabCloneConversationService {
   private final LabMemoryService memory;
   private final LabCloneTools cloneTools;
 
-  public LabCloneConversationService(LabSessionDao labSessionDao, LabMessageDao labMessageDao, LabUserService records, ObjectMapper json, TransactionTemplate tx, LabContextService contexts, LabMessageWriter messages, LabAi ai, LabCatalog catalog, LabSchemas schemas, LabMemoryService memory, LabCloneTools cloneTools) {
+  public LabCloneConversationService(LabSessionDao labSessionDao, LabMessageDao labMessageDao, LabMemberService records, ObjectMapper json, TransactionTemplate tx, LabContextService contexts, LabMessageWriter messages, LabAi ai, LabCatalog catalog, LabSchemas schemas, LabMemoryService memory, LabCloneTools cloneTools) {
     this.labSessionDao = labSessionDao;
     this.labMessageDao = labMessageDao;
     this.records = records;
@@ -65,25 +65,25 @@ public class LabCloneConversationService {
   private static final Logger log = LoggerFactory.getLogger(LabCloneConversationService.class);
 
   // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
-  public Map<String, Object> start(Long ownerId, Sessions session, Long sourceSessionId) {
-    Long viewerId = session.getViewerId() == null ? ownerId : session.getViewerId();
-    return start(ownerId, viewerId, sourceSessionId);
+  public Map<String, Object> start(String ownerEmail, Sessions session, Long sourceSessionId) {
+    String viewerEmail = session.getViewerEmail() == null ? ownerEmail : session.getViewerEmail();
+    return start(ownerEmail, viewerEmail, sourceSessionId);
   }
 
   // 현재 문맥과 검색 도구를 이용해 대변인 답변을 생성하고 원문을 보존한다.
-  public Map<String, Object> answer(Long ownerId, Long viewerId, SessionMessages message) {
-    return answer(ownerId, viewerId == null ? ownerId : viewerId, message.getSessionId(), message.getUserText());
+  public Map<String, Object> answer(String ownerEmail, String viewerEmail, SessionMessages message) {
+    return answer(ownerEmail, viewerEmail == null ? ownerEmail : viewerEmail, message.getSessionId(), message.getUserText());
   }
 
   // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
-  public Map<String, Object> start(Long owner, Long batch) {
+  public Map<String, Object> start(String owner, Long batch) {
     return start(owner, owner, batch);
   }
 
   // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
-  public Map<String, Object> start(Long owner, Long actor, Long batch) {
-    records.requireUser(owner);
-    records.requireUser(actor);
+  public Map<String, Object> start(String owner, String actor, Long batch) {
+    records.requireMember(owner);
+    records.requireMember(actor);
     if (batch != null) records.requireBatch(owner, batch);
     Long session = records.nextId("sessions", "session_id");
     Map<String, Object> details = LabJson.object();
@@ -91,28 +91,28 @@ public class LabCloneConversationService {
     if (batch != null) details.put("batchId", batch.toString());
     tx.executeWithoutResult(
         status -> {
-          records.lockUser(owner);
+          records.lockMember(owner);
           labSessionDao.insertViewerSession(session, owner, actor, LabJson.write(json, details));
         });
     return history(owner, actor);
   }
 
   // 선택한 소유자·정보이용자의 현재 대화 이력을 조회한다.
-  public Map<String, Object> history(Long owner) {
+  public Map<String, Object> history(String owner) {
     return history(owner, owner);
   }
 
   // 선택한 소유자·정보이용자의 현재 대화 이력을 조회한다.
-  public Map<String, Object> history(Long owner, Long actor) {
-    records.requireUser(owner);
-    records.requireUser(actor);
+  public Map<String, Object> history(String owner, String actor) {
+    records.requireMember(owner);
+    records.requireMember(actor);
     Map<String, Object> selected = labSessionDao.selectCurrentViewerSession(owner, actor);
     Map<String, Object> result = LabJson.object();
     if (selected == null) return result;
     Long session = (Long) selected.get("session_id");
     Map<String, Object> details = LabJson.parseMap(json, selected.get("analysis"));
     result.put("sessionId", session.toString());
-    result.put("actorUserId", actor.toString());
+    result.put("viewerEmail", actor.toString());
     result.put("version", LabJson.longValue(details.get("version")));
     result.put("batchId", details.get("batchId"));
     List<Object> messages = LabJson.childList(result, "messages");
@@ -127,15 +127,15 @@ public class LabCloneConversationService {
   }
 
   // 현재 문맥과 검색 도구를 이용해 대변인 답변을 생성하고 원문을 보존한다.
-  public Map<String, Object> answer(Long user, Long sessionId, String question) {
+  public Map<String, Object> answer(String user, Long sessionId, String question) {
     return answer(user, user, sessionId, question);
   }
 
   // 현재 문맥과 검색 도구를 이용해 대변인 답변을 생성하고 원문을 보존한다.
-  public Map<String, Object> answer(Long user, Long actor, Long sessionId, String question) {
+  public Map<String, Object> answer(String user, String actor, Long sessionId, String question) {
     Instant receivedAt = Instant.now();
     LabValidation.text(question, 4000, "질문");
-    Map<String, Object> row = records.requireUser(user);
+    Map<String, Object> row = records.requireMember(user);
     Map<String, Object> context = history(user, actor);
     if (!sessionId.toString().equals(LabJson.text(context.get("sessionId"))))
       throw LabException.conflict("대화가 변경되었습니다. 현재 대화를 다시 불러오세요.");
@@ -343,7 +343,7 @@ public class LabCloneConversationService {
     float[] vector = prepared;
     tx.executeWithoutResult(
         transaction -> {
-          records.lockUser(user);
+          records.lockMember(user);
           Map<String, Object> now = history(user, actor);
           if (!sessionId.toString().equals(LabJson.text(now.get("sessionId")))
               || LabJson.longValue(now.get("version")) != version)

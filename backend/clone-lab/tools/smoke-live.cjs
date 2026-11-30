@@ -6,9 +6,9 @@ async function api(route,body){const r=await fetch(base+'/api/lab'+route,{method
  const report={startedAt:new Date().toISOString(),checks:[]};
  const record=(name,data)=>{report.checks.push({name,...data});console.log(name+': '+JSON.stringify(data));};
  record('models',{accessible:await api('/models/check',{})});
- const u=await api('/users',{name:'실제 연결 확인 · 민서',seed:'가상의 34세 제품 디자이너. 조용한 소규모 모임과 자전거 여행을 좋아한다. 여행 전 예산과 안전을 확인하며 주 3회 자전거를 타고, 가족과의 약속을 지키는 것을 중요하게 생각한다. 경주 자전거 여행 경험이 있다.'});
- report.userId=u.id;record('persona',{id:u.id,metrics:u.metrics});
- const prefix='/users/'+u.id;
+ const u=await api('/members',{email:'smoke-'+Date.now()+'@example.test',name:'실제 연결 확인 · 민서',seed:'가상의 34세 제품 디자이너. 조용한 소규모 모임과 자전거 여행을 좋아한다. 여행 전 예산과 안전을 확인하며 주 3회 자전거를 타고, 가족과의 약속을 지키는 것을 중요하게 생각한다. 경주 자전거 여행 경험이 있다.'});
+ report.userId=u.email;record('persona',{id:u.email,metrics:u.metrics});
+ const prefix='/members/'+u.email;
  const b=await api(prefix+'/batches',{topic:'지난 경주 자전거 여행의 경험과 다음 주말 자전거 여행 계획, 예산·안전·동행자와의 대화'});record('generation',{batchId:b.id,pairs:b.turns.length,metrics:b.metrics});
  const before=await api(prefix+'/profile');if(before.version!==0)throw Error('Generation changed profile');
  const a=await api(prefix+'/batches/'+b.id+'/analysis',{});record('analysis',{observations:a.analysis.observations.length,memories:a.analysis.memories.length,metrics:a.analysis.metrics});

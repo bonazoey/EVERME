@@ -11,7 +11,12 @@ import jakarta.validation.constraints.Size;
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-public class UserRequest {
+public class MemberRequest {
+
+  @jakarta.validation.constraints.Email
+  @NotBlank
+  @Size(max = 254)
+  private String email;
 
   private @NotBlank @Size(max = 80) String name;
   private @NotBlank @Size(max = 3000) String seed;

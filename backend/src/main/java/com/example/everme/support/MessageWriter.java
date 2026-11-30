@@ -1,0 +1,84 @@
+package com.example.everme.support;
+
+import com.example.everme.common.ApiException;
+import com.example.everme.common.JsonUtils;
+import com.example.everme.common.Vectors;
+import com.example.everme.dao.SessionDao;
+import com.example.everme.dao.MessageDao;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
+import java.util.Map;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+
+// 사용자·정보이용자 원문의 공통 저장 형식을 구성하는 내부 협력 객체다.
+@Component
+@Profile("!clone-lab")
+public class MessageWriter {
+  private final SessionDao sessionDao;
+  private final MessageDao messageDao;
+  private final ObjectMapper json;
+
+  public MessageWriter(SessionDao sessionDao, MessageDao messageDao, ObjectMapper json) {
+    this.sessionDao = sessionDao;
+    this.messageDao = messageDao;
+    this.json = json;
+  }
+
+  public static String content(String user, String assistant) {
+    return "USER: " + user + "\nASSISTANT: " + assistant;
+  }
+
+  public Map<String, Object> metadata(String owner, String actor, Long session, String type) {
+    Map<String, Object> meta = JsonUtils.object();
+    meta.put("owner_email", owner.toString());
+    meta.put("viewer_email", actor.toString());
+    meta.put("session_id", session.toString());
+    meta.put("conversation_type", type);
+    return meta;
+  }
+
+  // 세션 참여자와 종류를 확인하고 수신 시각·원문·임베딩을 기록한다.
+  public void turn(
+      Long id,
+      String owner,
+      String actor,
+      Long session,
+      String type,
+      int ordinal,
+      String user,
+      String assistant,
+      float[] vector,
+      Instant received,
+      Instant answered,
+      boolean synthetic,
+      Object response) {
+    Map<String, Object> selected = sessionDao.selectSessionForUpdate(session);
+    if (selected == null
+        || !owner.equals((String) selected.get("owner_email"))
+        || !actor.equals((String) selected.get("viewer_email"))
+        || !type.equals(selected.get("conversation_type").toString())) {
+      throw ApiException.conflict("대화방의 소유자·참여자·종류가 일치하지 않습니다.");
+    }
+    Map<String, Object> meta = metadata(owner, actor, session, type);
+    meta.put("message_id", id.toString());
+    meta.put("ordinal", ordinal);
+    meta.put("user_text", user);
+    meta.put("assistant_text", assistant);
+    meta.put("user_received_at", received.toString());
+    meta.put("assistant_received_at", answered.toString());
+    meta.put("synthetic", synthetic);
+    if (synthetic) {
+      meta.put("time_semantics", "generation_request_response_shared_by_pairs");
+    }
+    if (response != null) {
+      meta.put("response", response);
+    }
+    messageDao.insertSessionMessage(
+            id,
+            content(user, assistant),
+            vector == null ? null : Vectors.format(vector),
+            JsonUtils.write(json, meta),
+            "owner".equals(type) ? "pending" : "saved");
+  }
+}

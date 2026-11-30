@@ -74,10 +74,10 @@
         "y": -33.96865506258308
       },
       {
-        "name": "users",
-        "schemaName": "clone_lab",
-        "x": 6.603120685646786,
-        "y": 516.4725916804209
+        "name": "member",
+        "schemaName": "public",
+        "x": 15.775324183096572,
+        "y": 436.21546071067945
       },
       {
         "name": "session_messages",
@@ -97,13 +97,13 @@
     "referencePaths": [
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "sessions",
         "secondSchemaName": "clone_lab",
@@ -112,13 +112,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "vector_store",
         "secondSchemaName": "clone_lab",
@@ -142,13 +142,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_emotion",
         "secondSchemaName": "clone_lab",
@@ -157,13 +157,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_values",
         "secondSchemaName": "clone_lab",
@@ -172,13 +172,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_interests",
         "secondSchemaName": "clone_lab",
@@ -187,13 +187,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_decision",
         "secondSchemaName": "clone_lab",
@@ -202,13 +202,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_habits",
         "secondSchemaName": "clone_lab",
@@ -217,13 +217,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_relations",
         "secondSchemaName": "clone_lab",
@@ -232,13 +232,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_expression",
         "secondSchemaName": "clone_lab",
@@ -247,13 +247,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "clone_owner_id"
+          "owner_email"
         ],
         "secondTableName": "sessions",
         "secondSchemaName": "clone_lab",
@@ -262,13 +262,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "actor_user_id"
+          "viewer_email"
         ],
         "secondTableName": "sessions",
         "secondSchemaName": "clone_lab",
@@ -292,13 +292,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "lab_users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "clone_owner_id"
+          "owner_email"
         ],
         "secondTableName": "runs",
         "secondSchemaName": "clone_lab",
@@ -322,13 +322,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "clone_owner_id"
+          "owner_email"
         ],
         "secondTableName": "sessions",
         "secondSchemaName": "clone_lab",
@@ -337,13 +337,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "actor_user_id"
+          "viewer_email"
         ],
         "secondTableName": "sessions",
         "secondSchemaName": "clone_lab",
@@ -352,13 +352,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "clone_owner_id"
+          "owner_email"
         ],
         "secondTableName": "runs",
         "secondSchemaName": "clone_lab",
@@ -367,13 +367,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_emotion",
         "secondSchemaName": "clone_lab",
@@ -382,13 +382,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_values",
         "secondSchemaName": "clone_lab",
@@ -397,13 +397,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_interests",
         "secondSchemaName": "clone_lab",
@@ -412,13 +412,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_decision",
         "secondSchemaName": "clone_lab",
@@ -427,13 +427,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_habits",
         "secondSchemaName": "clone_lab",
@@ -442,13 +442,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_relations",
         "secondSchemaName": "clone_lab",
@@ -457,13 +457,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "user_id"
+          "member_email"
         ],
         "secondTableName": "profile_expression",
         "secondSchemaName": "clone_lab",
@@ -472,13 +472,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "owner_id"
+          "owner_email"
         ],
         "secondTableName": "sessions",
         "secondSchemaName": "clone_lab",
@@ -487,13 +487,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "viewer_id"
+          "viewer_email"
         ],
         "secondTableName": "sessions",
         "secondSchemaName": "clone_lab",
@@ -517,13 +517,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "owner_id"
+          "owner_email"
         ],
         "secondTableName": "session_messages",
         "secondSchemaName": "clone_lab",
@@ -532,13 +532,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "viewer_id"
+          "viewer_email"
         ],
         "secondTableName": "session_messages",
         "secondSchemaName": "clone_lab",
@@ -607,13 +607,13 @@
       },
       {
         "firstFieldNames": [
-          "id"
+          "email"
         ],
-        "firstTableName": "users",
-        "firstSchemaName": "clone_lab",
+        "firstTableName": "member",
+        "firstSchemaName": "public",
         "firstRelation": "1",
         "secondFieldNames": [
-          "owner_id"
+          "owner_email"
         ],
         "secondTableName": "vector_store",
         "secondSchemaName": "clone_lab",

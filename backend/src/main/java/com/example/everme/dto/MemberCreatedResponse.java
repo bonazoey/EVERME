@@ -1,4 +1,4 @@
-package com.example.everme.lab.dto;
+package com.example.everme.dto;
 
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -10,9 +10,9 @@ import java.util.Map;
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-public class UserCreatedResponse {
+public class MemberCreatedResponse {
 
-  private String id;
+  private String email;
   private String name;
   private Map<String, Object> metrics;
 

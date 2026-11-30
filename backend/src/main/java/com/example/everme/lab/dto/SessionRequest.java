@@ -11,6 +11,6 @@ import lombok.AllArgsConstructor;
 public class SessionRequest {
 
   private Long batchId;
-  private Long actorUserId;
+  private String viewerEmail;
 
 }
