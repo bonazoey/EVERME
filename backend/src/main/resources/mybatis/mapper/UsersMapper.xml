@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.everme.lab.dao.LabUserDao">
+  <select id="selectAllUsers" resultType="map"><![CDATA[
+    SELECT id,name,profile_version,created_at FROM clone_lab.users ORDER BY created_at DESC
+  ]]></select>
+
+  <select id="selectUser" resultType="map"><![CDATA[
+    SELECT id,name,persona::text,profile_version FROM clone_lab.users WHERE id=#{id}
+  ]]></select>
+
+  <select id="selectUserForUpdate" resultType="map"><![CDATA[
+    SELECT id,name,persona::text,profile_version FROM clone_lab.users WHERE id=#{id} FOR UPDATE
+  ]]></select>
+
+  <insert id="insertUser"><![CDATA[
+    INSERT INTO clone_lab.users(id,name,persona) VALUES(#{id},#{name},CAST(#{persona} AS jsonb))
+  ]]></insert>
+
+  <update id="updateProfileVersion"><![CDATA[
+    UPDATE clone_lab.users SET profile_version=profile_version+1
+    WHERE id=#{id} AND profile_version=#{profileVersion}
+  ]]></update>
+
+  <select id="selectNextSerialValue" resultType="long"><![CDATA[
+    SELECT nextval(pg_get_serial_sequence('clone_lab.' || #{tableName}, #{columnName}))
+  ]]></select>
+</mapper>
