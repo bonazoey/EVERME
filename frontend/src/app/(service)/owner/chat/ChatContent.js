@@ -72,6 +72,7 @@ export default function ChatContent({
   const [sentTurns, setSentTurns] = useState([]);
   const [deletedMessages, setDeletedMessages] = useState([]);
   const [answerFeedback, setAnswerFeedback] = useState({});
+  const [evidenceOpen, setEvidenceOpen] = useState(false);
   const empty = !message && (conversationId ? !conversation : initialEmpty);
   const messageListRef = useRef(null);
   const [showJump, setShowJump] = useState(false);
@@ -128,11 +129,12 @@ export default function ChatContent({
     }
   }
   const questionSets = viewer ? viewerQuestionSets : topicSets;
+  const showEvidence = viewer && !empty && evidenceOpen;
   return (
-    <>
+    <div className="flex h-full min-h-0">
       <div
         data-chat-scroll={empty ? "" : undefined}
-        className={`flex h-full min-h-0 flex-col ${empty ? "overflow-y-auto overscroll-contain" : ""}`}
+        className={`flex h-full min-h-0 min-w-0 flex-1 flex-col ${empty ? "overflow-y-auto overscroll-contain" : ""}`}
       >
         {viewer && (
           <header className="shrink-0 p-[22px_28px] [border-bottom:1px_solid_var(--line)] [&_h2]:mb-3 [&_p]:text-[14px] [&_p]:mb-0 [&_h2_.ui-badge]:ml-3 [&_h2_.ui-badge]:[vertical-align:middle] [@media(max-width:_760px)]:p-5 [@media(max-width:_760px)]:[&_h2]:text-[18px]">
@@ -272,7 +274,9 @@ export default function ChatContent({
                           <button
                             type="button"
                             className="block text-[12px] text-muted hover:text-green"
-                            onClick={() => setModal("evidence")}
+                            aria-expanded={evidenceOpen}
+                            aria-controls="answer-evidence"
+                            onClick={() => setEvidenceOpen((open) => !open)}
                           >
                             응답 근거 보기 →
                           </button>
@@ -406,41 +410,179 @@ export default function ChatContent({
           </form>
         </Modal>
       )}
-      {modal === "evidence" && (
-        <Modal title="응답의 근거" onClose={closeModal} drawer>
-          <Badge>{level}</Badge>
-          <p className="ui-muted text-muted">
+      {showEvidence && (
+        <EvidencePanel level={level} onClose={() => setEvidenceOpen(false)} />
+      )}
+    </div>
+  );
+}
+
+const evidence = {
+  reliability: 72,
+  breakdown: [
+    { label: "기록된 사실", value: 58, color: "var(--green)" },
+    { label: "AI 추론", value: 14, color: "#7FA88D" },
+    { label: "불확실", value: 28, color: "var(--line)" },
+  ],
+  reasons: [
+    "국수를 좋아한다는 본인 발언이 직접 기록되어 있어요.",
+    "가족과의 식사 시간을 소중히 여긴다는 대화를 함께 참고했어요.",
+    "“담백해서 자주 먹는다”는 표현에서 담백한 음식 선호를 추론했어요.",
+  ],
+  uncertainty: "최근의 음식 선호를 직접 확인한 기록이 부족해요.",
+  sources: [
+    {
+      date: "11월 20일",
+      title: "좋아하는 음식 이야기",
+      quote: "나는 국수가 좋아. 담백해서 자주 먹어.",
+      match: 91,
+    },
+    {
+      date: "11월 14일",
+      title: "가족 저녁 식사",
+      quote: "가족이랑 둘러앉아 밥 먹는 시간이 제일 좋아.",
+      match: 64,
+    },
+  ],
+};
+
+function ReliabilityDonut({ value, segments }) {
+  const radius = 52;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+  return (
+    <div className="relative mx-auto size-40">
+      <svg viewBox="0 0 128 128" className="size-full -rotate-90" aria-hidden="true">
+        {segments.map((segment) => {
+          const length = (segment.value / 100) * circumference;
+          const circle = (
+            <circle
+              key={segment.label}
+              cx="64"
+              cy="64"
+              r={radius}
+              fill="none"
+              stroke={segment.color}
+              strokeWidth="14"
+              strokeDasharray={`${length} ${circumference - length}`}
+              strokeDashoffset={-offset}
+            />
+          );
+          offset += length;
+          return circle;
+        })}
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <strong className="text-[30px] leading-none text-ink">{value}%</strong>
+        <span className="mt-1 text-[12px] text-muted">응답 신뢰도</span>
+      </div>
+    </div>
+  );
+}
+
+function EvidencePanel({ level, onClose }) {
+  return (
+    <aside
+      id="answer-evidence"
+      aria-label="응답 근거"
+      className="flex h-full w-[300px] shrink-0 flex-col overflow-y-auto overscroll-contain bg-white [border-left:1px_solid_var(--line)] [@media(max-width:_1100px)]:fixed [@media(max-width:_1100px)]:inset-y-0 [@media(max-width:_1100px)]:right-0 [@media(max-width:_1100px)]:z-50 [@media(max-width:_1100px)]:w-[300px] [@media(max-width:_1100px)]:max-w-full [@media(max-width:_1100px)]:shadow-[0_20px_70px_#17212b30]"
+    >
+      <header className="flex items-center justify-between gap-3 p-[22px_24px] [border-bottom:1px_solid_var(--line)]">
+        <h2 className="m-0 text-[18px]">응답 근거</h2>
+        <button
+          type="button"
+          className="inline-flex size-9 items-center justify-center rounded-lg text-[22px] leading-none text-muted hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green"
+          onClick={onClose}
+          aria-label="응답 근거 닫기"
+        >
+          ×
+        </button>
+      </header>
+      <div className="space-y-7 p-6">
+        <section aria-labelledby="evidence-reliability">
+          <h3 id="evidence-reliability" className="mb-4 text-[14px] font-bold text-green">
+            신뢰성
+          </h3>
+          <ReliabilityDonut
+            value={evidence.reliability}
+            segments={evidence.breakdown}
+          />
+          <ul className="mt-5 space-y-2 text-[13px]">
+            {evidence.breakdown.map((item) => (
+              <li key={item.label} className="flex items-center gap-2">
+                <span
+                  className="size-3 shrink-0 rounded-full [border:1px_solid_var(--line)]"
+                  style={{ background: item.color }}
+                  aria-hidden="true"
+                />
+                <span className="flex-1 text-ink">{item.label}</span>
+                <span className="font-semibold text-muted">{item.value}%</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section aria-labelledby="evidence-reasons">
+          <h3 id="evidence-reasons" className="mb-3 text-[14px] font-bold text-green">
+            추론 근거
+          </h3>
+          <ol className="space-y-3 text-[13px] leading-[1.7]">
+            {evidence.reasons.map((reason, index) => (
+              <li key={reason} className="flex gap-2">
+                <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-green-light text-[11px] font-bold text-green">
+                  {index + 1}
+                </span>
+                <span>{reason}</span>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-3 rounded-lg bg-surface p-3 text-[12px] leading-[1.7] text-muted">
+            불확실성 · {evidence.uncertainty}
+          </p>
+        </section>
+
+        <section aria-labelledby="evidence-sources">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h3 id="evidence-sources" className="m-0 text-[14px] font-bold text-green">
+              출처
+            </h3>
+            <Badge>{level}</Badge>
+          </div>
+          <p className="mb-3 text-[12px] text-muted">
             허용된 {level.split(" ")[0]} 이하의 원본만 표시해요.
           </p>
-          {[
-            [
-              "기록된 사실",
-              "국수를 좋아하고 가족과의 식사 시간을 소중히 여긴다고 기록되어 있어요.",
-            ],
-            [
-              "AI 추론",
-              "담백한 음식을 선호할 가능성이 있어요. 현재의 생각으로 확정할 수는 없어요.",
-            ],
-            [
-              "판단 근거",
-              "음식 선호와 가족에 관한 대화 기록을 함께 참고했어요.",
-            ],
-            ["불확실성", "최근의 음식 선호를 직접 확인한 기록이 부족해요."],
-            [
-              "원본 출처 · L1 일반",
-              "11월 20일 · 좋아하는 음식 이야기\n“나는 국수가 좋아. 담백해서 자주 먹어.”",
-            ],
-          ].map(([t, d]) => (
-            <section
-              className="[border-bottom:1px_solid_var(--line)] p-[8px_0_16px] whitespace-pre-line [&_p]:text-[14px] [&_p]:text-muted"
-              key={t}
-            >
-              <h3>{t}</h3>
-              <p>{d}</p>
-            </section>
-          ))}
-        </Modal>
-      )}
-    </>
+          <ul className="space-y-3">
+            {evidence.sources.map((source) => (
+              <li
+                key={source.title}
+                className="rounded-xl border border-line p-3 text-[13px]"
+              >
+                <div className="flex items-center justify-between gap-2 text-[12px] text-muted">
+                  <span>{source.date}</span>
+                  <span className="font-semibold text-green">
+                    관련도 {source.match}%
+                  </span>
+                </div>
+                <p className="mt-1 mb-1 font-semibold">{source.title}</p>
+                <p className="m-0 text-muted">“{source.quote}”</p>
+                <div
+                  className="mt-2 h-1.5 overflow-hidden rounded-full bg-line"
+                  role="meter"
+                  aria-label={`${source.title} 관련도`}
+                  aria-valuenow={source.match}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <div
+                    className="h-full rounded-full bg-green"
+                    style={{ width: `${source.match}%` }}
+                  />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+    </aside>
   );
 }
