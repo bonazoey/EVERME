@@ -49,7 +49,7 @@ public class ProfileController {
     if (token == null || !token.startsWith("Bearer ")) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다.");
     String email;
     try {
-      email = jwtService.getEmail(token.substring(7));
+      email = jwtService.getEmail(token);
     } catch (JwtException | IllegalArgumentException failure) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "인증 정보를 확인해 주세요.");
     }
@@ -69,7 +69,7 @@ public class ProfileController {
   @GetMapping(value = "/getDashboard", produces = "application/json")
   public ResponseEntity<Map<String, Object>> getAnalysisProfile(@RequestHeader(value = "Authorization") String token) {
     // 토큰 잘라내기
-    String email = jwtService.getEmail(token.substring(7));
+    String email = jwtService.getEmail(token);
     Map<String, Object> result = profileService.getCloneAssessment(email);
 
     Map<String, Object> assessmentData = null;

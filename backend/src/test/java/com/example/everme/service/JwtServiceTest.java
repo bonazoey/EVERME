@@ -24,7 +24,7 @@ class JwtServiceTest {
     @Test
     void acceptsValidMemberToken() {
         Member member = new Member(); member.setEmail("member@example.com");
-        assertEquals("member@example.com", service.getEmail(service.createToken(member)));
+        assertEquals("member@example.com", service.getEmail("Bearer " + service.createToken(member)));
     }
 
     @Test
