@@ -1,5 +1,7 @@
 package com.example.everme.entity;
 
+import lombok.ToString;
+
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -17,7 +19,7 @@ public class Member {
     // 사용자 아이디
     private String email;
     // 사용자 비밀번호
-    @lombok.ToString.Exclude
+    @ToString.Exclude
     private String password;
     // 생년월일
     private LocalDate birthDate;

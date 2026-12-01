@@ -1,18 +1,49 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.dao.ProfileDao">
+  <resultMap id="profileDecisionResult" type="com.example.everme.entity.ProfileDecision">
+    <id column="id" property="id" />
+    <result column="member_email" property="memberEmail" />
+    <result column="research_depth" property="researchDepth" />
+    <result column="source_verification" property="sourceVerification" />
+    <result column="alternative_breadth" property="alternativeBreadth" />
+    <result column="quantitative_reasoning" property="quantitativeReasoning" />
+    <result column="intuition" property="intuition" />
+    <result column="consultation" property="consultation" />
+    <result column="deliberation_time" property="deliberationTime" />
+    <result column="risk_taking" property="riskTaking" />
+    <result column="loss_aversion" property="lossAversion" />
+    <result column="long_term" property="longTerm" />
+    <result column="reversibility" property="reversibility" />
+    <result column="small_experiments" property="smallExperiments" />
+    <result column="explicit_criteria" property="explicitCriteria" />
+    <result column="context_adaptation" property="contextAdaptation" />
+    <result column="belief_revision" property="beliefRevision" />
+    <result column="satisficing" property="satisficing" />
+    <result column="default_retention" property="defaultRetention" />
+    <result column="opportunity_cost" property="opportunityCost" />
+    <result column="tradeoffs" property="tradeoffs" />
+    <result column="contingency" property="contingency" />
+    <result column="metadata" property="metadata" typeHandler="com.example.everme.common.JsonbTypeHandler" />
+  </resultMap>
+
+  <!-- insert -->
   <insert id="insertProfileDecisionRow">
-    INSERT INTO public.profile_decision(member_email) VALUES(#{memberEmail}) ON CONFLICT(member_email) DO NOTHING
+    INSERT INTO public.profile_decision(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
   </insert>
 
-  <select id="selectProfileDecisionRow" resultType="string">
-    SELECT (to_jsonb(p)-'member_email'-'id')::text FROM public.profile_decision p WHERE member_email=#{memberEmail}
-  </select>
-
+  <!-- update -->
   <update id="updateProfileDecisionRow">
     UPDATE public.profile_decision SET
     <foreach collection="scores" index="column" item="score" separator=",">
       ${column}=#{score}
-    </foreach>, metadata=CAST(#{metadata} AS jsonb) WHERE member_email=#{memberEmail}
+    </foreach>, metadata=#{metadata,jdbcType=OTHER,typeHandler=com.example.everme.common.JsonbTypeHandler} WHERE member_email=#{email}
   </update>
+
+  <!-- select -->
+  <select id="selectProfileDecisionRow" resultMap="profileDecisionResult">
+    SELECT id, member_email, research_depth, source_verification, alternative_breadth, quantitative_reasoning, intuition, consultation, deliberation_time, risk_taking, loss_aversion, long_term, reversibility, small_experiments, explicit_criteria, context_adaptation, belief_revision, satisficing, default_retention, opportunity_cost, tradeoffs, contingency, metadata
+    FROM public.profile_decision
+    WHERE member_email=#{email}
+  </select>
 </mapper>

@@ -1,8 +1,10 @@
 package com.example.everme.dto;
 
+import java.util.UUID;
+
 import lombok.Data;
 
 @Data
 public class MembershipRequest {
-    private java.util.UUID groupId;
+    private UUID groupId;
 }

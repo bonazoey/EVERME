@@ -53,6 +53,11 @@ public class MessageWriter {
       Instant answered,
       boolean synthetic,
       Object response) {
+    turn(id, owner, actor, session, type, ordinal, user, assistant, vector, received, answered, synthetic, response, Map.of());
+  }
+
+  // 공개 등급을 원문과 같은 INSERT에 저장한다. 미판정 신규 자료는 L4로 제한한다.
+  public void turn(Long id, String owner, String actor, Long session, String type, int ordinal, String user, String assistant, float[] vector, Instant received, Instant answered, boolean synthetic, Object response, Map<String, Object> classification) {
     Map<String, Object> selected = sessionDao.selectSessionForUpdate(session);
     if (selected == null
         || !owner.equals((String) selected.get("owner_email"))
@@ -68,6 +73,15 @@ public class MessageWriter {
     meta.put("user_received_at", received.toString());
     meta.put("assistant_received_at", answered.toString());
     meta.put("synthetic", synthetic);
+    if (classification != null && !classification.isEmpty()) {
+      String level = JsonUtils.text(classification.get("level"));
+      if (!java.util.List.of("L1", "L2", "L3", "L4").contains(level)) throw ApiException.invalid("공개 등급을 확인해 주세요.");
+      meta.put("classification", classification);
+      meta.put("access_level", Integer.parseInt(level.substring(1)));
+    } else {
+      meta.put("access_level", 4);
+      meta.put("classification", Map.of("level", "L4", "reason", "등급 미판정 자료", "source", "unclassified"));
+    }
     if (synthetic) {
       meta.put("time_semantics", "generation_request_response_shared_by_pairs");
     }

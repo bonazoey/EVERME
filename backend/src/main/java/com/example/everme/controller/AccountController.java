@@ -1,58 +1,52 @@
 package com.example.everme.controller;
 
+import jakarta.validation.Valid;
+
 import com.example.everme.dto.*;
+import com.example.everme.common.ApiMemberContext;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 import com.example.everme.entity.Member;
-import com.example.everme.service.JwtService;
 import com.example.everme.service.MemberService;
-import io.jsonwebtoken.JwtException;
 import java.util.Map;
 import java.util.HashMap;
 
-/** Account 기능별 엔드포인트 골격. 업무 로직과 계층 주입은 후속 구현한다. */
 @RestController
 @RequestMapping(value = "/api/me", produces = "application/json")
 public class AccountController {
 
-    private final JwtService jwtService;
+    private final ApiMemberContext apiMemberContext;
     private final MemberService memberService;
 
-    public AccountController(JwtService jwtService, MemberService memberService) {
-        this.jwtService = jwtService;
+    public AccountController(ApiMemberContext apiMemberContext, MemberService memberService) {
+        this.apiMemberContext = apiMemberContext;
         this.memberService = memberService;
     }
 
     /** FR-006: 내 프로필. */
     @GetMapping("")
-    public ResponseEntity<?> profile(@RequestHeader(value = "Authorization", required = false) String authorization) {
-        if (authorization == null || !authorization.startsWith("Bearer ")) {
-            return ResponseEntity.status(401).build();
-        }
-        try {
-            String email = jwtService.getEmail(authorization.substring(7));
-            Member member = memberService.getMember(email);
-            if (member == null || !member.isActive()) {
-                return ResponseEntity.status(401).build();
-            }
-            Map<String, Object> profile = new HashMap<>();
-            profile.put("name", member.getName());
-            profile.put("email", member.getEmail());
-            profile.put("birthDate", member.getBirthDate());
-            profile.put("nationality", member.getNationality());
-            profile.put("phone", member.getPhone());
-            profile.put("gender", member.getGender());
-            return ResponseEntity.ok(profile);
-        } catch (JwtException | IllegalArgumentException exception) {
-            return ResponseEntity.status(401).build();
-        }
+    public ResponseEntity<Map<String, Object>> profile(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        String email = apiMemberContext.email(authorization);
+        Member member = memberService.getMember(email);
+   
+        Map<String, Object> profile = new HashMap<>();
+        profile.put("name", member.getName());
+        profile.put("email", member.getEmail());
+        profile.put("birthDate", member.getBirthDate());
+        profile.put("nationality", member.getNationality());
+        profile.put("phone", member.getPhone());
+        profile.put("gender", member.getGender());
+        return ResponseEntity.ok(profile);
     }
 
     /** FR-006: 프로필 변경. */
     @PatchMapping("")
-    public ResponseEntity<?> updateProfile(@RequestBody ProfileRequest request) {
-        return null;
+    public ResponseEntity<Map<String, Object>> updateProfile(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @Valid @RequestBody ProfileRequest request) {
+        String email = apiMemberContext.email(authorization);
+        if (!memberService.updateProfile(email, request)) return ResponseEntity.status(401).build();
+        return profile(authorization);
     }
 
     /** FR-006: 프로필 이미지 업로드. */
@@ -61,22 +55,27 @@ public class AccountController {
         return null;
     }
 
-    /** FR-007; NFR-013: 회원탈퇴 및 논리 비활성화. */
+    /** FR-007: 로그인한 회원을 비활성화한다. */
     @DeleteMapping("")
-    public ResponseEntity<?> withdraw() {
-        return null;
+    public ResponseEntity<Void> withdraw(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        String email = apiMemberContext.email(authorization);
+        if (!memberService.withdraw(email)) return ResponseEntity.status(401).build();
+        return ResponseEntity.noContent().build();
     }
 
-    /** FR-019: 대화 설정. */
     @GetMapping("/conversation-settings")
-    public ResponseEntity<?> settings() {
-        return null;
+    public ResponseEntity<Map<String, Object>> settings(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        String email = apiMemberContext.email(authorization);
+        return ResponseEntity.ok(memberService.getSettings(email));
     }
 
-    /** FR-019: 음성 종류 변경. */
     @PatchMapping("/conversation-settings")
-    public ResponseEntity<?> updateSettings(@RequestBody SettingsRequest request) {
-        return null;
+    public ResponseEntity<Void> updateSettings(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @Valid @RequestBody SettingsRequest request) {
+        String email = apiMemberContext.email(authorization);
+        if (request.getVoice() == null && (request.getPersonalityPrompt() == null || request.getPersonalityPrompt().isBlank())) return ResponseEntity.badRequest().build();
+        if (request.getPersonalityPrompt() != null && request.getPersonalityPrompt().isBlank()) return ResponseEntity.badRequest().build();
+        memberService.saveSettings(email, request.getVoice(), request.getPersonalityPrompt());
+        return ResponseEntity.noContent().build();
     }
 }
-

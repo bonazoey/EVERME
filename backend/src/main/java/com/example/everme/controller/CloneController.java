@@ -1,10 +1,15 @@
 package com.example.everme.controller;
 
-import com.example.everme.common.ApiMemberContext;
-import com.example.everme.dto.*;
-import com.example.everme.service.ConversationAccessService;
+
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.example.everme.common.ApiMemberContext;
+import com.example.everme.dto.ApiResponse;
+import com.example.everme.service.ConversationAccessService;
 
 /** Clone 기능별 엔드포인트. 이용 가능 클론은 초대 수락으로 받은 활성 권한(access_grants)에서 조회한다. */
 @RestController

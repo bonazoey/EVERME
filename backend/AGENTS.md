@@ -2,6 +2,8 @@
 
 이 문서는 `backend/` 하위 코드를 새로 작성하거나 수정할 때 적용한다. 변경하는 파일의 기존 형식을 우선 존중하고, 요청과 관계없는 파일까지 일괄 정리하지 않는다.
 
+- 사용자 지시와 이 문서에 명시적인 기준이 없는 경우, 해당 기술 스택의 실무에서 널리 사용하는 관례를 따른다. 기존 프로젝트와의 일관성, 가독성, 유지보수성을 고려하고 불필요한 추상화나 계층을 추가하지 않는다.
+
 ## 패키지와 역할
 
 - Spring MVC의 기본 흐름은 Controller → Service → Dao로 구성한다.
@@ -61,6 +63,8 @@
 
 ## Entity·DTO 생성과 사용 규칙
 
+- 요청·응답 DTO는 `record`로 작성하지 않는다. 일반 `class`와 `private` 필드를 사용하고 Lombok으로 getter·setter 및 필요한 생성자를 정의한다. 중첩 DTO에도 같은 규칙을 적용한다.
+
 - DB 테이블에 대응하는 클래스는 기능 패키지의 `entity` 하위에 둔다. 테이블 하나당 클래스 하나를 만들고 테이블명을 PascalCase로 변환한 `Xxx.java`로 명명한다(`session_messages` → `SessionMessages.java`). 테이블명의 복수형도 유지한다.
 - 엔티티에는 해당 테이블의 컬럼을 필드로 정의한다. 컬럼명은 camelCase로 바꾸며 PK·FK·생성 컬럼도 포함한다. FK는 연결 대상 ID 타입으로 표현하고 불필요한 객체 연관관계는 만들지 않는다.
 - Lombok `@Data`, `@NoArgsConstructor`, `@AllArgsConstructor`를 적용하고 필드는 `private`으로 선언한다. 클래스 위에는 대응하는 스키마·테이블을 표시하는 `//` 주석을 작성한다.
@@ -83,6 +87,8 @@
 - 실제 변환 적용 작업에서는 Controller 반환 타입, Service 입출력, DAO·XML 결과 타입, 필드 누락·NULL·날짜·JSON·벡터 변환 및 기존 API 계약을 함께 검증한다. 규칙 문서 수정만으로 기존 Map 기반 코드를 전부 변경하지 않는다.
 
 ## Java 작성 방식
+
+- Stream API(`stream()`, `parallelStream()`, `Stream.of()` 등)를 사용하지 않는다. 컬렉션 순회·변환·필터링·집계는 `for` 등 명시적인 반복문으로 작성한다.
 
 - Java 21과 Spring Boot의 현재 프로젝트 설정을 따른다. 파일 인코딩은 UTF-8을 사용한다.
 - 클래스·인터페이스는 PascalCase, 메소드·변수는 camelCase, 상수는 UPPER_SNAKE_CASE로 작성한다.

@@ -1,18 +1,49 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.dao.ProfileDao">
+  <resultMap id="profileEmotionResult" type="com.example.everme.entity.ProfileEmotion">
+    <id column="id" property="id" />
+    <result column="member_email" property="memberEmail" />
+    <result column="uncertainty_anxiety" property="uncertaintyAnxiety" />
+    <result column="threat_fear" property="threatFear" />
+    <result column="blocked_frustration" property="blockedFrustration" />
+    <result column="injustice_anger" property="injusticeAnger" />
+    <result column="loss_sadness" property="lossSadness" />
+    <result column="positive_joy" property="positiveJoy" />
+    <result column="anticipation" property="anticipation" />
+    <result column="public_embarrassment" property="publicEmbarrassment" />
+    <result column="evaluation_sensitivity" property="evaluationSensitivity" />
+    <result column="emotional_contagion" property="emotionalContagion" />
+    <result column="emotion_duration" property="emotionDuration" />
+    <result column="mood_amplitude" property="moodAmplitude" />
+    <result column="recovery_speed" property="recoverySpeed" />
+    <result column="monotony_boredom" property="monotonyBoredom" />
+    <result column="novelty_stimulation" property="noveltyStimulation" />
+    <result column="noise_sensitivity" property="noiseSensitivity" />
+    <result column="visual_sensitivity" property="visualSensitivity" />
+    <result column="smell_sensitivity" property="smellSensitivity" />
+    <result column="touch_sensitivity" property="touchSensitivity" />
+    <result column="crowding_overload" property="crowdingOverload" />
+    <result column="metadata" property="metadata" typeHandler="com.example.everme.common.JsonbTypeHandler" />
+  </resultMap>
+
+  <!-- insert -->
   <insert id="insertProfileEmotionRow">
-    INSERT INTO public.profile_emotion(member_email) VALUES(#{memberEmail}) ON CONFLICT(member_email) DO NOTHING
+    INSERT INTO public.profile_emotion(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
   </insert>
 
-  <select id="selectProfileEmotionRow" resultType="string">
-    SELECT (to_jsonb(p)-'member_email'-'id')::text FROM public.profile_emotion p WHERE member_email=#{memberEmail}
-  </select>
-
+  <!-- update -->
   <update id="updateProfileEmotionRow">
     UPDATE public.profile_emotion SET
     <foreach collection="scores" index="column" item="score" separator=",">
       ${column}=#{score}
-    </foreach>, metadata=CAST(#{metadata} AS jsonb) WHERE member_email=#{memberEmail}
+    </foreach>, metadata=#{metadata,jdbcType=OTHER,typeHandler=com.example.everme.common.JsonbTypeHandler} WHERE member_email=#{email}
   </update>
+
+  <!-- select -->
+  <select id="selectProfileEmotionRow" resultMap="profileEmotionResult">
+    SELECT id, member_email, uncertainty_anxiety, threat_fear, blocked_frustration, injustice_anger, loss_sadness, positive_joy, anticipation, public_embarrassment, evaluation_sensitivity, emotional_contagion, emotion_duration, mood_amplitude, recovery_speed, monotony_boredom, novelty_stimulation, noise_sensitivity, visual_sensitivity, smell_sensitivity, touch_sensitivity, crowding_overload, metadata
+    FROM public.profile_emotion
+    WHERE member_email=#{email}
+  </select>
 </mapper>

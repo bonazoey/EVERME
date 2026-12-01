@@ -11,7 +11,7 @@ import Icon from "@/components/Icon";
 import {
   invitationErrorMessage,
   sendInvitation,
-} from "../../../../../apis/invitationApi";
+} from "@/app/apis/invitationApi";
 const people = [
   {
     name: "김민수",

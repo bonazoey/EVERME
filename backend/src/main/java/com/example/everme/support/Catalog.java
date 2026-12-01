@@ -61,10 +61,10 @@ public class Catalog {
     }
   }
 
-  // classpath clone-lab/catalog.json을 읽어 카탈로그를 만드는 메소드
+  // 일반 서비스 전용 카탈로그를 읽는다. Lab 카탈로그와 독립적으로 관리한다.
   @SuppressWarnings("unchecked")
   public static Catalog load(ObjectMapper json) throws IOException {
-    try (InputStream in = new ClassPathResource("clone-lab/catalog.json").getInputStream()) {
+    try (InputStream in = new ClassPathResource("analysis/catalog.json").getInputStream()) {
       return new Catalog(json.readValue(in, Map.class));
     }
   }

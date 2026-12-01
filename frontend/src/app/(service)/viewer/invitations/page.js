@@ -11,7 +11,7 @@ import {
   getReceivedInvitations,
   invitationErrorMessage,
   respondInvitation,
-} from "../../../../../apis/invitationApi";
+} from "@/app/apis/invitationApi";
 
 const statusLabels = {
   pending: "응답 대기",

@@ -18,17 +18,17 @@ import lombok.extern.slf4j.Slf4j;
 public class LabErrorHandler {
 
   @ExceptionHandler(LabException.class)
-  ResponseEntity<?> error(LabException e) {
+  ResponseEntity<Map<String, String>> error(LabException e) {
     return ResponseEntity.status(e.status()).body(Map.of("message", e.getMessage()));
   }
 
   @ExceptionHandler({MethodArgumentNotValidException.class, IllegalArgumentException.class})
-  ResponseEntity<?> input(Exception e) {
+  ResponseEntity<Map<String, String>> input(Exception e) {
     return ResponseEntity.badRequest().body(Map.of("message", "입력값을 확인해 주세요."));
   }
 
   @ExceptionHandler(Exception.class)
-  ResponseEntity<?> unexpected(Exception e) {
+  ResponseEntity<Map<String, String>> unexpected(Exception e) {
     log.warn("Clone lab request failed: {}", e.getClass().getSimpleName());
     return ResponseEntity.internalServerError()
         .body(Map.of("message", "실험 처리에 실패했습니다. DB 연결과 실행 설정을 확인해 주세요."));

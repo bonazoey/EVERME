@@ -1,5 +1,7 @@
 package com.example.everme.dto;
 
+import java.util.UUID;
+
 import lombok.Data;
 
 @Data
@@ -15,6 +17,8 @@ public class InvitationRequest {
     @jakarta.validation.constraints.Max(4)
     private Integer maxAccessLevel;
 
+
     // 수락 후 배치할 그룹(선택). DB가 bigint라 Long을 사용한다.
     private Long groupId;
+
 }

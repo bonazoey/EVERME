@@ -9,8 +9,8 @@ import {
   cloneChatPath,
   cloneErrorMessage,
   getAvailableClones,
-} from "../../../../../apis/cloneApi";
-import { accessLevelDescriptions } from "../../../../../apis/invitationApi";
+} from "@/app/apis/cloneApi";
+import { accessLevelDescriptions } from "@/app/apis/invitationApi";
 
 // 서버의 UTC ISO 시각을 11월 23일 형식으로 표시한다.
 function formatDate(value) {

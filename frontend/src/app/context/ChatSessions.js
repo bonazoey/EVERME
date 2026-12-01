@@ -1,6 +1,8 @@
 "use client";
 
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
+import { AuthContext } from "./AuthContext";
+import { getOwnerConversations } from "@/app/apis/conversationApi";
 
 const ChatSessionsContext = createContext(null);
 export const initialConversations = [
@@ -230,11 +232,33 @@ export const initialConversations = [
 export const initialViewerConversations = [];
 
 export function getInitialConversations(mode) {
-  return mode === "viewer" ? initialViewerConversations : initialConversations;
+  return mode === "viewer" ? initialViewerConversations : [];
 }
 
 export function ChatSessionsProvider({ children }) {
+  const { jwt } = useContext(AuthContext);
+  return <MemberChatSessionsProvider key={jwt} jwt={jwt}>{children}</MemberChatSessionsProvider>;
+}
+
+function MemberChatSessionsProvider({ children, jwt }) {
   const [conversations, setConversations] = useState({});
+  useEffect(() => {
+    if (!jwt) return;
+    const controller = new AbortController();
+    getOwnerConversations(jwt, controller.signal).then(({ data }) => {
+      setConversations((previous) => {
+        const current = previous.user ?? [];
+        const saved = data.map((session) => ({
+          id: String(session.id), title: session.topic || "새 대화",
+          path: "/owner/chat", updatedAt: session.created_at,
+        })).filter((session) => !current.some((item) => item.id === session.id));
+        return { ...previous, user: [...current, ...saved] };
+      });
+    }).catch(() => {
+      // 목록 조회 실패 시에도 새 대화는 시작할 수 있다.
+    });
+    return () => controller.abort();
+  }, [jwt]);
   function startConversation() {
     return crypto.randomUUID();
   }

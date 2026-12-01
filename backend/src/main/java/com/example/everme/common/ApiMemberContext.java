@@ -11,6 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 // 일반 API의 인증 회원을 확인한다. 요청 본문에서 인증 주체를 받지 않는다.
 @Component
 public class ApiMemberContext {
+
   private final JwtService jwtService;
   private final MemberService memberService;
 
