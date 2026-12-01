@@ -1,0 +1,56 @@
+import api from "./axios";
+
+// 접근 등급 1~4를 화면 표기 L1~L4와 설명으로 바꾼다.
+export const accessLevelDescriptions = [
+  "취미 · 관심사",
+  "가족관계 · 개인적인 경험",
+  "건강 · 종교",
+  "인증정보 · 매우 민감한 기록",
+];
+
+export function accessLabel(level) {
+  return `L${level}`;
+}
+
+// 서버가 기대한 형식 대신 빈 응답을 주면(구현 전 API가 실행 중인 경우) 오류로 처리한다.
+function requireBody(check) {
+  return (response) => {
+    if (!response.data || !check(response.data)) {
+      const error = new Error("서버가 초대 기능을 지원하지 않아요. 백엔드를 최신 코드로 다시 실행해 주세요.");
+      error.emptyResponse = true;
+      throw error;
+    }
+    return response;
+  };
+}
+
+// 소유자가 이메일·최대 접근 등급으로 정보이용자를 초대한다.
+export function sendInvitation(email, maxAccessLevel, groupId) {
+  return api
+    .post("/api/me/invitations", { email, maxAccessLevel, groupId })
+    .then(requireBody((data) => data.id != null));
+}
+
+// 로그인 회원이 받은 초대 목록을 조회한다.
+export function getReceivedInvitations() {
+  return api
+    .get("/api/viewer/invitations")
+    .then(requireBody((data) => Array.isArray(data.items)));
+}
+
+// 받은 초대를 수락(ACCEPT)하거나 거절(REJECT)한다.
+export function respondInvitation(invitationId, decision) {
+  return api
+    .patch(`/api/viewer/invitations/${invitationId}`, { decision })
+    .then(requireBody((data) => data.id != null));
+}
+
+// 백엔드 오류를 화면 문장으로 바꾼다. 서버가 준 안내 문구를 우선한다.
+export function invitationErrorMessage(error) {
+  if (error.emptyResponse) return error.message;
+  const status = error.response?.status;
+  if (status === 401) return "로그인이 만료되었어요. 다시 로그인해 주세요.";
+  if (error.response?.data?.message && status !== 500) return error.response.data.message;
+  if (!error.response) return "서버에 연결하지 못했어요.";
+  return "요청을 처리하지 못했어요. 잠시 후 다시 시도해 주세요.";
+}

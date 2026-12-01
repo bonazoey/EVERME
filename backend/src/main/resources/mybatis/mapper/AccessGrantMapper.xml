@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.everme.dao.AccessGrantDao">
+  <!-- 철회(revoked)된 권한과 비활성 소유자의 클론은 이용할 수 없다. -->
+  <select id="selectActiveLevel" resultType="java.lang.Integer"><![CDATA[
+    SELECT g.max_access_level
+    FROM public.access_grants g JOIN public.member m ON m.email=g.owner_email
+    WHERE g.owner_email=#{ownerEmail} AND lower(g.viewer_email)=lower(#{viewerEmail})
+      AND g.status='active' AND m.active=true
+  ]]></select>
+
+  <select id="selectAvailableClones" resultType="map"><![CDATA[
+    SELECT g.owner_email, m.name AS owner_name, g.max_access_level, g.group_id,
+           to_char(g.granted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS granted_at
+    FROM public.access_grants g JOIN public.member m ON m.email=g.owner_email
+    WHERE lower(g.viewer_email)=lower(#{viewerEmail}) AND g.status='active' AND m.active=true
+    ORDER BY g.granted_at DESC, g.id DESC
+  ]]></select>
+</mapper>

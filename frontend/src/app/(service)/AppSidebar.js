@@ -113,13 +113,7 @@ export default function AppSidebar({ viewer, active, chat }) {
       deleteConversation(mode, conversation.id);
       if (selectedConversation === conversation.id) {
         const draftId = startConversation();
-        const path = pathname.startsWith("/viewer/chat/park")
-          ? "/viewer/chat/park"
-          : viewer
-            ? "/viewer/chat"
-            : "/owner/chat";
-
-        router.push(path + "?conversation=" + draftId);
+        router.push(newConversationPath(viewer ? "/viewer/chat" : "/owner/chat", draftId));
       }
     }
     closeConversationModal();
@@ -145,12 +139,20 @@ export default function AppSidebar({ viewer, active, chat }) {
           ? "지난달"
           : "오래전";
   }
+  // 정보이용자 새 대화는 현재 대화 중인 클론(?owner=)을 유지한다.
+  function newConversationPath(path, id) {
+    const owner = viewer && chat ? searchParams.get("owner") : null;
+    return (
+      path +
+      "?" +
+      (owner ? "owner=" + encodeURIComponent(owner) + "&" : "") +
+      "conversation=" +
+      id
+    );
+  }
   function createConversation() {
     const id = startConversation();
-    const path = pathname.startsWith("/viewer/chat/park")
-      ? "/viewer/chat/park"
-      : base + "/chat";
-    router.push(path + "?conversation=" + id);
+    router.push(newConversationPath(base + "/chat", id));
   }
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef(null);
@@ -272,7 +274,7 @@ export default function AppSidebar({ viewer, active, chat }) {
                 ) : (
                   <Link
                     className={`relative flex items-center rounded-lg font-bold text-green-light active:bg-sidebar-pressed ${collapsed ? "min-h-14 w-16 flex-col justify-center gap-1 px-1 py-1.5 text-center text-[11px] leading-tight" : "gap-3.5 min-h-12 p-[12px_16px] break-words mb-2 [@media(max-width:_760px)]:text-[12px] [@media(max-width:_760px)]:gap-1.5 [@media(max-width:_760px)]:p-2 [@media(max-width:_760px)]:min-h-10 [@media(max-width:_760px)]:m-0 [@media(max-width:_760px)]:[&_svg]:w-4"} ${active === key ? "bg-sidebar-selected" : "hover:bg-sidebar-hover"}`}
-                    href={key === "chat" && pathname === "/viewer/chat/park" ? pathname : href}
+                    href={href}
                     title={collapsed ? label : undefined}
                     aria-current={active === key ? "page" : undefined}
                   >

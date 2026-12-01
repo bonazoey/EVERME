@@ -65,7 +65,10 @@ public class ViewerConversationController {
         if (!conversationId.toString().equals(String.valueOf(history.get("sessionId")))) {
             throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "현재 대화 이외의 이력 조회는 아직 지원하지 않습니다.");
         }
-        return ResponseEntity.ok(new ApiResponse(history));
+        // 화면이 대화 상대 클론을 표시할 수 있도록 서버가 확인한 소유자 이메일을 함께 반환한다.
+        Map<String, Object> result = new java.util.LinkedHashMap<>(history);
+        result.put("ownerEmail", owner);
+        return ResponseEntity.ok(new ApiResponse(result));
     }
 
     /** FR-022; 화면: 대화 제목 변경. */
@@ -85,10 +88,12 @@ public class ViewerConversationController {
     public ResponseEntity<ApiResponse> send(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @Valid @RequestBody MessageRequest request) {
         String viewer = members.email(authorization);
         String owner = access.ownerForViewer(viewer, conversationId);
+        // 질문 시점의 활성 권한 등급으로 검색 범위와 답변 규칙을 정한다.
+        int accessLevel = access.requireCloneAccess(owner, viewer);
         SessionMessages message = new SessionMessages();
         message.setSessionId(conversationId);
         message.setUserText(request.getContent());
-        return ResponseEntity.ok(new ApiResponse(service().answer(owner, viewer, message)));
+        return ResponseEntity.ok(new ApiResponse(service().answer(owner, viewer, message, accessLevel)));
     }
 
     /** FR-013: 응답 스트림 구독 (향후 SSE). */
@@ -115,10 +120,13 @@ public class ViewerConversationController {
         return null;
     }
 
-    /** FR-064,069; NFR-023: 응답 지식 버전·출처 조회. 원문은 현재 권한 검사와 마스킹 후 제공 예정. */
+    // FR-064·069: 답변 근거의 원본 기록을 조회한다. 현재 활성 권한 등급으로 다시 확인해 등급 밖 출처는 가린다.
     @GetMapping("/{conversationId}/messages/{messageId}/evidence")
-    public ResponseEntity<?> evidence(@PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
-        return null;
+    public ResponseEntity<?> evidence(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
+        String viewer = members.email(authorization);
+        String owner = access.ownerForViewer(viewer, conversationId);
+        int accessLevel = access.requireCloneAccess(owner, viewer);
+        return ResponseEntity.ok(new ApiResponse(service().evidence(owner, viewer, conversationId, messageId, accessLevel)));
     }
 
     /** FR-059: 대변인 질문 음성 인식 요청. */
