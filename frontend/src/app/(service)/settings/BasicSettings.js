@@ -1,15 +1,74 @@
 "use client";
 
 import Link from "next/link";
-import { useContext } from "react";
+import { useContext, useRef, useState } from "react";
+import { updateMemberProfile } from "@/app/apis/memberApi";
 import { AuthContext } from "@/app/context/AuthContext";
 import Card from "@/components/Card";
 import Button from "@/components/Button";
 import Field from "@/components/Field";
 import Icon from "@/components/Icon";
+import { countries } from "@/constants/countries";
+import { formatPhone, formatPhoneInput } from "@/utils/phone";
 
-export default function BasicSettings({ onOpenModal }) {
-  const { user } = useContext(AuthContext);
+const ProfileForm = ({ user, setUser, onSaved, onChange }) => {
+  const [form, setForm] = useState(() => ({ name: user.name ?? "", birthDate: user.birthDate ?? "", nationality: countries.includes(user.nationality) ? user.nationality : "", phone: formatPhone(user.phone ?? ""), gender: ["male", "female"].includes(user.gender) ? user.gender : "" }));
+  const previousPhoneRef = useRef(form.phone);
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const change = (event) => {
+    setForm(current => ({ ...current, [event.target.name]: event.target.value }));
+    setMessage("");
+    onChange();
+  };
+  const changePhone = (event) => {
+    const formatted = formatPhoneInput(event, previousPhoneRef.current);
+    previousPhoneRef.current = formatted;
+    setForm(current => ({ ...current, phone: formatted }));
+    setMessage("");
+    onChange();
+  };
+  const save = async () => {
+    if (busy) return;
+    const phone = form.phone.trim();
+    const digits = phone.replace(/\D/g, "");
+    if (!form.name.trim() || !form.nationality.trim() || !form.birthDate || !form.gender) return setMessage("모든 정보를 입력해 주세요.");
+    if (form.birthDate > new Date().toLocaleDateString("en-CA")) return setMessage("올바른 생년월일을 입력해 주세요.");
+    if (!(phone.startsWith("+") ? /^\+[1-9][0-9]{6,14}$/.test(phone) : /^0(?:2[0-9]{7,8}|[1-9][0-9]{8,9})$/.test(digits))) return setMessage("올바른 국내 전화번호 또는 국제 전화번호를 입력해 주세요.");
+    setBusy(true); setMessage("");
+    try {
+      const response = await updateMemberProfile({ ...form, name: form.name.trim(), nationality: form.nationality.trim(), phone: phone.startsWith("+") ? phone : digits });
+      setUser(response.data);
+      onSaved();
+    } catch (error) {
+      setMessage(error.response?.status === 401 ? "로그인이 만료되었습니다. 다시 로그인해 주세요." : "저장하지 못했습니다. 입력한 정보를 확인하고 다시 시도해 주세요.");
+    } finally { setBusy(false); }
+  };
+  return <div>
+    <Field label="이름" name="name" value={form.name} onChange={change} maxLength={100} required />
+    <Field label="이메일" type="email" value={user.email ?? ""} disabled className="disabled:cursor-not-allowed disabled:bg-surface disabled:text-muted" />
+    <div className="grid grid-cols-2 gap-x-6 [@media(max-width:_760px)]:grid-cols-1">
+      <Field label="생년월일" type="date" name="birthDate" value={form.birthDate} onChange={change} autoComplete="bday" required />
+      <label className="my-[22px] flex flex-col gap-3 text-[14px]"><span>국적</span>
+        <select name="nationality" value={form.nationality} onChange={change} autoComplete="country-name" required className="h-12.5 w-full rounded-lg border border-line bg-white px-4 text-ink">
+          <option value="" disabled>선택해 주세요</option>
+          {countries.map((country) => <option key={country} value={country}>{country}</option>)}
+        </select>
+      </label>
+      <Field label="전화번호" type="tel" name="phone" value={form.phone} onChange={changePhone} autoComplete="tel" inputMode="tel" placeholder="010-1234-5678" required />
+      <label className="my-[22px] flex flex-col gap-3 text-[14px]"><span>성별</span>
+        <select name="gender" value={form.gender} onChange={change} required className="h-12.5 w-full rounded-lg border border-line bg-white px-4 text-ink">
+          <option value="" disabled>선택해 주세요</option><option value="male">남성</option><option value="female">여성</option>
+        </select>
+      </label>
+    </div>
+    {message && <p role="status">{message}</p>}
+    <div className="flex justify-end"><Button onClick={save} disabled={busy}>{busy ? "저장 중..." : "변경사항 저장"}</Button></div>
+  </div>;
+};
+
+const BasicSettings = ({ onOpenModal, onSaved, onChange }) => {
+  const { user, setUser, profileStatus } = useContext(AuthContext);
   return (
     <section aria-labelledby="basic-settings" className="mt-10">
       <h2 id="basic-settings" className="mb-5 text-[22px] font-bold">
@@ -18,60 +77,7 @@ export default function BasicSettings({ onOpenModal }) {
       <div className="grid grid-cols-2 items-stretch gap-6 [&_>_.ui-card]:m-0 [&_>_.ui-card]:min-w-0 [@media(max-width:_1100px)]:grid-cols-1">
         <Card>
           <h3>내 정보</h3>
-          <Field label="이름" value={user?.name ?? ""} readOnly />
-          <Field
-            label="이메일"
-            type="email"
-            value={user?.email ?? ""}
-            disabled
-            className="disabled:cursor-not-allowed disabled:bg-surface disabled:text-muted"
-          />
-          <div className="grid grid-cols-2 gap-x-6 [@media(max-width:_760px)]:grid-cols-1">
-            <Field
-              label="생년월일"
-              type="date"
-              name="birthDate"
-              value={user?.birthDate ?? ""}
-              readOnly
-              autoComplete="bday"
-            />
-            <Field
-              label="국적"
-              name="nationality"
-              value={user?.nationality ?? ""}
-              readOnly
-              placeholder="예: 대한민국"
-            />
-            <Field
-              label="전화번호"
-              type="tel"
-              name="phone"
-              value={user?.phone ?? ""}
-              readOnly
-              autoComplete="tel"
-              placeholder="010-1234-5678"
-            />
-            <label className="my-[22px] flex flex-col gap-3 text-[14px]">
-              <span>성별</span>
-              <select
-                name="gender"
-                value={user?.gender ?? ""}
-                disabled
-                className="h-12.5 w-full rounded-lg border border-line bg-white px-4 text-ink"
-              >
-                <option value="" disabled>
-                  선택해 주세요
-                </option>
-                <option value="male">남성</option>
-                <option value="female">여성</option>
-                <option value="other">기타</option>
-                <option value="unspecified">선택하지 않음</option>
-              </select>
-            </label>
-          </div>
-          <div className="flex justify-end">
-            <Button disabled>변경사항 저장</Button>
-          </div>
+          {user ? <ProfileForm key={user.email} user={user} setUser={setUser} onSaved={onSaved} onChange={onChange} /> : <p role="status">{profileStatus === "error" ? "정보를 불러오지 못했습니다." : profileStatus === "unauthorized" ? "다시 로그인해 주세요." : "정보를 불러오는 중입니다."}</p>}
         </Card>
         <Card>
           <h3>비밀번호 및 계정</h3>
@@ -143,4 +149,6 @@ export default function BasicSettings({ onOpenModal }) {
       </div>
     </section>
   );
-}
+};
+
+export default BasicSettings;

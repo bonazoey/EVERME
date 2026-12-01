@@ -1,11 +1,20 @@
 package com.example.everme.dto;
 
+import lombok.ToString;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Pattern;
+
 import lombok.Data;
 
 @Data
 public class PasswordChangeRequest {
-    @lombok.ToString.Exclude
+    @ToString.Exclude
+    @NotBlank
     private String token;
-    @lombok.ToString.Exclude
+    @ToString.Exclude
+    @NotBlank
+    @Size(min = 8, max = 72)
+    @Pattern(regexp = "(?s)^(?=.*[a-zA-Z])(?=.*[0-9]).*$")
     private String newPassword;
 }

@@ -6,7 +6,7 @@ import Link from "next/link";
 import Button from "@/components/Button";
 import Field from "@/components/Field";
 import { AuthContext } from "@/app/context/AuthContext";
-import { memberLogin } from "@/app/apis/memberApi";
+import { memberLogin, startGoogleLogin } from "@/app/apis/memberApi";
 const LoginPage = () => {
   const { login } = useContext(AuthContext);
 
@@ -37,7 +37,8 @@ const LoginPage = () => {
     if (submitted) setErrors(validateLogin(nextForm));
   };
 
-  const handleLogin = async () => {
+  const handleLogin = async (event) => {
+    event.preventDefault();
     if (isLoggingIn) return;
     const nextErrors = validateLogin(loginForm);
     setSubmitted(true);
@@ -60,7 +61,9 @@ const LoginPage = () => {
       login(token);
       router.push("/owner/chat");
     } catch (error) {
-      setLoginError(error.response?.status === 401
+      if (error.response?.status === 403 && error.response?.data?.code === "ACCOUNT_WITHDRAWN") {
+        setLoginError("탈퇴된 계정입니다.");
+      } else setLoginError(error.response?.status === 401
         ? "이메일 또는 비밀번호가 올바르지 않습니다."
         : "로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.");
     } finally {
@@ -71,7 +74,7 @@ const LoginPage = () => {
     <>
       <h2>서비스 소개 및 로그인</h2>
       <p className="ui-muted text-muted">나의 이야기를 이어가 볼까요?</p>
-      <div ref={fieldsRef} className="mt-11 [&_>_.ui-button]:flex [&_>_.ui-button]:w-full [&_>_.ui-button]:m-[10px_0] [&_.ui-field]:m-[0_0_26px]">
+      <form ref={fieldsRef} onSubmit={handleLogin} noValidate className="mt-11 [&_>_.ui-button]:flex [&_>_.ui-button]:w-full [&_>_.ui-button]:m-[10px_0] [&_.ui-field]:m-[0_0_26px]">
         <Field
           label="이메일"
           placeholder="이메일 주소를 입력해 주세요"
@@ -94,14 +97,12 @@ const LoginPage = () => {
           autoComplete="current-password"
           required
         />
-        <Link
-          className="block text-right text-muted text-[14px] m-[0_0_24px]"
-          href="/reset-password"
-        >
-          비밀번호를 잊으셨나요?
-        </Link>
+        <div className="flex flex-wrap justify-end gap-x-5 gap-y-2 text-muted text-[14px] m-[0_0_24px]">
+          <Link href="/reset-password">비밀번호를 잊으셨나요?</Link>
+          <Link href="/recover-account">계정을 다시 사용하고 싶으신가요?</Link>
+        </div>
         {loginError && <p role="alert" className="text-sm text-red-600">{loginError}</p>}
-        <Button onClick={handleLogin} disabled={isLoggingIn}>
+        <Button type="submit" disabled={isLoggingIn}>
           {isLoggingIn ? "로그인 중…" : "로그인"}
         </Button>
         <div
@@ -114,7 +115,7 @@ const LoginPage = () => {
         <Button variant="secondary" href="/owner/chat">
           카카오로 계속하기
         </Button>
-        <Button variant="secondary" href="/owner/chat">
+        <Button variant="secondary" onClick={startGoogleLogin}>
           Google로 계속하기
         </Button>
         <Link
@@ -123,7 +124,7 @@ const LoginPage = () => {
         >
           처음이신가요? 회원가입
         </Link>
-      </div>
+      </form>
     </>
   );
 };

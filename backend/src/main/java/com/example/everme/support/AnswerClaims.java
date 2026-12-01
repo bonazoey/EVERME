@@ -1,0 +1,128 @@
+package com.example.everme.support;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import com.example.everme.common.ApiException;
+import com.example.everme.common.JsonUtils;
+
+// 대변인 답변의 문장별 사실·추론 표시와 불확실성을 서버 기준으로 검증·보정한다.
+// 모델이 낸 claims로 answer·evidenceIds·inferred를 계산해 기존 단계 검증(AnswerEvidence)에 넘긴다.
+public final class AnswerClaims {
+  // 소유자 사실로 인정하는 자료 경로. 대화 문맥·이용자 이력·프로필은 소유자 사실이 아니다.
+  private static final Set<String> OWNER_FACT_TYPES = Set.of("SESSION_RAG", "MEMORY");
+  private static final List<String> CLAIM_TYPES = List.of("FACT", "INFERENCE", "NOTE");
+  private static final List<String> LEVELS = List.of("CERTAIN", "MODERATE", "UNCERTAIN");
+  // 화면 표시 순서와 같다. INFERENCE_ONLY·PARTIAL_INFERENCE·CONFLICTING_RECORDS는 서버가 다시 계산한다.
+  private static final List<String> REASONS =
+      List.of(
+          "INSUFFICIENT_EVIDENCE",
+          "CONFLICTING_RECORDS",
+          "INFERENCE_ONLY",
+          "PARTIAL_INFERENCE",
+          "OUTDATED_RECORD");
+
+  private AnswerClaims() {}
+
+  // 문장 목록과 불확실성을 검증·보정하고, 단계 검증에 필요한 파생 필드를 채운 답변을 반환한다.
+  public static Map<String, Object> normalize(Map<String, Object> output, AnswerEvidence evidence) {
+    Map<String, Object> answer = JsonUtils.copy(output);
+    List<Object> rawClaims = JsonUtils.list(answer.get("claims"));
+    if (rawClaims.isEmpty() || rawClaims.size() > 12) {
+      throw ApiException.invalid("답변 문장은 1~12개여야 합니다.");
+    }
+    List<Object> claims = JsonUtils.array();
+    LinkedHashSet<String> evidenceIds = new LinkedHashSet<>();
+    List<String> texts = new ArrayList<>();
+    boolean hasFact = false, hasInference = false;
+    for (Object raw : rawClaims) {
+      String text = JsonUtils.text(JsonUtils.path(raw, "text")).trim();
+      Validation.text(text, 2000, "답변 문장");
+      String type = JsonUtils.text(JsonUtils.path(raw, "type"));
+      if (!CLAIM_TYPES.contains(type)) throw ApiException.invalid("답변 문장 유형이 올바르지 않습니다.");
+      List<Object> ids = JsonUtils.array();
+      boolean citesOwnerFact = false;
+      for (Object idValue : JsonUtils.list(JsonUtils.path(raw, "evidenceIds"))) {
+        String id = JsonUtils.text(idValue);
+        String sourceType = evidence.typeOf(id);
+        if (sourceType == null) throw ApiException.invalid("답변이 제공되지 않은 근거를 참조했습니다.");
+        citesOwnerFact |= OWNER_FACT_TYPES.contains(sourceType);
+        if (!ids.contains(id)) ids.add(id);
+        evidenceIds.add(id);
+      }
+      // 소유자 기록을 인용하지 않은 '사실'은 확인된 사실로 보여주지 않고 추론으로 낮춘다.
+      boolean relabeled = "FACT".equals(type) && !citesOwnerFact;
+      if (relabeled) type = "INFERENCE";
+      hasFact |= "FACT".equals(type);
+      hasInference |= "INFERENCE".equals(type);
+      Map<String, Object> claim = JsonUtils.object();
+      claim.put("text", text);
+      claim.put("type", type);
+      claim.put("evidenceIds", ids);
+      if (relabeled) claim.put("relabeled", true);
+      claims.add(claim);
+      texts.add(text);
+    }
+    answer.put("claims", claims);
+    answer.put("answer", String.join(" ", texts));
+    answer.put("evidenceIds", new ArrayList<Object>(evidenceIds));
+    answer.put("inferred", hasInference);
+    answer.put(
+        "uncertainty",
+        uncertainty(
+            JsonUtils.map(answer.get("uncertainty")),
+            JsonUtils.text(answer.get("stage")),
+            hasFact,
+            hasInference,
+            evidence));
+    return answer;
+  }
+
+  // 모델의 불확실성 판단을 받아들이되, 근거 상태로 확인되는 이유는 서버가 다시 계산해 단계를 낮추지 못하게 한다.
+  private static Map<String, Object> uncertainty(
+      Map<String, Object> raw, String stage, boolean hasFact, boolean hasInference, AnswerEvidence evidence) {
+    String level = JsonUtils.text(raw.get("level"));
+    if (!LEVELS.contains(level)) throw ApiException.invalid("불확실성 단계가 올바르지 않습니다.");
+    List<Object> conflicts = JsonUtils.array();
+    for (Object rawConflict : JsonUtils.list(raw.get("conflicts"))) {
+      List<Object> ids = JsonUtils.array();
+      for (Object idValue : JsonUtils.list(JsonUtils.path(rawConflict, "evidenceIds"))) {
+        String id = JsonUtils.text(idValue);
+        if (evidence.typeOf(id) != null && !ids.contains(id)) ids.add(id);
+      }
+      String note = JsonUtils.text(JsonUtils.path(rawConflict, "note")).trim();
+      // 서로 비교할 기록이 두 개 이상 확인된 충돌만 화면에 보여준다.
+      if (ids.size() < 2 || note.isEmpty()) continue;
+      Validation.text(note, 500, "기록 충돌 설명");
+      Map<String, Object> conflict = JsonUtils.object();
+      conflict.put("evidenceIds", ids);
+      conflict.put("note", note);
+      conflicts.add(conflict);
+    }
+    Set<String> reasons = new LinkedHashSet<>();
+    for (Object value : JsonUtils.list(raw.get("reasons"))) {
+      String reason = JsonUtils.text(value);
+      if (REASONS.contains(reason)) reasons.add(reason);
+    }
+    reasons.removeAll(Set.of("CONFLICTING_RECORDS", "INFERENCE_ONLY", "PARTIAL_INFERENCE"));
+    if (!conflicts.isEmpty()) reasons.add("CONFLICTING_RECORDS");
+    if (hasInference) reasons.add(hasFact ? "PARTIAL_INFERENCE" : "INFERENCE_ONLY");
+    if ("INSUFFICIENT".equals(stage)) {
+      reasons.add("INSUFFICIENT_EVIDENCE");
+      level = "UNCERTAIN";
+    }
+    // 추론·충돌·근거 부족 같은 이유가 하나라도 있으면 '확실'로 보여주지 않는다.
+    if (!reasons.isEmpty() && "CERTAIN".equals(level)) level = "MODERATE";
+    String note = JsonUtils.text(raw.get("note")).trim();
+    if (!note.isEmpty()) Validation.text(note, 500, "불확실성 설명");
+    Map<String, Object> result = JsonUtils.object();
+    result.put("level", level);
+    result.put("reasons", REASONS.stream().filter(reasons::contains).map(reason -> (Object) reason).toList());
+    result.put("conflicts", conflicts);
+    result.put("note", note);
+    return result;
+  }
+}

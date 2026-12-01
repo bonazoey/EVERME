@@ -140,11 +140,42 @@ public class AiSchemas {
   }
 
   // 정보이용자 질문에 답변하는 메소드
+  // 답변은 문장(claim)별로 사실·추론·안내를 나누고 근거 ID를 붙인다. answer·evidenceIds·inferred는 서버가 claims로 계산한다.
   public Map<String, Object> answer() {
+    Map<String, Object> claim =
+        object(
+            Map.of(
+                "text",
+                string(),
+                "type",
+                enumeration(List.of("FACT", "INFERENCE", "NOTE")),
+                "evidenceIds",
+                array(string())));
+    Map<String, Object> conflict = object(Map.of("evidenceIds", array(string()), "note", string()));
+    Map<String, Object> uncertainty =
+        object(
+            Map.of(
+                "level",
+                enumeration(List.of("CERTAIN", "MODERATE", "UNCERTAIN")),
+                "reasons",
+                array(
+                    enumeration(
+                        List.of(
+                            "INSUFFICIENT_EVIDENCE",
+                            "CONFLICTING_RECORDS",
+                            "INFERENCE_ONLY",
+                            "PARTIAL_INFERENCE",
+                            "OUTDATED_RECORD"))),
+                "conflicts",
+                array(conflict),
+                "note",
+                string()));
     return object(
         Map.of(
-            "answer",
-            string(),
+            "claims",
+            array(claim, 1, 12),
+            "uncertainty",
+            uncertainty,
             "stage",
             enumeration(
                 List.of(
@@ -157,11 +188,7 @@ public class AiSchemas {
                     "PROFILE",
                     "INSUFFICIENT")),
             "reason",
-            string(),
-            "inferred",
-            Map.of("type", "boolean"),
-            "evidenceIds",
-            array(string())));
+            string()));
   }
 
   public Map<String, Object> tool(

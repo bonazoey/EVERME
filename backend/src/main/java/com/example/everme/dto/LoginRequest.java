@@ -1,10 +1,17 @@
 package com.example.everme.dto;
 
+import lombok.ToString;
+
 import lombok.Data;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
 
 @Data
 public class LoginRequest {
+    @NotBlank
+    @Email
     private String email;
-    @lombok.ToString.Exclude
+    @ToString.Exclude
+    @NotBlank
     private String password;
 }

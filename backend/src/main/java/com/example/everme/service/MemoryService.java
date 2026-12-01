@@ -24,6 +24,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 // 장기기억 보관과 소유자·정보이용자 범위별 벡터 검색을 담당한다.
 @Service
 public class MemoryService {
+  // 메타데이터 access_level(1~4)은 추출 단계에서 AI가 매긴 자료 등급이다. 등급이 없는 자료는 L4 이용자에게만 보인다.
+  private static final String ACCESS_LEVEL_KEY = "access_level";
   private final PgVectorStore context;
   private final PgVectorStore memory;
   private final SessionDao sessionDao;
@@ -48,6 +50,11 @@ public class MemoryService {
 
   // 소유자의 최신 100쌍 범위에서 관련 원문을 벡터 검색한다.
   public List<Document> context(String owner, Long session, String question) {
+    return context(owner, session, question, ConversationAccessService.OWNER_LEVEL);
+  }
+
+  // 정보이용자 접근 등급 이하로 분류된 소유자 최신 100쌍 원문만 벡터 검색한다.
+  public List<Document> context(String owner, Long session, String question, int maxAccessLevel) {
     // 보관 원문은 이력에 남기되 최근 100쌍만 벡터 검색 대상으로 제한한다.
     List<Object> candidates =
         messageDao.selectAllRecentOwnerMessages(owner).stream()
@@ -57,6 +64,7 @@ public class MemoryService {
     FilterExpressionBuilder builder = new FilterExpressionBuilder();
     var filter = builder.and(scope(owner, owner, "owner"), builder.in("message_id", candidates));
     if (session != null) filter = builder.and(filter, builder.eq("session_id", session.toString()));
+    filter = withAccessLevel(filter, maxAccessLevel);
     return context.similaritySearch(
         SearchRequest.builder()
             .query(question)
@@ -86,15 +94,22 @@ public class MemoryService {
             .build());
   }
 
-  // 선택한 소유자의 장기기억만 벡터 검색한다.
-  public List<Document> memories(String owner, String question) {
+  // 선택한 소유자의 장기기억 중 정보이용자 접근 등급 이하로 분류된 것만 벡터 검색한다.
+  public List<Document> memories(String owner, String question, int maxAccessLevel) {
     return memory.similaritySearch(
         SearchRequest.builder()
             .query(question)
             .topK(8)
             .similarityThreshold(0.35)
-            .filterExpression(scope(owner, owner, "owner").build())
+            .filterExpression(withAccessLevel(scope(owner, owner, "owner"), maxAccessLevel).build())
             .build());
+  }
+
+  // L4 미만이면 access_level이 허용 등급 이하인 자료만 남긴다. 등급이 없는 자료는 조건을 만족하지 않아 제외된다.
+  private FilterExpressionBuilder.Op withAccessLevel(FilterExpressionBuilder.Op filter, int maxAccessLevel) {
+    if (maxAccessLevel >= ConversationAccessService.OWNER_LEVEL) return filter;
+    FilterExpressionBuilder builder = new FilterExpressionBuilder();
+    return builder.and(filter, builder.lte(ACCESS_LEVEL_KEY, maxAccessLevel));
   }
 
   private FilterExpressionBuilder.Op scope(String owner, String actor, String type) {
