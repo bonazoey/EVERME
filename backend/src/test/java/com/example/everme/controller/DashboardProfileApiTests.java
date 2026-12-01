@@ -20,7 +20,7 @@ class DashboardProfileApiTests {
   void exposesCriteriaAndQuestionsWithoutRawEvidence() throws Exception {
     JwtService jwt = mock(JwtService.class);
     ProfileService profiles = mock(ProfileService.class);
-    when(jwt.getEmail("token")).thenReturn("owner");
+    when(jwt.getEmail("Bearer token")).thenReturn("owner");
     CloneAssessments assessment = new CloneAssessments();
     assessment.setId(1L);
     assessment.setPolicyVersion("dashboard-readiness-v2");

@@ -17,7 +17,7 @@ class ProfileDomainApiTests {
   void returnsTwentyRealTraitScoresIncludingUnknownWithoutInventingMidpoint() throws Exception {
     JwtService jwt = mock(JwtService.class);
     ProfileService profiles = mock(ProfileService.class);
-    when(jwt.getEmail("test")).thenReturn("owner");
+    when(jwt.getEmail("Bearer test")).thenReturn("owner");
     ProfileEmotion row = new ProfileEmotion();
     row.setUncertaintyAnxiety(BigDecimal.ZERO);
     row.setThreatFear(BigDecimal.valueOf(25));
