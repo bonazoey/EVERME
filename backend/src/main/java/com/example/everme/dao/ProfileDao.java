@@ -1,7 +1,18 @@
 package com.example.everme.dao;
 
+import com.example.everme.entity.ProfileEmotion;
+import com.example.everme.entity.ProfileValues;
+import com.example.everme.entity.ProfileInterests;
+import com.example.everme.entity.ProfileDecision;
+import com.example.everme.entity.ProfileHabits;
+import com.example.everme.entity.ProfileRelations;
+import com.example.everme.entity.ProfileExpression;
+import com.example.everme.entity.CloneAssessments;
+import com.example.everme.entity.CloneAssessmentDomains;
+
 import java.util.List;
 import java.util.Map;
+
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.context.annotation.Profile;
@@ -14,74 +25,94 @@ public interface ProfileDao {
   // insert
   // ------------------------------------------------------------------------------------------------------------------
 
+  // 완료된 대시보드 평가와 입력 스냅샷을 저장하고 생성 ID를 돌려받는다.
+  void insertCloneAssessment(@Param("assessment") CloneAssessments assessment);
+
+  // 완료된 평가의 분류별 충분성 판정과 근거를 저장한다.
+  void insertCloneAssessmentDomain(@Param("domain") CloneAssessmentDomains domain);
+
   // ProfileEmotion 테이블에 사용자 초기 행을 생성한다.
-  void insertProfileEmotionRow(@Param("memberEmail") String memberEmail);
+  void insertProfileEmotionRow(@Param("email") String email);
 
   // ProfileValues 테이블에 사용자 초기 행을 생성한다.
-  void insertProfileValuesRow(@Param("memberEmail") String memberEmail);
+  void insertProfileValuesRow(@Param("email") String email);
 
   // ProfileInterests 테이블에 사용자 초기 행을 생성한다.
-  void insertProfileInterestsRow(@Param("memberEmail") String memberEmail);
+  void insertProfileInterestsRow(@Param("email") String email);
 
   // ProfileDecision 테이블에 사용자 초기 행을 생성한다.
-  void insertProfileDecisionRow(@Param("memberEmail") String memberEmail);
+  void insertProfileDecisionRow(@Param("email") String email);
 
   // ProfileHabits 테이블에 사용자 초기 행을 생성한다.
-  void insertProfileHabitsRow(@Param("memberEmail") String memberEmail);
+  void insertProfileHabitsRow(@Param("email") String email);
 
   // ProfileRelations 테이블에 사용자 초기 행을 생성한다.
-  void insertProfileRelationsRow(@Param("memberEmail") String memberEmail);
+  void insertProfileRelationsRow(@Param("email") String email);
 
   // ProfileExpression 테이블에 사용자 초기 행을 생성한다.
-  void insertProfileExpressionRow(@Param("memberEmail") String memberEmail);
+  void insertProfileExpressionRow(@Param("email") String email);
 
   // ------------------------------------------------------------------------------------------------------------------
   // update
   // ------------------------------------------------------------------------------------------------------------------
 
   // ProfileEmotion 테이블의 점수와 근거 메타데이터를 갱신한다.
-  void updateProfileEmotionRow(@Param("memberEmail") String memberEmail, @Param("scores") Map<String, Object> scores, @Param("metadata") String metadata);
+  void updateProfileEmotionRow(@Param("email") String email, @Param("scores") Map<String, Object> scores, @Param("metadata") Map<String, Object> metadata);
 
   // ProfileValues 테이블의 점수와 근거 메타데이터를 갱신한다.
-  void updateProfileValuesRow(@Param("memberEmail") String memberEmail, @Param("scores") Map<String, Object> scores, @Param("metadata") String metadata);
+  void updateProfileValuesRow(@Param("email") String email, @Param("scores") Map<String, Object> scores, @Param("metadata") Map<String, Object> metadata);
 
   // ProfileInterests 테이블의 점수와 근거 메타데이터를 갱신한다.
-  void updateProfileInterestsRow(@Param("memberEmail") String memberEmail, @Param("scores") Map<String, Object> scores, @Param("metadata") String metadata);
+  void updateProfileInterestsRow(@Param("email") String email, @Param("scores") Map<String, Object> scores, @Param("metadata") Map<String, Object> metadata);
 
   // ProfileDecision 테이블의 점수와 근거 메타데이터를 갱신한다.
-  void updateProfileDecisionRow(@Param("memberEmail") String memberEmail, @Param("scores") Map<String, Object> scores, @Param("metadata") String metadata);
+  void updateProfileDecisionRow(@Param("email") String email, @Param("scores") Map<String, Object> scores, @Param("metadata") Map<String, Object> metadata);
 
   // ProfileHabits 테이블의 점수와 근거 메타데이터를 갱신한다.
-  void updateProfileHabitsRow(@Param("memberEmail") String memberEmail, @Param("scores") Map<String, Object> scores, @Param("metadata") String metadata);
+  void updateProfileHabitsRow(@Param("email") String email, @Param("scores") Map<String, Object> scores, @Param("metadata") Map<String, Object> metadata);
 
   // ProfileRelations 테이블의 점수와 근거 메타데이터를 갱신한다.
-  void updateProfileRelationsRow(@Param("memberEmail") String memberEmail, @Param("scores") Map<String, Object> scores, @Param("metadata") String metadata);
+  void updateProfileRelationsRow(@Param("email") String email, @Param("scores") Map<String, Object> scores, @Param("metadata") Map<String, Object> metadata);
 
   // ProfileExpression 테이블의 점수와 근거 메타데이터를 갱신한다.
-  void updateProfileExpressionRow(@Param("memberEmail") String memberEmail, @Param("scores") Map<String, Object> scores, @Param("metadata") String metadata);
+  void updateProfileExpressionRow(@Param("email") String email, @Param("scores") Map<String, Object> scores, @Param("metadata") Map<String, Object> metadata);
 
   // ------------------------------------------------------------------------------------------------------------------
   // select
   // ------------------------------------------------------------------------------------------------------------------
 
-  // ProfileEmotion 테이블의 사용자 프로필을 JSON 문자열로 조회한다.
-  String selectProfileEmotionRow(@Param("memberEmail") String memberEmail);
+  // 회원의 최신 완료된 충분성 평가 한 건을 Entity로 조회한다.
+  CloneAssessments selectLatestCloneAssessment(@Param("email") String email);
 
-  // ProfileValues 테이블의 사용자 프로필을 JSON 문자열로 조회한다.
-  String selectProfileValuesRow(@Param("memberEmail") String memberEmail);
+  // 회원의 완료된 충분성 평가 이력 수를 조회한다.
+  long selectCompletedAssessmentCount(@Param("email") String email);
 
-  // ProfileInterests 테이블의 사용자 프로필을 JSON 문자열로 조회한다.
-  String selectProfileInterestsRow(@Param("memberEmail") String memberEmail);
+  // ProfileEmotion 테이블의 사용자 프로필을 Entity로 조회한다.
+  ProfileEmotion selectProfileEmotionRow(@Param("email") String email);
 
-  // ProfileDecision 테이블의 사용자 프로필을 JSON 문자열로 조회한다.
-  String selectProfileDecisionRow(@Param("memberEmail") String memberEmail);
+  // ProfileValues 테이블의 사용자 프로필을 Entity로 조회한다.
+  ProfileValues selectProfileValuesRow(@Param("email") String email);
 
-  // ProfileHabits 테이블의 사용자 프로필을 JSON 문자열로 조회한다.
-  String selectProfileHabitsRow(@Param("memberEmail") String memberEmail);
+  // ProfileInterests 테이블의 사용자 프로필을 Entity로 조회한다.
+  ProfileInterests selectProfileInterestsRow(@Param("email") String email);
 
-  // ProfileRelations 테이블의 사용자 프로필을 JSON 문자열로 조회한다.
-  String selectProfileRelationsRow(@Param("memberEmail") String memberEmail);
+  // ProfileDecision 테이블의 사용자 프로필을 Entity로 조회한다.
+  ProfileDecision selectProfileDecisionRow(@Param("email") String email);
 
-  // ProfileExpression 테이블의 사용자 프로필을 JSON 문자열로 조회한다.
-  String selectProfileExpressionRow(@Param("memberEmail") String memberEmail);
+  // ProfileHabits 테이블의 사용자 프로필을 Entity로 조회한다.
+  ProfileHabits selectProfileHabitsRow(@Param("email") String email);
+
+  // ProfileRelations 테이블의 사용자 프로필을 Entity로 조회한다.
+  ProfileRelations selectProfileRelationsRow(@Param("email") String email);
+
+  // ProfileExpression 테이블의 사용자 프로필을 Entity로 조회한다.
+  ProfileExpression selectProfileExpressionRow(@Param("email") String email);
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // selectAll
+  // ------------------------------------------------------------------------------------------------------------------
+
+  // 선택한 충분성 평가의 분류별 결과를 Entity 목록으로 조회한다.
+  List<CloneAssessmentDomains> selectAllCloneAssessmentDomains(@Param("assessmentId") Long assessmentId);
 }
+

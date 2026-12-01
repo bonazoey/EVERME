@@ -198,7 +198,9 @@ public class OpenAiClient implements Ai {
           || !"STOP".equalsIgnoreCase(response.getResult().getMetadata().getFinishReason())) {
         throw ApiException.invalid("모델 응답이 완료되지 않았습니다.");
       }
-      Object parsed = json.readValue(response.getResult().getOutput().getText(), Object.class);
+      Object parsed = json.readerFor(Object.class)
+          .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+          .readValue(response.getResult().getOutput().getText());
       if (!JsonUtils.isMap(parsed)) {
         throw ApiException.invalid("모델 JSON 결과가 없습니다.");
       }

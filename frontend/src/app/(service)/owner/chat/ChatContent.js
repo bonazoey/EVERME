@@ -1,6 +1,8 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useContext, useCallback, useEffect, useRef, useState } from "react";
+import { AuthContext } from "@/app/context/AuthContext";
+import { getOwnerConversation, sendOwnerMessage } from "@/app/apis/conversationApi";
 import { useRouter } from "next/navigation";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
 import ChatInput from "./ChatInput";
@@ -58,6 +60,13 @@ export default function ChatContent({
       : "/viewer/chat"
     : "/owner/chat";
   const router = useRouter();
+  const { jwt } = useContext(AuthContext);
+  const [sending, setSending] = useState(false);
+  const [loading, setLoading] = useState(!viewer && /^\d+$/.test(conversationId ?? ""));
+  const [error, setError] = useState("");
+  const requestRef = useRef(false);
+  const sessionIdRef = useRef(null);
+  const serverConversation = !viewer && /^\d+$/.test(conversationId ?? "");
   const mode = viewer ? "viewer" : "user";
   const { conversations, completeConversation } = useChatSessions();
   const conversation = (
@@ -72,7 +81,7 @@ export default function ChatContent({
   const [sentTurns, setSentTurns] = useState([]);
   const [deletedMessages, setDeletedMessages] = useState([]);
   const [answerFeedback, setAnswerFeedback] = useState({});
-  const empty = !message && (conversationId ? !conversation : initialEmpty);
+  const empty = !message && !sentTurns.length && (viewer ? (conversationId ? !conversation : initialEmpty) : !serverConversation);
   const messageListRef = useRef(null);
   const [showJump, setShowJump] = useState(false);
   const sentCount = sentTurns.length;
@@ -108,11 +117,57 @@ export default function ChatContent({
       ? "어머니는 어떤 음식을 좋아하시나요?"
       : "오늘 저녁에는 가족들과 함께 국수를 먹었어.");
   const exampleTurns = viewer ? null : conversation?.turns;
-  const turns = [
+  const turns = !viewer ? sentTurns : [
     ...(exampleTurns ?? (sentTurns.length ? [] : [{ user: currentMessage }])),
     ...sentTurns,
   ];
-  function send(text) {
+  useEffect(() => {
+    if (!serverConversation || !jwt) return;
+    const controller = new AbortController();
+    getOwnerConversation(jwt, conversationId, controller.signal)
+      .then(({ data }) => {
+        setSentTurns(data.turns.map((turn) => ({
+          user: turn.user_text, assistant: turn.assistant_text,
+        })));
+      })
+      .catch((failure) => {
+        if (!controller.signal.aborted) setError(failure.response?.data?.message ?? "대화를 불러오지 못했습니다. 새로고침해 주세요.");
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [serverConversation, conversationId, jwt]);
+
+  async function send(text) {
+    if (requestRef.current || loading) return false;
+    if (!viewer) {
+      if (!jwt) {
+        setError("로그인 후 대화를 시작해 주세요.");
+        return false;
+      }
+      requestRef.current = true;
+      setSending(true);
+      setError("");
+      try {
+        const { data } = await sendOwnerMessage(jwt, sessionIdRef.current ?? (serverConversation ? conversationId : null), text);
+        sessionIdRef.current = String(data.id);
+        setSentTurns(data.turns.map((turn) => ({
+          user: turn.user_text, assistant: turn.assistant_text,
+        })));
+        setMessage(text);
+        if (!serverConversation) {
+          const id = String(data.id);
+          completeConversation(mode, text, id, base);
+          router.replace(base + "?conversation=" + encodeURIComponent(id));
+        }
+        return true;
+      } catch (failure) {
+        setError(failure.response?.data?.message ?? "메시지를 보내지 못했습니다. 다시 시도해 주세요.");
+        return false;
+      } finally {
+        requestRef.current = false;
+        setSending(false);
+      }
+    }
     setMessage(text);
     setSentTurns((previous) => [
       ...previous,
@@ -370,7 +425,9 @@ export default function ChatContent({
               </span>
             </button>
           )}
-          <ChatInput onSend={send} />
+          {(sending || loading) && <p role="status" className="text-center text-muted">{sending ? "답변을 작성하고 있어요…" : "대화를 불러오는 중…"}</p>}
+          {error && <p role="alert" className="text-center text-muted">{error}</p>}
+          <ChatInput onSend={send} disabled={sending || loading} />
           <small className="ui-muted text-muted">
             {viewer
               ? "AI 답변은 참고용이며, 본인의 의사결정이나 동의를 대신하지 않습니다."

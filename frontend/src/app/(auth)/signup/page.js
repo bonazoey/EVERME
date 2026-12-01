@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Button from "@/components/Button";
 import Field from "@/components/Field";
-import { memberSignUp } from "../../../../apis/memberApi";
+import { memberSignUp } from "@/app/apis/memberApi";
 import { AuthContext } from "@/app/context/AuthContext";
 // 나라선택
 const countries = [

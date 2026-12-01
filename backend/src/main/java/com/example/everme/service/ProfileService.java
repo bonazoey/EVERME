@@ -7,8 +7,12 @@ import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.common.SqlIdentifiers;
 import com.example.everme.dao.MemberDao;
+import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.ProfileDao;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.everme.entity.CloneAssessmentDomains;
+import com.example.everme.entity.CloneAssessments;
+import com.example.everme.support.CloneAssessmentResult;
+import com.example.everme.support.ProfileRowReader;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.HashSet;
@@ -27,19 +31,20 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class ProfileService {
   private final MemberDao memberDao;
   private final ProfileDao profileDao;
-  private final ObjectMapper json;
+  private final MessageDao messageDao;
   private final Catalog catalog;
   private final TransactionTemplate tx;
 
-  public ProfileService(MemberDao memberDao, ProfileDao profileDao, ObjectMapper json, Catalog catalog, TransactionTemplate tx) {
+  public ProfileService(MemberDao memberDao, ProfileDao profileDao, MessageDao messageDao, Catalog catalog,
+      TransactionTemplate tx) {
     this.memberDao = memberDao;
     this.profileDao = profileDao;
-    this.json = json;
+    this.messageDao = messageDao;
     this.catalog = catalog;
     this.tx = tx;
   }
 
-  // 사용자 생성 시 허용된 분야 테이블에 초기 행을 만든다.
+  // 사용자 생성 시 초기 행을 만든다.
   public void initialize(String domain, String user) {
     insertProfile(domain, user);
   }
@@ -48,17 +53,17 @@ public class ProfileService {
   public Map<String, Object> profile(String user) {
     Map<String, Object> profile = new LinkedHashMap<>();
     for (Entry<String, List<String>> domain : catalog.domains().entrySet()) {
-      String stored = selectProfile(domain.getKey(), user);
+      Object stored = selectProfile(domain.getKey(), user);
       if (stored == null) {
         // 일반 회원가입으로 만든 회원도 처음 분석을 사용할 때 분야별 행을 준비한다.
         insertProfile(domain.getKey(), user);
         stored = selectProfile(domain.getKey(), user);
       }
-      Map<String, Object> row = JsonUtils.parseMap(json, stored);
+      ProfileRowReader row = new ProfileRowReader(stored);
       for (String code : domain.getValue()) {
         Map<String, Object> point = new LinkedHashMap<>();
-        point.put("score", row.get(catalog.column(code)));
-        Object meta = JsonUtils.path(row, "metadata", code);
+        point.put("score", row.score(catalog.column(code)));
+        Object meta = JsonUtils.path(row.metadata(), code);
         point.put("weight", (int) JsonUtils.longValue(JsonUtils.path(meta, "weight"), 0));
         Object sources = JsonUtils.path(meta, "sourceIds");
         point.put("sourceIds", JsonUtils.isList(sources) ? sources : JsonUtils.array());
@@ -67,6 +72,19 @@ public class ProfileService {
       }
     }
     return profile;
+  }
+
+  // 최신 완료 평가와 분류별 결과, 평가 유무와 관계없는 누적 통계를 조회한다.
+  public Map<String, Object> getCloneAssessment(String email) {
+    CloneAssessments assessment = profileDao.selectLatestCloneAssessment(email);
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("assessment", assessment);
+    result.put("elements", assessment == null ? List.of()
+        : profileDao.selectAllCloneAssessmentDomains(assessment.getId()));
+    result.put("statistics", Map.of(
+        "userMessageCount", messageDao.selectUserMessageCount(email),
+        "completedAssessmentCount", profileDao.selectCompletedAssessmentCount(email)));
+    return result;
   }
 
   // 요소별 점수와 근거를 영역별 DB 행에 반영한다.
@@ -81,7 +99,7 @@ public class ProfileService {
         metadata.put(code, point);
       }
       SqlIdentifiers.profileColumns(scores.keySet());
-      updateProfile(domain.getKey(), user, scores, JsonUtils.write(json, metadata));
+      updateProfile(domain.getKey(), user, scores, metadata);
     }
   }
 
@@ -98,20 +116,8 @@ public class ProfileService {
     }
   }
 
-  private String selectProfile(String domain, String memberEmail) {
-    return switch (domain) {
-      case "emotion" -> profileDao.selectProfileEmotionRow(memberEmail);
-      case "values" -> profileDao.selectProfileValuesRow(memberEmail);
-      case "interests" -> profileDao.selectProfileInterestsRow(memberEmail);
-      case "decision" -> profileDao.selectProfileDecisionRow(memberEmail);
-      case "habits" -> profileDao.selectProfileHabitsRow(memberEmail);
-      case "relations" -> profileDao.selectProfileRelationsRow(memberEmail);
-      case "expression" -> profileDao.selectProfileExpressionRow(memberEmail);
-      default -> throw new IllegalArgumentException("Unknown profile domain");
-    };
-  }
-
-  private void updateProfile(String domain, String memberEmail, Map<String, Object> scores, String metadata) {
+  private void updateProfile(String domain, String memberEmail, Map<String, Object> scores,
+      Map<String, Object> metadata) {
     switch (domain) {
       case "emotion" -> profileDao.updateProfileEmotionRow(memberEmail, scores, metadata);
       case "values" -> profileDao.updateProfileValuesRow(memberEmail, scores, metadata);
@@ -122,6 +128,19 @@ public class ProfileService {
       case "expression" -> profileDao.updateProfileExpressionRow(memberEmail, scores, metadata);
       default -> throw new IllegalArgumentException("Unknown profile domain");
     }
+  }
+
+  private Object selectProfile(String domain, String memberEmail) {
+    return switch (domain) {
+      case "emotion" -> profileDao.selectProfileEmotionRow(memberEmail);
+      case "values" -> profileDao.selectProfileValuesRow(memberEmail);
+      case "interests" -> profileDao.selectProfileInterestsRow(memberEmail);
+      case "decision" -> profileDao.selectProfileDecisionRow(memberEmail);
+      case "habits" -> profileDao.selectProfileHabitsRow(memberEmail);
+      case "relations" -> profileDao.selectProfileRelationsRow(memberEmail);
+      case "expression" -> profileDao.selectProfileExpressionRow(memberEmail);
+      default -> throw new IllegalArgumentException("Unknown profile domain");
+    };
   }
 
   // 사용자 버전과 분야별 프로필을 같은 잠금 범위에서 조회한다.
@@ -162,12 +181,11 @@ public class ProfileService {
       }
       int total = Math.addExact(weight, addition);
       BigDecimal observed = Validation.score(observation.get("score"));
-      BigDecimal numerator =
-          unobserved
-              ? observed.multiply(BigDecimal.valueOf(addition))
-              : Validation.score(previous.get("score"))
-                  .multiply(BigDecimal.valueOf(weight))
-                  .add(observed.multiply(BigDecimal.valueOf(addition)));
+      BigDecimal numerator = unobserved
+          ? observed.multiply(BigDecimal.valueOf(addition))
+          : Validation.score(previous.get("score"))
+              .multiply(BigDecimal.valueOf(weight))
+              .add(observed.multiply(BigDecimal.valueOf(addition)));
       Map<String, Object> point = JsonUtils.child(next, code);
       point.put("score", numerator.divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP));
       point.put("weight", Math.min(total, cap));

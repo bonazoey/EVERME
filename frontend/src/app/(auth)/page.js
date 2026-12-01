@@ -6,7 +6,7 @@ import Link from "next/link";
 import Button from "@/components/Button";
 import Field from "@/components/Field";
 import { AuthContext } from "@/app/context/AuthContext";
-import { memberLogin } from "../../../apis/memberApi";
+import { memberLogin } from "@/app/apis/memberApi";
 const LoginPage = () => {
   const { login } = useContext(AuthContext);
 

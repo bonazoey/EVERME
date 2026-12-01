@@ -29,7 +29,7 @@ public class JwtService {
 
     public String createToken(Member member) {
         // 유효시간 1시간
-        Date date = new Date(new Date().getTime() + 1000 * 1 * 60 * 60);
+        Date date = new Date(new Date().getTime() + 1000 * 1 * 60 * 60 * 24);
         String jwt = Jwts.builder()
                 // JWT의 subject에는 사용자의 식별값을 저장
                 .subject(member.getEmail())
@@ -40,6 +40,7 @@ public class JwtService {
     }
 
     public String getEmail(String token) {
+        
         Claims claims = Jwts.parser()
                 .verifyWith(secretKey) // 발급할 때 사용한 키로 서명 검증
                 .build()

@@ -11,6 +11,7 @@
     </typeAliases>
     <mappers>
         <mapper resource="mybatis/mapper/MemberMapper.xml" />
+        <mapper resource="mybatis/mapper/CloneAssessmentsMapper.xml" />
         <mapper resource="mybatis/mapper/SessionsMapper.xml" />
         <mapper resource="mybatis/mapper/SessionMessagesMapper.xml" />
         <mapper resource="mybatis/mapper/ContextMapper.xml" />
@@ -24,18 +25,5 @@
         <mapper resource="mybatis/mapper/ProfileHabitsMapper.xml" />
         <mapper resource="mybatis/mapper/ProfileRelationsMapper.xml" />
         <mapper resource="mybatis/mapper/ProfileExpressionMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/ContextMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/ContextSummariesMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/ProfileDecisionMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/ProfileEmotionMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/ProfileExpressionMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/ProfileHabitsMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/ProfileInterestsMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/ProfileRelationsMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/ProfileValuesMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/RunsMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/SessionMessagesMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/SessionsMapper.xml" />
-        <mapper resource="mybatis/mapper/lab/VectorStoreMapper.xml" />
     </mappers>
 </configuration>

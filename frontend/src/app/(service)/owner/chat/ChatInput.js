@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/Icon";
-export default function ChatInput({ onSend }) {
+export default function ChatInput({ onSend, disabled = false }) {
   const [message, setMessage] = useState("");
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -24,12 +24,12 @@ export default function ChatInput({ onSend }) {
       inputRef.current?.focus({ preventScroll: true }),
     );
   }
-  function send() {
-    if (recording) return;
+  async function send() {
+    if (recording || disabled) return;
     const text = message.trim();
     if (!text) return;
-    onSend(text);
-    setMessage("");
+    const sent = await onSend(text);
+    if (sent !== false) setMessage("");
   }
   return (
     <>
@@ -80,6 +80,8 @@ export default function ChatInput({ onSend }) {
           <>
             <input
               ref={inputRef}
+              disabled={disabled}
+              maxLength={8000}
               className="focus:outline-none focus:ring-0"
               type="text"
               name="message"
@@ -110,6 +112,7 @@ export default function ChatInput({ onSend }) {
               <button
                 type="button"
                 onClick={send}
+                disabled={disabled}
                 className="w-11 h-11 rounded-full flex items-center justify-center bg-green text-white"
                 aria-label="메시지 보내기"
               >
