@@ -8,9 +8,11 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mail.javamail.JavaMailSender;
 import com.example.everme.controller.AccountController;
+import com.example.everme.common.ApiMemberContext;
 import com.example.everme.dao.MemberDao;
 import com.example.everme.dto.ProfileRequest;
 import com.example.everme.entity.Member;
+import org.springframework.web.server.ResponseStatusException;
 
 class ProfileUpdateTest {
     @Test
@@ -33,11 +35,14 @@ class ProfileUpdateTest {
     void updateRequiresAuthenticationAndDoesNotUpdateMissingAccount() {
         JwtService jwt = mock(JwtService.class);
         MemberService members = mock(MemberService.class);
-        AccountController controller = new AccountController(jwt, members);
+        AccountController controller = new AccountController(new ApiMemberContext(jwt, members), members);
         ProfileRequest request = new ProfileRequest();
-        assertEquals(401, controller.updateProfile(null, request).getStatusCode().value());
+        assertEquals(401, assertThrows(ResponseStatusException.class, () -> controller.updateProfile(null, request)).getStatusCode().value());
         verifyNoInteractions(members);
         when(jwt.getEmail("token")).thenReturn("owner@example.com");
+        Member active = new Member();
+        active.setActive(true);
+        when(members.getMember("owner@example.com")).thenReturn(active);
         assertEquals(401, controller.updateProfile("Bearer token", request).getStatusCode().value());
         verify(members).updateProfile("owner@example.com", request);
     }
