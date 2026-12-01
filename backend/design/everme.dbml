@@ -66,7 +66,7 @@ Table public.member {
   nationality text
   phone text
   gender text
-  active boolean [not null, default: true]
+  is_active boolean [not null, default: true]
   name text [not null, note: '표시 이름']
   infomation jsonb [note: '사용자 overview 메모리 캐시: 기본정보·핵심정보·핵심기억·반복 언급 내용과 출처·조건·시점·갱신 시각. 근거가 충분하면 이 캐시에서 확인하고 부족한 내용만 RAG로 보완. 미생성 시 NULL']
   profile_version bigint [not null, default: 0, note: '소유자 프로필 반영 시 증가. 낙관적 충돌 검사와 사용자 행 잠금을 함께 사용']

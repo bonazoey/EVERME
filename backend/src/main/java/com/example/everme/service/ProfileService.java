@@ -87,6 +87,13 @@ public class ProfileService {
     return result;
   }
 
+  // 선택한 분야의 기존 DB 행만 조회한다. 미수집 분야 조회로 초기 행을 생성하지 않는다.
+  public Object domainProfile(String email, String domain) {
+    catalog.requireDomain(domain);
+    if (memberDao.selectMember(email) == null) throw new ApiException(404, "회원을 찾을 수 없습니다.");
+    return selectProfile(domain, email);
+  }
+
   // 요소별 점수와 근거를 영역별 DB 행에 반영한다.
   public void updateProfile(String user, Map<String, Object> profile) {
     for (Entry<String, List<String>> domain : catalog.domains().entrySet()) {

@@ -79,6 +79,7 @@ export default function ChatInput({ onSend, disabled = false }) {
         ) : (
           <>
             <input
+              autoComplete="off"
               ref={inputRef}
               disabled={disabled}
               maxLength={8000}

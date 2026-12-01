@@ -37,7 +37,8 @@ class DashboardProfileApiTests {
         Map.of("type", "suggestedQuestion", "text", "What happened?")));
     when(profiles.getCloneAssessment("owner")).thenReturn(Map.of("assessment", assessment,
         "elements", List.of(domain), "statistics", Map.of()));
-    var mvc = MockMvcBuilders.standaloneSetup(new ProfileController(jwt, profiles)).build();
+    var mvc = MockMvcBuilders.standaloneSetup(new ProfileController(jwt, profiles,
+        com.example.everme.support.Catalog.load(new com.fasterxml.jackson.databind.ObjectMapper()))).build();
     mvc.perform(get("/api/profile/getDashboard").header("Authorization", "Bearer token"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.assessment.policyVersion").value("dashboard-readiness-v2"))

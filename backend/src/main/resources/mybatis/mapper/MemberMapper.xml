@@ -4,34 +4,34 @@
 <mapper namespace="com.example.everme.dao.MemberDao">
 
     <insert id="insert" parameterType="com.example.everme.entity.Member">
-        INSERT INTO public.member (name, email, password, birth_date, nationality, phone, gender, active, created_at)
+        INSERT INTO public.member (name, email, password, birth_date, nationality, phone, gender, is_active, created_at)
         VALUES (#{name}, #{email}, #{password}, #{birthDate}, #{nationality}, #{phone},
                 #{gender}, #{active}, COALESCE(#{createdAt}, CURRENT_TIMESTAMP))
     </insert>
 
     <select id="selectMemberByEmail" resultType="com.example.everme.entity.Member">
-        SELECT name, email, password, birth_date, nationality, phone, gender, active, created_at
+        SELECT name, email, password, birth_date, nationality, phone, gender, is_active AS active, created_at
         FROM public.member
         WHERE email = #{email}
-        and active  = true
+        and is_active = true
     </select>
 
 
 
 <select id="selectAllMembers" resultType="map"><![CDATA[
-    SELECT email,name,profile_version,created_at FROM public.member WHERE active=true ORDER BY created_at DESC
+    SELECT email,name,profile_version,created_at FROM public.member WHERE is_active=true ORDER BY created_at DESC
   ]]></select>
 
   <select id="selectMember" resultType="map"><![CDATA[
-    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND active=true
+    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND is_active=true
   ]]></select>
 
   <select id="selectMemberForUpdate" resultType="map"><![CDATA[
-    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND active=true FOR UPDATE
+    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND is_active=true FOR UPDATE
   ]]></select>
 
   <insert id="insertLabMember"><![CDATA[
-    INSERT INTO public.member(email,name,persona,active) VALUES(#{email},#{name},CAST(#{persona} AS jsonb),true)
+    INSERT INTO public.member(email,name,persona,is_active) VALUES(#{email},#{name},CAST(#{persona} AS jsonb),true)
   ]]></insert>
 
   <update id="updateProfileVersion"><![CDATA[

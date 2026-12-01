@@ -2,7 +2,7 @@
 
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
-import { getMyAnalysisProfile, refreshMyAnalysis } from "@/app/apis/profileApi";
+import { getMyAnalysisProfile, getMyProfileDomain, refreshMyAnalysis } from "@/app/apis/profileApi";
 import Icon from "@/components/Icon";
 import Card from "@/components/Card";
 import Badge from "@/components/Badge";
@@ -85,6 +85,31 @@ export default function CloneDashboard() {
   const { jwt, isInitialized, user } = useContext(AuthContext);
   const [profile, setProfile] = useState(null);
   const [retryCount, setRetryCount] = useState(0);
+  const [selectedDomain, setSelectedDomain] = useState(null);
+  const [elementResult, setElementResult] = useState(null);
+  const [elementRetry, setElementRetry] = useState(0);
+  const activeDomain = selectedDomain?.jwt === jwt ? selectedDomain.code : null;
+  const elementKey = `${retryCount}:${elementRetry}`;
+  const currentElements = elementResult?.jwt === jwt && elementResult?.domain === activeDomain
+    && elementResult?.key === elementKey ? elementResult : null;
+  const activeDomainLabel = profileDomains.find(([code]) => code === activeDomain)?.[1];
+
+  useEffect(() => {
+    if (!jwt || !activeDomain) return;
+    const controller = new AbortController();
+    getMyProfileDomain(jwt, activeDomain, controller.signal).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      if (data.domain !== activeDomain || !Array.isArray(data.elements) || data.elements.length !== 20
+        || data.elements.some((element) => !element.code || !element.label
+          || (element.score !== null && (!Number.isFinite(element.score) || element.score < 0 || element.score > 100)))) {
+        throw new Error("성향 요소 응답이 올바르지 않습니다.");
+      }
+      setElementResult({ jwt, domain: activeDomain, key: elementKey, elements: data.elements });
+    }).catch(() => {
+      if (!controller.signal.aborted) setElementResult({ jwt, domain: activeDomain, key: elementKey, error: true });
+    });
+    return () => controller.abort();
+  }, [jwt, activeDomain, elementKey]);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNotice, setRefreshNotice] = useState(null);
   const refreshRequestRef = useRef(false);
@@ -200,7 +225,7 @@ export default function CloneDashboard() {
         ))}
       </div>
 
-      <div className="grid grid-cols-[1.4fr_1fr] items-start gap-5 [&_>_.ui-card]:m-0 [@media(max-width:_1100px)]:grid-cols-1">
+      <div className="grid grid-cols-[1.4fr_1fr] items-stretch gap-5 [&_>_.ui-card]:m-0 [@media(max-width:_1100px)]:grid-cols-1">
         <Card>
           <div className="flex items-center justify-between gap-4 mb-7 [&_h2]:m-0">
             <h2>AI가 이해한 나의 모습</h2>
@@ -309,23 +334,25 @@ export default function CloneDashboard() {
             </div>
           )}
           <div className="space-y-5">
-            {information.map(([label, value, domain]) => (
+            {information.map(([label, value, domain], index) => (
               <div key={label}>
-                <div className="flex items-center justify-between gap-4 text-[13px] mb-2">
-                  <span className="font-medium">{label}</span>
-                  <span className="text-muted tabular-nums">
-                    {value === null ? "평가 전" : <>{value}<span className="text-[11px]"> / 100</span></>}
-                  </span>
-                </div>
+                <button type="button" onClick={() => setSelectedDomain({ jwt, code: profileDomains[index][0] })}
+                  aria-pressed={activeDomain === profileDomains[index][0]} aria-controls="profile-elements-card"
+                  className={`grid w-full grid-cols-[110px_minmax(0,1fr)_56px] items-center gap-3 rounded-lg p-2 text-left text-[13px] cursor-pointer hover:bg-green-light focus-visible:outline-2 focus-visible:outline-green [@media(max-width:_760px)]:grid-cols-[96px_minmax(0,1fr)_48px] [@media(max-width:_760px)]:gap-2 ${activeDomain === profileDomains[index][0] ? "bg-green-light ring-1 ring-green" : ""}`}>
+                <span className="font-medium break-keep">{label}</span>
                 {value !== null ? <progress
                   value={value}
                   max="100"
                   aria-label={`${label} 정보 충분성`}
-                  className="block"
+                  className="block w-full min-w-0"
                 >
                   {value} / 100
                 </progress> : <div className="h-2 rounded-full bg-green-light" aria-hidden="true" />}
-                {domain && (domain.explanation || Object.keys(domain.criteria ?? {}).length > 0 || domain.missingInformation?.length > 0 || domain.suggestedQuestions?.length > 0) && (
+                <span className="text-right text-muted tabular-nums whitespace-nowrap">
+                  {value === null ? "평가 전" : <>{value}<span className="text-[11px]"> %</span></>}
+                </span>
+                </button>
+                {/* {domain && (domain.explanation || Object.keys(domain.criteria ?? {}).length > 0 || domain.missingInformation?.length > 0 || domain.suggestedQuestions?.length > 0) && (
                   <details className="mt-3 rounded-lg border border-line p-3 text-[13px]">
                     <summary className="cursor-pointer text-green focus-visible:outline-2 focus-visible:outline-green">{label} 평가 상세</summary>
                     {domain.explanation && <p className="text-muted mt-3 mb-2">{domain.explanation}</p>}
@@ -344,12 +371,63 @@ export default function CloneDashboard() {
                     {domain.missingInformation?.length > 0 && <div className="mt-3"><p className="font-medium mb-1">더 필요한 정보</p><ul className="list-disc pl-5 text-muted space-y-1">{domain.missingInformation.map((text, index) => <li key={index}>{text}</li>)}</ul></div>}
                     {domain.suggestedQuestions?.length > 0 && <div className="mt-3"><p className="font-medium mb-1">다음에 이야기해 볼 질문</p><ul className="list-disc pl-5 text-muted space-y-1">{domain.suggestedQuestions.map((text, index) => <li key={index}>{text}</li>)}</ul></div>}
                   </details>
-                )}
+                )} */}
               </div>
             ))}
           </div>
         </Card>
       </div>
+      {activeDomain && (
+        <section id="profile-elements-card" aria-labelledby="profile-elements-title" className="mt-5">
+          <Card>
+            <div className="flex items-center justify-between gap-4 mb-3">
+              <h2 id="profile-elements-title" className="m-0">{activeDomainLabel} · 세부 성향</h2>
+              <button type="button" onClick={() => setSelectedDomain(null)} aria-label="세부 성향 닫기"
+                className="flex size-9 items-center justify-center rounded-lg text-muted hover:bg-green-light focus-visible:outline-2 focus-visible:outline-green">×</button>
+            </div>
+            {!currentElements && <p role="status" className="text-muted">성향 요소를 불러오는 중입니다.</p>}
+            {currentElements?.error && <div role="alert" className="text-muted">성향 요소를 불러오지 못했습니다. <button type="button" onClick={() => setElementRetry((value) => value + 1)} className="text-green underline">다시 시도</button></div>}
+            {currentElements?.elements && (
+              <div className="flex min-w-0">
+                <div aria-hidden="true" className="relative h-80 w-14 shrink-0 text-right text-[12px] text-muted">
+                  <span className="absolute right-2 top-0 -translate-y-1/2">+100%</span>
+                  <span className="absolute right-2 top-1/4 -translate-y-1/2">+50%</span>
+                  <span className="absolute right-2 top-1/2 -translate-y-1/2 font-bold text-ink">0%</span>
+                  <span className="absolute right-2 top-3/4 -translate-y-1/2">-50%</span>
+                  <span className="absolute right-2 bottom-0 translate-y-1/2">-100%</span>
+                </div>
+                <div className="min-w-0 flex-1 overflow-x-auto pb-3 pt-4 -mt-4" tabIndex={0} role="region" aria-label={`${activeDomainLabel} 20개 요소 세로 막대그래프, 좌우로 스크롤 가능`}>
+                <div className="relative grid min-w-[1280px] grid-cols-20">
+                  <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-80 border-l border-line">
+                    <div className="absolute inset-x-0 top-0 border-t border-line" />
+                    <div className="absolute inset-x-0 top-1/4 border-t border-line" />
+                    <div className="absolute inset-x-0 top-1/2 border-t-2 border-ink/50" />
+                    <div className="absolute inset-x-0 top-3/4 border-t border-line" />
+                    <div className="absolute inset-x-0 bottom-0 border-t border-line" />
+                  </div>
+                  {currentElements.elements.map((element) => {
+                    const percentage = element.score === null ? null : Math.round((element.score - 50) * 200) / 100;
+                    const text = percentage === null ? "미확인" : `${percentage > 0 ? "+" : ""}${percentage}%`;
+                    return <div key={element.code} className="relative min-w-0 px-2 text-center">
+                      <div role={percentage === null ? "img" : "meter"} aria-label={percentage === null ? `${element.label} 미확인` : element.label}
+                        aria-valuemin={percentage === null ? undefined : -100} aria-valuemax={percentage === null ? undefined : 100}
+                        aria-valuenow={percentage ?? undefined} aria-valuetext={text}
+                        className="relative mx-auto h-80 w-8" title={`${element.label}: ${text}`}>
+                        {percentage !== null && percentage !== 0 && <span className={`absolute inset-x-0 ${percentage < 0 ? "bg-muted" : "bg-green"}`}
+                          style={{ top: `${percentage > 0 ? 50 - percentage / 2 : 50}%`, height: `${Math.abs(percentage) / 2}%` }} />}
+                        {percentage === 0 && <span className="absolute left-1/2 top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-green" />}
+                      </div>
+                      <span className="mt-3 block break-keep text-[12px] leading-relaxed">{element.label}</span>
+                      <span className="mt-1 block text-[11px] tabular-nums text-muted">{text}</span>
+                    </div>;
+                  })}
+                </div>
+                </div>
+              </div>
+            )}
+          </Card>
+        </section>
+      )}
     </>
   );
 }

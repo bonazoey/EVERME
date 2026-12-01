@@ -379,7 +379,7 @@ CREATE TABLE "member" (
   "nationality" text,
   "phone" text,
   "gender" text,
-  "active" boolean NOT NULL DEFAULT true,
+  "is_active" boolean NOT NULL DEFAULT true,
   "name" text NOT NULL,
   "infomation" jsonb,
   "profile_version" bigint NOT NULL DEFAULT 0,
