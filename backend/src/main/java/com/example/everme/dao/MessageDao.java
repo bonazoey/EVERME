@@ -4,10 +4,8 @@ import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
-import org.springframework.context.annotation.Profile;
 
 @Mapper
-@Profile("!clone-lab")
 public interface MessageDao {
 
   // ------------------------------------------------------------------------------------------------------------------
@@ -23,9 +21,6 @@ public interface MessageDao {
 
   // 대화 원문 한 건의 임베딩 벡터를 갱신한다.
   void updateMessageEmbedding(@Param("id") Long id, @Param("embedding") String embedding);
-
-  // 세션의 분석 대기 원문을 분석 완료 상태로 변경한다.
-  void updateMessagesAnalyzed(@Param("sessionId") Long sessionId);
 
   // 분석 초안이 무효화된 세션의 분석 완료 원문을 대기 상태로 되돌린다.
   void updateMessagesPending(@Param("sessionId") Long sessionId);

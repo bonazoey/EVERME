@@ -20,14 +20,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 분야별 DB 행과 모델에서 사용하는 요소별 프로필 구조를 연결한다.
 // 분야별 프로필 조회·점수 누적 계산·갱신을 담당한다.
 @Service
-@Profile("!clone-lab")
 public class ProfileService {
   private final MemberDao memberDao;
   private final ProfileDao profileDao;

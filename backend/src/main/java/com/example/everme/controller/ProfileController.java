@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -22,12 +23,14 @@ import com.example.everme.entity.CloneAssessmentDomains;
 import com.example.everme.entity.CloneAssessments;
 import com.example.everme.service.JwtService;
 import com.example.everme.service.ProfileService;
+import com.example.everme.service.OwnerConversationService;
+import com.example.everme.common.ApiMemberContext;
 
 import lombok.extern.slf4j.Slf4j;
 
 // 회원 기본정보와 구분해 로그인 회원의 누적 성향 점수를 조회한다.
 @RestController
-@RequestMapping("/api/profile")
+@RequestMapping("/profile")
 @Slf4j
 public class ProfileController {
 
@@ -35,12 +38,24 @@ public class ProfileController {
   private final JwtService jwtService;
   private final ProfileService profileService;
   private final Catalog catalog;
+  private final ApiMemberContext members;
+  private final OwnerConversationService ownerConversationService;
 
   // 생성자
-  public ProfileController(JwtService jwtService, ProfileService profileService, Catalog catalog) {
+  public ProfileController(JwtService jwtService, ProfileService profileService, Catalog catalog,
+      ApiMemberContext members, OwnerConversationService ownerConversationService) {
     this.jwtService = jwtService;
     this.profileService = profileService;
     this.catalog = catalog;
+    this.members = members;
+    this.ownerConversationService = ownerConversationService;
+  }
+
+  // 인증 회원의 미분석 대화를 반영하고 누적 프로필의 대시보드 평가를 갱신한다.
+  @PostMapping(value = "/refresh", produces = "application/json")
+  public ResponseEntity<Map<String, Object>> refresh(@RequestHeader(value = "Authorization", required = false) String auth) {
+    String email = members.email(auth);
+    return ResponseEntity.ok(ownerConversationService.refreshPending(email));
   }
 
   // 요소 명세는 일반 서비스 카탈로그에서 읽고 점수는 본인 프로필에서만 조회한다.

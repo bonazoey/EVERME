@@ -26,13 +26,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.context.annotation.Profile;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 정보이용자 대화와 대변인 답변·근거 확인을 조율한다.
 @Service
-@Profile("!clone-lab")
 public class CloneConversationService {
   private final SessionDao sessionDao;
   private final MessageDao messageDao;

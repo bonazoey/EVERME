@@ -13,12 +13,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.context.annotation.Profile;
+
 import org.springframework.stereotype.Service;
 
 // 실험 설정 조회·결과 내보내기·합성 인물 평가를 제공한다.
 @Service
-@Profile("!clone-lab & migration-test")
 // 테스트 코드: 설정 비교·내보내기·합성 인물 평가를 제공한다. 일반 업무에서는 사용하지 않는다.
 public class ExperimentService {
   private final SessionDao sessionDao;

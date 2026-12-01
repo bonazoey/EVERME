@@ -10,7 +10,6 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
 import org.springframework.core.env.Environment;
 import org.springframework.retry.support.RetryTemplate;
 
@@ -21,7 +20,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 일반 백엔드 AI 통신과 단계별 모델을 구성한다. Lab 설정은 별도 프로필로 유지한다.
 @Configuration(proxyBeanMethods = false)
-@Profile("!clone-lab")
 public class AiConfiguration {
   // 일반 패키지의 AI 구현에 단계별 모델과 추론 강도를 전달한다.
   @Bean

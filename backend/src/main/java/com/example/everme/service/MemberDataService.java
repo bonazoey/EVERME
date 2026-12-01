@@ -23,13 +23,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 대화 처리용 회원 조회·존재 확인·잠금을 담당한다. 인증은 기존 MemberService가 담당한다.
 @Service
-@Profile("!clone-lab")
 public class MemberDataService {
   private final MemberDao memberDao;
   private final SessionDao sessionDao;

@@ -85,10 +85,6 @@
       COALESCE((CAST(#{metadata} AS jsonb)->>'access_level')::int, 4))
   ]]></insert>
 
-  <update id="updateMessagesAnalyzed"><![CDATA[
-    UPDATE public.session_messages SET status='analyzed'
-    WHERE metadata->>'session_id'=CAST(#{sessionId} AS text) AND status='pending'
-  ]]></update>
 
   <update id="updateMessagesPending"><![CDATA[
     UPDATE public.session_messages SET status='pending'

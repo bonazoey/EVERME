@@ -8,12 +8,10 @@ import com.example.everme.dao.MessageDao;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.Map;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 // 사용자·정보이용자 원문의 공통 저장 형식을 구성하는 내부 협력 객체다.
 @Component
-@Profile("!clone-lab")
 public class MessageWriter {
   private final SessionDao sessionDao;
   private final MessageDao messageDao;

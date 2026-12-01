@@ -23,13 +23,11 @@ import java.util.Set;
 import java.util.Comparator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 프로필 버전별 정보 충분성을 평가하고 전체·분류별 결과를 함께 저장한다.
 @Service
-@Profile("!clone-lab")
 public class DashboardAssessmentService {
   private static final Logger log = LoggerFactory.getLogger(DashboardAssessmentService.class);
   private static final String POLICY = "dashboard-readiness-v2";

@@ -2,7 +2,7 @@ package com.example.everme.controller;
 
 import com.example.everme.dto.*;
 import com.example.everme.common.ApiMemberContext;
-import com.example.everme.service.OwnerDialogueService;
+import com.example.everme.service.OwnerConversationService;
 import com.example.everme.dto.QueryResponse;
 import com.example.everme.entity.Sessions;
 import com.example.everme.entity.SessionMessages;
@@ -18,16 +18,17 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequestMapping(value = "/api/owner/conversations", produces = "application/json")
 public class OwnerConversationController {
+    
     private final ApiMemberContext members;
-    private final ObjectProvider<OwnerDialogueService> conversations;
+    private final ObjectProvider<OwnerConversationService> conversations;
 
-    public OwnerConversationController(ApiMemberContext members, ObjectProvider<OwnerDialogueService> conversations) {
+    public OwnerConversationController(ApiMemberContext members, ObjectProvider<OwnerConversationService> conversations) {
         this.members = members;
         this.conversations = conversations;
     }
 
-    private OwnerDialogueService service() {
-        OwnerDialogueService service = conversations.getIfAvailable();
+    private OwnerConversationService service() {
+        OwnerConversationService service = conversations.getIfAvailable();
         if (service == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "대화 서비스를 사용할 수 없습니다.");
         return service;
     }
