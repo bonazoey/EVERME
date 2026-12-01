@@ -20,11 +20,11 @@ class MemberWithdrawalTest {
         AccountController controller = new AccountController(new ApiMemberContext(jwt, members), members);
 
         assertEquals(401, assertThrows(ResponseStatusException.class, () -> controller.withdraw(null)).getStatusCode().value());
-        when(jwt.getEmail("invalid")).thenThrow(new JwtException("invalid"));
+        when(jwt.getEmail("Bearer invalid")).thenThrow(new JwtException("invalid"));
         assertEquals(401, assertThrows(ResponseStatusException.class, () -> controller.withdraw("Bearer invalid")).getStatusCode().value());
         verifyNoInteractions(members);
 
-        when(jwt.getEmail("valid")).thenReturn("member@example.com");
+        when(jwt.getEmail("Bearer valid")).thenReturn("member@example.com");
         Member active = new Member();
         active.setActive(true);
         when(members.getMember("member@example.com")).thenReturn(active);

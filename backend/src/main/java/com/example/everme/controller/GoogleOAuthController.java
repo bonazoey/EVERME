@@ -68,7 +68,7 @@ public class GoogleOAuthController {
     private String authenticatedEmail(String authorization) {
         if (authorization == null || !authorization.startsWith("Bearer ")) return null;
         try {
-            String email = jwt.getEmail(authorization.substring(7));
+            String email = jwt.getEmail(authorization);
             Member member = members.getMember(email);
             return member != null && member.isActive() ? email : null;
         } catch (JwtException | IllegalArgumentException ex) { return null; }
