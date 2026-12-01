@@ -10,14 +10,14 @@
       {
         "name": "social_identities",
         "schemaName": "public",
-        "x": 488,
-        "y": 592
+        "x": 16,
+        "y": 453.5590919522803
       },
       {
         "name": "clone_assessments",
         "schemaName": "public",
-        "x": 488,
-        "y": 864
+        "x": 718.7343839976475,
+        "y": 50.81556714312404
       },
       {
         "name": "member",
@@ -28,38 +28,38 @@
       {
         "name": "viewer_groups",
         "schemaName": "public",
-        "x": 488,
-        "y": 288
+        "x": 706.0258196151576,
+        "y": -282.60877143141545
       },
       {
         "name": "invitations",
         "schemaName": "public",
-        "x": 1192,
-        "y": 16
+        "x": 1140.4561680079598,
+        "y": -382.70750003386917
       },
       {
         "name": "access_grants",
         "schemaName": "public",
-        "x": 1192,
-        "y": 440
+        "x": 1154.1001235352646,
+        "y": 76.1604562428571
       },
       {
         "name": "sessions",
         "schemaName": "public",
-        "x": 488,
-        "y": 1360
+        "x": 467.247314453125,
+        "y": 1294.3872346400703
       },
       {
         "name": "runs",
         "schemaName": "public",
-        "x": 1192,
-        "y": 2984
+        "x": 1516.8106211108477,
+        "y": 2771.80054014866
       },
       {
         "name": "session_messages",
         "schemaName": "public",
-        "x": 1192,
-        "y": 2488
+        "x": 1929.211420751905,
+        "y": 1261.676141925463
       },
       {
         "name": "context",
@@ -124,32 +124,32 @@
       {
         "name": "clone_access_history",
         "schemaName": "public",
-        "x": 1192,
-        "y": 872
+        "x": 1161.116633287316,
+        "y": 513.2770979801687
       },
       {
         "name": "clone_assessment_domains",
         "schemaName": "public",
-        "x": 1192,
-        "y": 1240
+        "x": 1157.553167897391,
+        "y": 922.8509442407451
       },
       {
         "name": "clone_validation_cases",
         "schemaName": "public",
-        "x": 1192,
-        "y": 1608
+        "x": 1160.3247520895552,
+        "y": 1315.0033692111751
       },
       {
         "name": "everme_settings",
         "schemaName": "public",
-        "x": 488,
-        "y": 56
+        "x": 16,
+        "y": -282.60877143141545
       },
       {
         "name": "conversation_starters",
         "schemaName": "public",
-        "x": 1192,
-        "y": 2064
+        "x": 1165.065265382275,
+        "y": 1798.9616798159557
       }
     ],
     "tableGroupCollapseStates": [],

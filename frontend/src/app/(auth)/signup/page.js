@@ -7,7 +7,7 @@ import Button from "@/components/Button";
 import Field from "@/components/Field";
 import { countries } from "@/constants/countries";
 import { formatPhoneInput } from "@/utils/phone";
-import { memberSignUp, requestEmailVerification, confirmEmailVerification } from "../../../../apis/memberApi";
+import { memberSignUp, requestEmailVerification, confirmEmailVerification } from "@/app/apis/memberApi";
 import { AuthContext } from "@/app/context/AuthContext";
 
 

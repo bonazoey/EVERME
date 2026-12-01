@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { requestAccountRecovery } from "../../../../apis/memberApi";
+import { requestAccountRecovery } from "@/app/apis/memberApi";
 import Button from "@/components/Button";
 import Field from "@/components/Field";
 import Notice from "@/components/Notice";

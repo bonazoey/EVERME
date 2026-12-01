@@ -174,14 +174,24 @@ public class OwnerConversationService {
       timing.mark("load_db_and_prepare_input");
       Result result = ai.structured(
           "answer",
-          Prompts.OWNER_REPLY,
+          Prompts.OWNER_REPLY_WITH_CLASSIFICATION,
           input,
-          schemas.object(Map.of("assistant", schemas.string())));
+          schemas.ownerReplyWithClassification());
       timing.mark("answer_llm");
       String reply = JsonUtils.text(result.data().get("assistant"));
       Validation.text(reply, 8000, "AI 응답");
       List<Object> turns = JsonUtils.array();
-      turns.add(pair(content, reply));
+      Map<String, Object> turn = pair(content, reply);
+      Map<String, Object> classification = JsonUtils.map(result.data().get("userMessageClassification"));
+      String level = JsonUtils.text(classification.get("level"));
+      if (!List.of("L1", "L2", "L3", "L4").contains(level)) {
+        throw ApiException.invalid("사용자 메시지의 공개 등급 판정이 올바르지 않습니다.");
+      }
+      String reason = JsonUtils.text(classification.get("reason"));
+      Validation.text(reason, 1000, "공개 등급 판정 이유");
+      turn.put("classification", Map.of("level", level, "reason", reason,
+          "policyVersion", Prompts.MESSAGE_CLASSIFICATION_POLICY_VERSION, "source", "model"));
+      turns.add(turn);
       timing.mark("validate_turns");
       Long batch = storeTurns(
           user,
@@ -280,7 +290,7 @@ public class OwnerConversationService {
               }
               Map<String, Object> checkpoint = new LinkedHashMap<>();
               Map<String, Object> previousDetails = JsonUtils.parseMap(json, now.get("analysis"));
-              for (String field : List.of("processedEvidence", "turnCount"))
+              for (String field : List.of("processedEvidence", "turnCount", "ownerAnalyzedThrough"))
                 if (previousDetails.containsKey(field))
                   checkpoint.put(field, previousDetails.get(field));
               List<Object> processed = JsonUtils.childList(checkpoint, "processedSourceIds");
@@ -325,7 +335,8 @@ public class OwnerConversationService {
                   receivedAt,
                   answeredAt,
                   synthetic,
-                  null);
+                  null,
+                  JsonUtils.map(JsonUtils.path(turn, "classification")));
               createdIds.add(id.toString());
             }
             Map<String, Object> counted = JsonUtils.parseMap(json, records.requireBatch(user, batch).get("analysis"));

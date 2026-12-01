@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { requestPasswordReset } from "../../../../apis/memberApi";
+import { requestPasswordReset } from "@/app/apis/memberApi";
 import Button from "@/components/Button";
 import Field from "@/components/Field";
 import Notice from "@/components/Notice";

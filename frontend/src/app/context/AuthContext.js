@@ -1,7 +1,8 @@
 "use client";
 
 import { createContext, useEffect, useState } from "react";
-import api from "../../../apis/axios";
+import api from "@/app/apis/axios";
+import { getMyMember } from "@/app/apis/memberApi";
 
 export const AuthContext = createContext(null);
 
@@ -12,9 +13,7 @@ export default function AuthContextProvider({ children }) {
   const [isInitialized, setIsInitialized] = useState(false);
 
   useEffect(() => {
-
     const savedJwt = localStorage.getItem("jwt");
-
     if (savedJwt) {
       api.defaults.headers.common.Authorization = `Bearer ${savedJwt}`;
       /* eslint-disable react-hooks/set-state-in-effect */
@@ -27,7 +26,7 @@ export default function AuthContextProvider({ children }) {
   useEffect(() => {
     if (!jwt) return;
     let cancelled = false;
-    api.get("/api/me", { headers: { Authorization: `Bearer ${jwt}` } })
+    getMyMember(jwt)
       .then((response) => {
         if (!cancelled) {
           setUser(response.data);

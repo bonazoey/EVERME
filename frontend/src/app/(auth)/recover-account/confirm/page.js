@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
-import { recoverAccount } from "../../../../../apis/memberApi";
+import { recoverAccount } from "@/app/apis/memberApi";
 import Button from "@/components/Button";
 import Notice from "@/components/Notice";
 

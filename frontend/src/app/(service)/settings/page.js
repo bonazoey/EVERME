@@ -3,7 +3,7 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AuthContext } from "@/app/context/AuthContext";
-import { withdrawMember, getGoogleConnection, startGoogleConnection, disconnectGoogle, getConversationSettings, updateConversationSettings } from "../../../../apis/memberApi";
+import { withdrawMember, getGoogleConnection, startGoogleConnection, disconnectGoogle, getConversationSettings, updateConversationSettings } from "@/app/apis/memberApi";
 import Badge from "@/components/Badge";
 import Button from "@/components/Button";
 import Modal from "@/components/Modal";

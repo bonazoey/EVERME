@@ -3,8 +3,8 @@
     "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.dao.MemberDao">
 
-    <insert id="insert" parameterType="Member">
-        INSERT INTO public.member (name, email, password, birth_date, nationality, phone, gender, active, created_at, information)
+    <insert id="insert" parameterType="com.example.everme.entity.Member">
+        INSERT INTO public.member (name, email, password, birth_date, nationality, phone, gender, is_active, created_at, information)
         VALUES (#{name}, #{email}, #{password}, #{birthDate}, #{nationality}, #{phone},
                 #{gender}, #{active}, COALESCE(CAST(#{createdAt} AS timestamp), CURRENT_TIMESTAMP),
                 jsonb_build_object(
@@ -42,55 +42,55 @@
     </update>
 
     <update id="updatePassword">
-        UPDATE public.member SET password = #{password} WHERE email = #{email} AND active = true
+        UPDATE public.member SET password = #{password} WHERE email = #{email} AND is_active = true
     </update>
     <update id="updateProfile">
         UPDATE public.member SET name = #{name}, birth_date = #{birthDate}, nationality = #{nationality},
                           phone = #{phone}, gender = #{gender}
-        WHERE email = #{email} AND active = true
+        WHERE email = #{email} AND is_active = true
     </update>
     <update id="deactivate">
-        UPDATE public.member SET active = false WHERE email = #{email} AND active = true
+        UPDATE public.member SET is_active = false WHERE email = #{email} AND is_active = true
     </update>
     <update id="reactivate">
-        UPDATE public.member SET active = true WHERE email = #{email} AND active = false
+        UPDATE public.member SET is_active = true WHERE email = #{email} AND is_active = false
     </update>
-    <select id="selectById" resultType="Member">
-        SELECT name, email, password, birth_date, nationality, phone, gender, active, created_at
+    <select id="selectById" resultType="com.example.everme.entity.Member">
+        SELECT name, email, password, birth_date, nationality, phone, gender, is_active AS active, created_at
         FROM member
         WHERE email = #{email}
-        and active  = true
+        and is_active  = true
     </select>
-    <select id="selectForLogin" resultType="Member">
-        SELECT name, email, password, birth_date, nationality, phone, gender, active, created_at
+    <select id="selectForLogin" resultType="com.example.everme.entity.Member">
+        SELECT name, email, password, birth_date, nationality, phone, gender, is_active AS active, created_at
         FROM public.member WHERE email = #{email}
     </select>
 
    
 
     <select id="selectMemberByEmail" resultType="com.example.everme.entity.Member">
-        SELECT name, email, password, birth_date, nationality, phone, gender, active, created_at
+        SELECT name, email, password, birth_date, nationality, phone, gender, is_active AS active, created_at
         FROM public.member
         WHERE email = #{email}
-        and active  = true
+        and is_active = true
     </select>
 
 
 
 <select id="selectAllMembers" resultType="map"><![CDATA[
-    SELECT email,name,profile_version,created_at FROM public.member WHERE active=true ORDER BY created_at DESC
+    SELECT email,name,profile_version,created_at FROM public.member WHERE is_active=true ORDER BY created_at DESC
   ]]></select>
 
   <select id="selectMember" resultType="map"><![CDATA[
-    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND active=true
+    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND is_active=true
   ]]></select>
 
   <select id="selectMemberForUpdate" resultType="map"><![CDATA[
-    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND active=true FOR UPDATE
+    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND is_active=true FOR UPDATE
   ]]></select>
 
   <insert id="insertLabMember"><![CDATA[
-    INSERT INTO public.member(email,name,persona,active) VALUES(#{email},#{name},CAST(#{persona} AS jsonb),true)
+    INSERT INTO public.member(email,name,persona,is_active) VALUES(#{email},#{name},CAST(#{persona} AS jsonb),true)
   ]]></insert>
 
   <update id="updateProfileVersion"><![CDATA[
