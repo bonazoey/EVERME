@@ -73,13 +73,15 @@ public final class QueryResponse {
     private Integer ordinal;
     private @JsonProperty("user_text") String userText;
     private @JsonProperty("assistant_text") String assistantText;
+    private @JsonProperty("access_level") Integer accessLevel;
 
     public static Turn from(Map<String, Object> row) {
       Number ordinal = (Number) row.get("ordinal");
       return new Turn(identifier(row, "id"), identifier(row, "session_id"), identifier(row, "sequence_no"),
           (Date) row.get("created_at"), (String) row.get("status"), (String) row.get("metadata"),
           ordinal == null ? null : ordinal.intValue(),
-          (String) row.get("user_text"), (String) row.get("assistant_text"));
+          (String) row.get("user_text"), (String) row.get("assistant_text"),
+          row.get("access_level") == null ? null : ((Number) row.get("access_level")).intValue());
     }
   }
 

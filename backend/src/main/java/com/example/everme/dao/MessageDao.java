@@ -34,6 +34,13 @@ public interface MessageDao {
   void updateMessageStatus(@Param("id") Long id, @Param("status") String status);
 
   // ------------------------------------------------------------------------------------------------------------------
+  // select
+  // ------------------------------------------------------------------------------------------------------------------
+
+  // 로그인 회원의 사용자 대화에서 공백이 아닌 사용자 메시지 수를 조회한다.
+  long selectUserMessageCount(@Param("ownerEmail") String ownerEmail);
+
+  // ------------------------------------------------------------------------------------------------------------------
   // selectAll
   // ------------------------------------------------------------------------------------------------------------------
 
@@ -57,4 +64,7 @@ public interface MessageDao {
 
   // 소유자 대화 중 임베딩 보완이 필요한 원문을 조회한다.
   List<Map<String, Object>> selectAllOwnerMessagesWithoutEmbedding(@Param("ownerEmail") String ownerEmail);
+
+  // 평가 근거 ID의 원문을 소유자 대화 범위에서만 조회한다.
+  List<Map<String, Object>> selectAllAssessmentSources(@Param("ownerEmail") String ownerEmail, @Param("ids") List<Long> ids);
 }

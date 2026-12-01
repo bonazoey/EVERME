@@ -39,9 +39,9 @@ class ProfileUpdateTest {
         ProfileRequest request = new ProfileRequest();
         assertEquals(401, assertThrows(ResponseStatusException.class, () -> controller.updateProfile(null, request)).getStatusCode().value());
         verifyNoInteractions(members);
-        when(jwt.getEmail("token")).thenReturn("owner@example.com");
+        when(jwt.getEmail("Bearer token")).thenReturn("owner@example.com");
         Member active = new Member();
-        active.setActive(true);
+        active.setIsActive(true);
         when(members.getMember("owner@example.com")).thenReturn(active);
         assertEquals(401, controller.updateProfile("Bearer token", request).getStatusCode().value());
         verify(members).updateProfile("owner@example.com", request);

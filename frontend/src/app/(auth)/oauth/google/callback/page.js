@@ -3,7 +3,7 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AuthContext } from "@/app/context/AuthContext";
-import { googleOAuthResult } from "../../../../../../apis/memberApi";
+import { googleOAuthResult } from "@/app/apis/memberApi";
 import Button from "@/components/Button";
 
 const GoogleCallbackPage = () => {

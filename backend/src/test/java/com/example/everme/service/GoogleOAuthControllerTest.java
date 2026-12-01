@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import java.net.URI;
 import com.example.everme.controller.GoogleOAuthController;
+import com.example.everme.common.ApiMemberContext;
 import com.example.everme.entity.Member;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -16,7 +17,7 @@ class GoogleOAuthControllerTest {
     void callbackRejectsInvalidStateAndNeverAuthenticates() {
         GoogleOAuthService google = mock(GoogleOAuthService.class);
         when(google.authorizationUri(anyString(), anyString())).thenReturn(URI.create("https://accounts.google.com/"));
-        GoogleOAuthController controller = new GoogleOAuthController(google, mock(JwtService.class), mock(MemberService.class), "http://localhost:3000");
+        GoogleOAuthController controller = new GoogleOAuthController(google, mock(JwtService.class), mock(MemberService.class), mock(ApiMemberContext.class), "http://localhost:3000");
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setSession(new MockHttpSession());
         controller.start(request);
@@ -36,7 +37,7 @@ class GoogleOAuthControllerTest {
         when(google.authenticate(eq("code"), anyString())).thenReturn(identity);
         when(google.linkedMember(identity)).thenReturn(member);
         when(jwt.createToken(member)).thenReturn("jwt-token");
-        GoogleOAuthController controller = new GoogleOAuthController(google, jwt, mock(MemberService.class), "http://localhost:3000");
+        GoogleOAuthController controller = new GoogleOAuthController(google, jwt, mock(MemberService.class), mock(ApiMemberContext.class), "http://localhost:3000");
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setSession(new MockHttpSession());
         String state = UriComponentsBuilder.fromUri(controller.start(request).getHeaders().getLocation()).build().getQueryParams().getFirst("state");
@@ -57,7 +58,7 @@ class GoogleOAuthControllerTest {
         var identity = new GoogleOAuthService.Identity("new-sub", "existing@example.com", "Name");
         when(google.authenticate(eq("code"), anyString())).thenReturn(identity);
         when(google.emailExists(identity)).thenReturn(true);
-        GoogleOAuthController controller = new GoogleOAuthController(google, jwt, mock(MemberService.class), "http://localhost:3000");
+        GoogleOAuthController controller = new GoogleOAuthController(google, jwt, mock(MemberService.class), mock(ApiMemberContext.class), "http://localhost:3000");
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setSession(new MockHttpSession());
         String state = UriComponentsBuilder.fromUri(controller.start(request).getHeaders().getLocation()).build().getQueryParams().getFirst("state");

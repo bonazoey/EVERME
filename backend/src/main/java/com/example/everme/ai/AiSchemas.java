@@ -65,6 +65,43 @@ public class AiSchemas {
     return object(Map.of("turns", array(object(Map.of("user", string(), "assistant", string())))));
   }
 
+  public Map<String, Object> ownerReplyWithClassification() {
+    return object(Map.of("assistant", string(), "userMessageClassification",
+        object(Map.of("level", enumeration(List.of("L1", "L2", "L3", "L4")), "reason", string()))));
+  }
+
+  public Map<String, Object> dashboardAssessment(Catalog catalog, Map<String, List<String>> allowedEvidence) {
+    Map<String, Map<String, Object>> domains = new LinkedHashMap<>();
+    for (String domain : catalog.domains().keySet()) {
+      List<Map<String, Object>> alternatives = new ArrayList<>();
+      for (String code : catalog.domains().get(domain)) {
+        List<String> ids = allowedEvidence.getOrDefault(code, List.of());
+        if (!ids.isEmpty()) {
+          alternatives.add(object(Map.of("code", enumeration(List.of(code)),
+              "sourceIds", array(enumeration(ids), 1, ids.size()))));
+        }
+      }
+      Map<String, Object> evidence;
+      if (alternatives.isEmpty()) {
+        evidence = array(object(Map.of("code", string(), "sourceIds", array(string()))), 0, 0);
+      } else {
+        Map<String, Object> item = alternatives.size() == 1 ? alternatives.getFirst() : Map.of("anyOf", alternatives);
+        evidence = array(item, 0, alternatives.size());
+      }
+      Map<String, Object> level = integer(0, alternatives.isEmpty() ? 0 : 4);
+      domains.put(domain, object(Map.of(
+          "evidenceQuality", object(Map.of("level", level, "explanation", string())),
+          "contextualDiversity", object(Map.of("level", level, "explanation", string())),
+          "consistency", object(Map.of("level", level, "explanation", string())),
+          "explanation", string(), "missingInformation", array(string()),
+          "suggestedQuestions", array(string(), 0, 3),
+          "evidence", evidence)));
+    }
+    return object(Map.of("summaryProfile", object(Map.of("title", string(), "description", string(),
+        "keywords", array(object(Map.of("label", string(), "description", string())), 0, 5))),
+        "domains", object(domains)));
+  }
+
   public Map<String, Object> analysis(Catalog catalog) {
     Map<String, Object> element =
         object(

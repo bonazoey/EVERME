@@ -2,8 +2,7 @@ package com.example.everme.controller;
 
 import com.example.everme.dto.*;
 import com.example.everme.common.ApiMemberContext;
-import com.example.everme.service.OwnerConversationService;
-import com.example.everme.dto.ApiResponse;
+import com.example.everme.service.OwnerDialogueService;
 import com.example.everme.dto.QueryResponse;
 import com.example.everme.entity.Sessions;
 import com.example.everme.entity.SessionMessages;
@@ -20,15 +19,15 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping(value = "/api/owner/conversations", produces = "application/json")
 public class OwnerConversationController {
     private final ApiMemberContext members;
-    private final ObjectProvider<OwnerConversationService> conversations;
+    private final ObjectProvider<OwnerDialogueService> conversations;
 
-    public OwnerConversationController(ApiMemberContext members, ObjectProvider<OwnerConversationService> conversations) {
+    public OwnerConversationController(ApiMemberContext members, ObjectProvider<OwnerDialogueService> conversations) {
         this.members = members;
         this.conversations = conversations;
     }
 
-    private OwnerConversationService service() {
-        OwnerConversationService service = conversations.getIfAvailable();
+    private OwnerDialogueService service() {
+        OwnerDialogueService service = conversations.getIfAvailable();
         if (service == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "대화 서비스를 사용할 수 없습니다.");
         return service;
     }
@@ -44,8 +43,12 @@ public class OwnerConversationController {
 
     /** FR-022: 본인 대화 생성. 서버가 kind=personal과 인증 참여자를 결정한다. */
     @PostMapping("")
-    public ResponseEntity<?> create() {
-        return null;
+    public ResponseEntity<?> create(@RequestHeader(value = "Authorization", required = false) String authorization, @Valid @RequestBody MessageRequest request) {
+        String email = members.email(authorization);
+        Sessions session = new Sessions();
+        SessionMessages message = new SessionMessages();
+        message.setUserText(request.getContent());
+        return ResponseEntity.status(HttpStatus.CREATED).body(QueryResponse.Detail.from(service().message(email, session, message)));
     }
 
     /** FR-023: 본인 사용자 대화 조회. */
@@ -69,14 +72,14 @@ public class OwnerConversationController {
 
     /** FR-009,014~016,021: 사용자 메시지 저장·AI 대화. 정보 추출·ETL 예약은 후속 서비스 내부 작업. */
     @PostMapping("/{conversationId}/messages")
-    public ResponseEntity<ApiResponse> send(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @Valid @RequestBody MessageRequest request) {
+    public ResponseEntity<QueryResponse.Detail> send(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @Valid @RequestBody MessageRequest request) {
         String email = members.email(authorization);
         Sessions session = new Sessions();
         session.setSessionId(conversationId);
         SessionMessages message = new SessionMessages();
         message.setSessionId(conversationId);
         message.setUserText(request.getContent());
-        return ResponseEntity.ok(new ApiResponse(service().message(email, session, message)));
+        return ResponseEntity.ok(QueryResponse.Detail.from(service().message(email, session, message)));
     }
 
     /** FR-013: 응답 스트림 구독 (향후 SSE). */

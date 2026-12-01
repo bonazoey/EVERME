@@ -6,7 +6,7 @@ import Link from "next/link";
 import { AuthContext } from "@/app/context/AuthContext";
 import { countries } from "@/constants/countries";
 import { formatPhoneInput } from "@/utils/phone";
-import { googleSignupInfo, googleSignup } from "../../../../../../apis/memberApi";
+import { googleSignupInfo, googleSignup } from "@/app/apis/memberApi";
 import Button from "@/components/Button";
 import Field from "@/components/Field";
 

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useContext, useRef, useState } from "react";
-import { updateMemberProfile } from "../../../../apis/memberApi";
+import { updateMemberProfile } from "@/app/apis/memberApi";
 import { AuthContext } from "@/app/context/AuthContext";
 import Card from "@/components/Card";
 import Button from "@/components/Button";

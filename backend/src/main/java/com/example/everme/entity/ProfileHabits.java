@@ -1,6 +1,7 @@
 package com.example.everme.entity;
 
 import java.math.BigDecimal;
+import java.util.Map;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -76,5 +77,5 @@ public class ProfileHabits {
   private BigDecimal review;
 
   // weight / sourceIds / reason
-  private String metadata;
+  private Map<String, Object> metadata;
 }

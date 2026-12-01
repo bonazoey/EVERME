@@ -32,7 +32,7 @@ class MemberLoginTest {
         assertEquals("wrongPassword", service.login(request));
 
         request.setPassword("password123");
-        stored.setActive(false);
+        stored.setIsActive(false);
         assertEquals("withdrawn", service.login(request));
         request.setPassword("incorrect");
         assertEquals("wrongPassword", service.login(request));

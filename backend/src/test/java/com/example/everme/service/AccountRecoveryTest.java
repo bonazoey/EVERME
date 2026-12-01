@@ -32,7 +32,7 @@ class AccountRecoveryTest {
         MemberDao dao = mock(MemberDao.class);
         JavaMailSender mail = mock(JavaMailSender.class);
         Member inactive = new Member();
-        inactive.setActive(false);
+        inactive.setIsActive(false);
         when(dao.selectForLogin("inactive@example.com")).thenReturn(inactive);
         when(dao.selectForLogin("active@example.com")).thenReturn(new Member());
         when(dao.reactivate("inactive@example.com")).thenReturn(1);
@@ -57,7 +57,7 @@ class AccountRecoveryTest {
     void resetAndRecoveryTokensCannotBeInterchanged() {
         MemberDao dao = mock(MemberDao.class);
         JavaMailSender mail = mock(JavaMailSender.class);
-        Member inactive = new Member(); inactive.setActive(false);
+        Member inactive = new Member(); inactive.setIsActive(false);
         when(dao.selectForLogin("inactive@example.com")).thenReturn(inactive);
         MemberService service = new MemberService(dao, mail, "sender@gmail.com", "https://example.com");
         service.requestAccountRecovery("inactive@example.com");

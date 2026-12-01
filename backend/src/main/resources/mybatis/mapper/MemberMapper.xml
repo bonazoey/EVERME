@@ -3,7 +3,7 @@
     "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.dao.MemberDao">
 
-    <insert id="insert" parameterType="Member">
+    <insert id="insert" parameterType="com.example.everme.entity.Member">
         INSERT INTO public.member (name, email, password, birth_date, nationality, phone, gender, is_active, created_at, information)
         VALUES (#{name}, #{email}, #{password}, #{birthDate}, #{nationality}, #{phone},
                 #{gender}, #{isActive}, COALESCE(CAST(#{createdAt} AS timestamp), CURRENT_TIMESTAMP),
@@ -55,13 +55,13 @@
     <update id="reactivate">
         UPDATE public.member SET is_active = true WHERE email = #{email} AND is_active = false
     </update>
-    <select id="selectById" resultType="Member">
+    <select id="selectById" resultType="com.example.everme.entity.Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at
         FROM member
         WHERE email = #{email}
         and is_active  = true
     </select>
-    <select id="selectForLogin" resultType="Member">
+    <select id="selectForLogin" resultType="com.example.everme.entity.Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at
         FROM public.member WHERE email = #{email}
     </select>

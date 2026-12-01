@@ -44,4 +44,5 @@ public class SessionMessages {
   private Long pairNo;
 
   private String status;
+  private Integer accessLevel;
 }

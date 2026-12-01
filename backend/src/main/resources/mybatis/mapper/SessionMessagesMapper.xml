@@ -2,8 +2,19 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.dao.MessageDao">
   <sql id="contextColumns"><![CDATA[
-    id, session_id, sequence_no, created_at, status, metadata::text, pair_no::int AS ordinal, user_text, assistant_text
+    id, session_id, sequence_no, created_at, status, metadata::text, pair_no::int AS ordinal, user_text, assistant_text, access_level
   ]]></sql>
+
+  <!-- select -->
+
+  <select id="selectUserMessageCount" resultType="long">
+    SELECT count(*)
+    FROM public.session_messages m
+    JOIN public.sessions s ON s.session_id = m.session_id
+    WHERE s.owner_email = #{ownerEmail}
+      AND s.conversation_type = 'owner'
+      AND m.user_text ~ '[^[:space:]]'
+  </select>
 
   <select id="selectAllSessionPairs" resultType="map"><![CDATA[
     SELECT id,pair_no,user_text,assistant_text FROM public.session_messages
@@ -59,7 +70,7 @@
 
   <insert id="insertSessionMessage"><![CDATA[
     INSERT INTO public.session_messages(id,session_id,content,embedding,metadata,user_text,assistant_text,
-      user_received_at,assistant_received_at,pair_no,status)
+      user_received_at,assistant_received_at,pair_no,status,access_level)
     VALUES(#{id},
       (CAST(#{metadata} AS jsonb)->>'session_id')::bigint,
       #{content},
@@ -70,7 +81,8 @@
       (CAST(#{metadata} AS jsonb)->>'user_received_at')::timestamptz,
       (CAST(#{metadata} AS jsonb)->>'assistant_received_at')::timestamptz,
       (CAST(#{metadata} AS jsonb)->>'ordinal')::bigint,
-      CAST(#{status} AS public.message_status))
+      CAST(#{status} AS public.message_status),
+      COALESCE((CAST(#{metadata} AS jsonb)->>'access_level')::int, 4))
   ]]></insert>
 
   <update id="updateMessagesAnalyzed"><![CDATA[
@@ -86,4 +98,12 @@
   <update id="updateMessageStatus"><![CDATA[
     UPDATE public.session_messages SET status=CAST(#{status} AS public.message_status) WHERE id=#{id}
   ]]></update>
+  <!-- selectAll -->
+  <select id="selectAllAssessmentSources" resultType="map">
+    SELECT m.id, m.user_text FROM public.session_messages m
+    JOIN public.sessions s ON s.session_id = m.session_id
+    WHERE s.owner_email = #{ownerEmail} AND s.conversation_type = 'owner'
+    AND m.id IN
+    <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+  </select>
 </mapper>

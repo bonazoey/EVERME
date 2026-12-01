@@ -1,18 +1,49 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.dao.ProfileDao">
+  <resultMap id="profileInterestsResult" type="com.example.everme.entity.ProfileInterests">
+    <id column="id" property="id" />
+    <result column="member_email" property="memberEmail" />
+    <result column="technology" property="technology" />
+    <result column="science" property="science" />
+    <result column="history" property="history" />
+    <result column="philosophy" property="philosophy" />
+    <result column="society" property="society" />
+    <result column="finance" property="finance" />
+    <result column="literature" property="literature" />
+    <result column="visual_art" property="visualArt" />
+    <result column="music" property="music" />
+    <result column="film_performance" property="filmPerformance" />
+    <result column="gaming" property="gaming" />
+    <result column="sports" property="sports" />
+    <result column="travel" property="travel" />
+    <result column="outdoors" property="outdoors" />
+    <result column="cooking_food" property="cookingFood" />
+    <result column="fashion" property="fashion" />
+    <result column="craft" property="craft" />
+    <result column="animals" property="animals" />
+    <result column="social_gatherings" property="socialGatherings" />
+    <result column="collecting" property="collecting" />
+    <result column="metadata" property="metadata" typeHandler="com.example.everme.common.JsonbTypeHandler" />
+  </resultMap>
+
+  <!-- insert -->
   <insert id="insertProfileInterestsRow">
-    INSERT INTO public.profile_interests(member_email) VALUES(#{memberEmail}) ON CONFLICT(member_email) DO NOTHING
+    INSERT INTO public.profile_interests(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
   </insert>
 
-  <select id="selectProfileInterestsRow" resultType="string">
-    SELECT (to_jsonb(p)-'member_email'-'id')::text FROM public.profile_interests p WHERE member_email=#{memberEmail}
-  </select>
-
+  <!-- update -->
   <update id="updateProfileInterestsRow">
     UPDATE public.profile_interests SET
     <foreach collection="scores" index="column" item="score" separator=",">
       ${column}=#{score}
-    </foreach>, metadata=CAST(#{metadata} AS jsonb) WHERE member_email=#{memberEmail}
+    </foreach>, metadata=#{metadata,jdbcType=OTHER,typeHandler=com.example.everme.common.JsonbTypeHandler} WHERE member_email=#{email}
   </update>
+
+  <!-- select -->
+  <select id="selectProfileInterestsRow" resultMap="profileInterestsResult">
+    SELECT id, member_email, technology, science, history, philosophy, society, finance, literature, visual_art, music, film_performance, gaming, sports, travel, outdoors, cooking_food, fashion, craft, animals, social_gatherings, collecting, metadata
+    FROM public.profile_interests
+    WHERE member_email=#{email}
+  </select>
 </mapper>

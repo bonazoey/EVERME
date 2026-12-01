@@ -1,18 +1,49 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.dao.ProfileDao">
+  <resultMap id="profileRelationsResult" type="com.example.everme.entity.ProfileRelations">
+    <id column="id" property="id" />
+    <result column="member_email" property="memberEmail" />
+    <result column="social_orientation" property="socialOrientation" />
+    <result column="stranger_approach" property="strangerApproach" />
+    <result column="contact_initiation" property="contactInitiation" />
+    <result column="self_disclosure" property="selfDisclosure" />
+    <result column="intimacy_speed" property="intimacySpeed" />
+    <result column="personal_space" property="personalSpace" />
+    <result column="respect_boundaries" property="respectBoundaries" />
+    <result column="assert_boundaries" property="assertBoundaries" />
+    <result column="ask_help" property="askHelp" />
+    <result column="give_help" property="giveHelp" />
+    <result column="role_coordination" property="roleCoordination" />
+    <result column="leadership" property="leadership" />
+    <result column="trust_speed" property="trustSpeed" />
+    <result column="conflict_facing" property="conflictFacing" />
+    <result column="compromise" property="compromise" />
+    <result column="assert_position" property="assertPosition" />
+    <result column="apology" property="apology" />
+    <result column="repair" property="repair" />
+    <result column="perspective_check" property="perspectiveCheck" />
+    <result column="reciprocity" property="reciprocity" />
+    <result column="metadata" property="metadata" typeHandler="com.example.everme.common.JsonbTypeHandler" />
+  </resultMap>
+
+  <!-- insert -->
   <insert id="insertProfileRelationsRow">
-    INSERT INTO public.profile_relations(member_email) VALUES(#{memberEmail}) ON CONFLICT(member_email) DO NOTHING
+    INSERT INTO public.profile_relations(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
   </insert>
 
-  <select id="selectProfileRelationsRow" resultType="string">
-    SELECT (to_jsonb(p)-'member_email'-'id')::text FROM public.profile_relations p WHERE member_email=#{memberEmail}
-  </select>
-
+  <!-- update -->
   <update id="updateProfileRelationsRow">
     UPDATE public.profile_relations SET
     <foreach collection="scores" index="column" item="score" separator=",">
       ${column}=#{score}
-    </foreach>, metadata=CAST(#{metadata} AS jsonb) WHERE member_email=#{memberEmail}
+    </foreach>, metadata=#{metadata,jdbcType=OTHER,typeHandler=com.example.everme.common.JsonbTypeHandler} WHERE member_email=#{email}
   </update>
+
+  <!-- select -->
+  <select id="selectProfileRelationsRow" resultMap="profileRelationsResult">
+    SELECT id, member_email, social_orientation, stranger_approach, contact_initiation, self_disclosure, intimacy_speed, personal_space, respect_boundaries, assert_boundaries, ask_help, give_help, role_coordination, leadership, trust_speed, conflict_facing, compromise, assert_position, apology, repair, perspective_check, reciprocity, metadata
+    FROM public.profile_relations
+    WHERE member_email=#{email}
+  </select>
 </mapper>

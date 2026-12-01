@@ -3,7 +3,7 @@
 import { useState, useSyncExternalStore } from "react";
 import Button from "@/components/Button";
 import Field from "@/components/Field";
-import { resetPassword } from "../../../../../apis/memberApi";
+import { resetPassword } from "@/app/apis/memberApi";
 
 const subscribe = () => () => {};
 const getToken = () => window.location.hash.slice(1);
