@@ -30,10 +30,11 @@ class SupportMigrationTests {
   }
 
   // 패키지 이관으로 고정 프롬프트 본문이 변경되지 않았는지 확인한다.
+  // CLONE_ANSWER는 접근 등급·문장 단위 사실/추론·불확실성 규칙을 추가해 일반 백엔드에서 의도적으로 Lab과 달라졌다(2026-12-01).
   @Test
   void promptConstantsMatchLab() throws Exception {
     for (var field : Prompts.class.getFields()) {
-      if (field.getType() == String.class) {
+      if (field.getType() == String.class && !"CLONE_ANSWER".equals(field.getName())) {
         assertEquals(LabPrompts.class.getField(field.getName()).get(null), field.get(null));
       }
     }

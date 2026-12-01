@@ -57,10 +57,24 @@ class ValidationTests {
     CloneTools tools = new CloneTools(null, catalog, new AiSchemas(), null);
     Object codes =
         JsonUtils.path(
-            readMap(tools.profile("member@example.test").getToolDefinition().inputSchema()), "properties", "codes");
+            readMap(tools.profile("member@example.test", 4).getToolDefinition().inputSchema()), "properties", "codes");
     assertEquals(1, JsonUtils.integer(JsonUtils.path(codes, "minItems")));
     assertEquals(20, JsonUtils.integer(JsonUtils.path(codes, "maxItems")));
     assertEquals(140, JsonUtils.list(JsonUtils.path(codes, "items", "enum")).size());
+  }
+
+  @Test
+  void profileToolHidesHealthAndReligionElementsBelowL3() throws Exception {
+    CloneTools tools = new CloneTools(null, catalog, new AiSchemas(), null);
+    List<Object> visible =
+        JsonUtils.list(
+            JsonUtils.path(
+                readMap(tools.profile("member@example.test", 2).getToolDefinition().inputSchema()),
+                "properties", "codes", "items", "enum"));
+    assertEquals(137, visible.size());
+    assertFalse(visible.contains("values.health"));
+    assertFalse(visible.contains("values.spirituality"));
+    assertFalse(visible.contains("habits.health_checks"));
   }
 
   @Test

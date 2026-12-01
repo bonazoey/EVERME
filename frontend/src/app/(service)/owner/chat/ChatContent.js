@@ -15,6 +15,7 @@ import {
 } from "../../../../../apis/cloneApi";
 import {
   createViewerConversation,
+  getAnswerEvidence,
   getViewerConversation,
   sendViewerMessage,
   viewerErrorMessage,
@@ -79,14 +80,129 @@ function sourceText(source) {
   for (const key of ["content", "summary", "text", "userText", "value"]) {
     if (typeof source[key] === "string" && source[key].trim()) return source[key];
   }
+  // 분석 프로필 출처는 요소 이름과 점수로 표시한다.
+  const label = source.definition?.label;
+  const score = source.value?.score;
+  if (label) return typeof score === "number" ? `${label} · 점수 ${Math.round(score)}` : label;
   return "원문을 표시할 수 없는 출처예요.";
+}
+
+// 출처에 표시할 본문이 있는지 확인한다(다시 연 답변은 원문 조회 전까지 본문이 없다).
+function sourceHasText(source) {
+  return sourceText(source) !== "원문을 표시할 수 없는 출처예요.";
+}
+
+// 출처 원문의 기록 시각을 날짜로 표시한다.
+function recordedDate(value) {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString("ko-KR") : null;
+}
+
+// 대변인 답변의 문장 유형(사실·추론·안내)과 불확실성 단계·이유를 화면 문구로 바꾼다.
+const claimTypes = {
+  FACT: "기록된 사실",
+  INFERENCE: "AI 추론",
+  NOTE: "안내",
+};
+
+const uncertaintyLevels = {
+  CERTAIN: { label: "확실", tone: "" },
+  MODERATE: { label: "일부 불확실", tone: "amber" },
+  UNCERTAIN: { label: "불확실", tone: "amber" },
+};
+
+const uncertaintyReasons = {
+  INSUFFICIENT_EVIDENCE: "질문에 대한 기록이 부족해요.",
+  CONFLICTING_RECORDS: "서로 맞지 않는 기록이 있어요.",
+  INFERENCE_ONLY: "기록 없이 추론으로만 답했어요.",
+  PARTIAL_INFERENCE: "일부 내용은 기록이 아닌 추론이에요.",
+  OUTDATED_RECORD: "오래된 기록이라 지금과 다를 수 있어요.",
+};
+
+// 응답 근거 패널의 출처 번호(1부터)를 출처 ID로 찾는다.
+function sourceNumbers(response, ids) {
+  const sources = response.provenance?.sources ?? [];
+  return (ids ?? [])
+    .map((id) => sources.findIndex((source) => source.id === id) + 1)
+    .filter((number) => number > 0);
+}
+
+// 답변 위의 배지: 불확실성 단계(문장 단위 답변) 또는 예전 답변의 사실·추론 배지를 표시한다.
+function AnswerBadges({ response }) {
+  const uncertainty = uncertaintyLevels[response.uncertainty?.level];
+  return (
+    <p className="flex flex-wrap gap-2">
+      {response.stage === "INSUFFICIENT" && <Badge tone="amber">근거 부족</Badge>}
+      {uncertainty ? (
+        response.stage !== "INSUFFICIENT" && (
+          <Badge tone={uncertainty.tone}>{uncertainty.label}</Badge>
+        )
+      ) : response.stage !== "INSUFFICIENT" && (
+        <Badge tone={response.inferred ? "blue" : ""}>
+          {response.inferred ? "AI 추론" : "기록된 사실"}
+        </Badge>
+      )}
+    </p>
+  );
+}
+
+// 답변 본문: 문장마다 사실·추론·안내를 구분하고 근거 출처 번호를 붙인다. 문장 정보가 없는 예전 답변은 원문만 표시한다.
+function AnswerText({ response }) {
+  const claims = response.claims;
+  if (!Array.isArray(claims) || !claims.length) {
+    return <p className="whitespace-pre-wrap">{response.answer}</p>;
+  }
+  const hasFact = claims.some((claim) => claim.type === "FACT");
+  const hasInference = claims.some((claim) => claim.type === "INFERENCE");
+  return (
+    <>
+      <p className="whitespace-pre-wrap">
+        {claims.map((claim, index) => {
+          const numbers = sourceNumbers(response, claim.evidenceIds);
+          return (
+            <Fragment key={index}>
+              {index > 0 && " "}
+              <span
+                title={claimTypes[claim.type]}
+                className={
+                  claim.type === "INFERENCE"
+                    ? "rounded-[4px] bg-[#edf2ff] px-1 text-[#3d5a94] [box-decoration-break:clone]"
+                    : claim.type === "NOTE"
+                      ? "text-muted"
+                      : ""
+                }
+              >
+                {claim.text}
+                {claim.type === "INFERENCE" && <span className="sr-only"> (AI 추론)</span>}
+              </span>
+              {claim.type !== "NOTE" && numbers.length > 0 && (
+                <sup className="ml-0.5 text-[10px] text-muted">[{numbers.join(",")}]</sup>
+              )}
+            </Fragment>
+          );
+        })}
+      </p>
+      {hasInference && (
+        <small className="flex flex-wrap gap-x-3 text-[12px] text-muted" aria-hidden="true">
+          {hasFact && <span>일반 글씨: 기록된 사실</span>}
+          <span>
+            <span className="rounded-[4px] bg-[#edf2ff] px-1 text-[#3d5a94]">파란 배경</span>: AI 추론
+          </span>
+        </small>
+      )}
+      {response.uncertainty?.note && (
+        <small className="block text-[12px] text-muted">{response.uncertainty.note}</small>
+      )}
+    </>
+  );
 }
 
 // 대화 이력의 질문·응답 쌍을 화면 대화 형식으로 바꾼다.
 function toViewerTurns(history) {
   return (history?.messages ?? []).map((item) => ({
     user: item.question,
-    response: item.response ?? null,
+    // 다시 연 답변에는 출처 원문이 없으므로 근거 패널이 messageId로 원문을 다시 조회한다.
+    response: item.response ? { ...item.response, messageId: item.messageId } : null,
   }));
 }
 
@@ -156,6 +272,12 @@ export default function ChatContent({
   );
   const [viewerLoadError, setViewerLoadError] = useState("");
   const [evidenceTurn, setEvidenceTurn] = useState(null);
+  // 대화 중 권한이 철회·만료되면(403) 대화 내용과 입력창을 숨기고 이용 가능 클론으로 안내한다.
+  function blockIfRevoked(error) {
+    if (error?.response?.status !== 403) return;
+    setEvidenceTurn(null);
+    setCloneError("이 클론을 이용할 권한이 없어졌어요. 초대한 분이 권한을 거두었을 수 있어요.");
+  }
   const empty = viewer
     ? !viewerBlocked &&
       viewerTurns.length === 0 &&
@@ -181,7 +303,9 @@ export default function ChatContent({
         }
       })
       .catch((error) => {
-        if (!cancelled) setViewerLoadError(viewerErrorMessage(error));
+        if (cancelled) return;
+        blockIfRevoked(error);
+        setViewerLoadError(viewerErrorMessage(error));
       })
       .finally(() => {
         if (!cancelled) setViewerLoading(false);
@@ -259,6 +383,7 @@ export default function ChatContent({
       const { data } = await sendViewerMessage(sessionId, text);
       updateViewerTurn(index, { pending: false, response: data });
     } catch (error) {
+      blockIfRevoked(error);
       updateViewerTurn(index, {
         pending: false,
         error: error.response || error.request
@@ -445,18 +570,8 @@ export default function ChatContent({
                           </p>
                         ) : (
                           <>
-                            <p>
-                              {turn.response.stage === "INSUFFICIENT" ? (
-                                <Badge tone="amber">근거 부족</Badge>
-                              ) : turn.response.inferred ? (
-                                <Badge tone="blue">AI 추론</Badge>
-                              ) : (
-                                <Badge>기록된 사실</Badge>
-                              )}
-                            </p>
-                            <p className="whitespace-pre-wrap">
-                              {turn.response.answer}
-                            </p>
+                            <AnswerBadges response={turn.response} />
+                            <AnswerText response={turn.response} />
                             <button
                               type="button"
                               className="block text-[12px] text-muted hover:text-green"
@@ -605,7 +720,9 @@ export default function ChatContent({
       )}
       {viewer && !empty && turns[evidenceTurn]?.response && (
         <EvidencePanel
+          key={turns[evidenceTurn].response.messageId ?? evidenceTurn}
           response={turns[evidenceTurn].response}
+          conversationId={viewerSessionId}
           level={level}
           onClose={() => setEvidenceTurn(null)}
         />
@@ -651,15 +768,49 @@ function ReliabilityDonut({ value }) {
         <strong className="text-[30px] leading-none text-ink">
           {value == null ? "—" : `${value}%`}
         </strong>
-        <span className="mt-1 text-[12px] text-muted">응답 신뢰도</span>
+        <span className="mt-1 text-[12px] text-muted">출처 관련도</span>
       </div>
     </div>
   );
 }
 
-function EvidencePanel({ response, level, onClose }) {
-  const sources = response.provenance?.sources ?? [];
+function EvidencePanel({ response, conversationId, level, onClose }) {
+  // FR-069: 출처 원문은 서버가 현재 접근 등급으로 다시 확인한 결과를 쓴다. 저장된 출처와 ID로 합친다.
+  const canFetch = Boolean(conversationId && response.messageId);
+  const [evidence, setEvidence] = useState({ loading: canFetch, error: "", sources: [] });
+  useEffect(() => {
+    if (!canFetch) return;
+    let cancelled = false;
+    getAnswerEvidence(conversationId, response.messageId)
+      .then(({ data }) => {
+        if (!cancelled) setEvidence({ loading: false, error: "", sources: data.sources ?? [] });
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setEvidence({ loading: false, error: viewerErrorMessage(error), sources: [] });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canFetch, conversationId, response.messageId]);
+  const checked = Object.fromEntries(evidence.sources.map((source) => [source.id, source]));
+  // 등급 밖으로 확인된 출처는 메모리에 남은 저장 내용까지 버리고 가린다.
+  const sources = (response.provenance?.sources ?? []).map((source) =>
+    checked[source.id]?.hidden
+      ? { id: source.id, type: source.type, similarity: source.similarity, hidden: true }
+      : checked[source.id]
+        ? { ...source, ...checked[source.id] }
+        : source,
+  );
+  const hiddenCount = sources.filter((source) => source.hidden).length;
   const reliability = reliabilityOf(response);
+  const claims = Array.isArray(response.claims) ? response.claims : [];
+  const claimCounts = claims.reduce((counts, claim) => {
+    counts[claim.type] = (counts[claim.type] ?? 0) + 1;
+    return counts;
+  }, {});
+  const uncertainty = response.uncertainty;
   const typeCounts = sources.reduce((counts, source) => {
     const label = stageLabels[source.type] ?? source.type ?? "기타";
     counts[label] = (counts[label] ?? 0) + 1;
@@ -694,14 +845,97 @@ function EvidencePanel({ response, level, onClose }) {
               : "인용한 출처의 평균 관련도로 계산했어요."}
           </p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
-            <Badge tone={response.inferred ? "blue" : ""}>
-              {response.inferred ? "AI 추론" : "기록된 사실"}
-            </Badge>
+            {claims.length ? (
+              <>
+                {claimCounts.FACT > 0 && <Badge>사실 {claimCounts.FACT}문장</Badge>}
+                {claimCounts.INFERENCE > 0 && (
+                  <Badge tone="blue">추론 {claimCounts.INFERENCE}문장</Badge>
+                )}
+              </>
+            ) : (
+              <Badge tone={response.inferred ? "blue" : ""}>
+                {response.inferred ? "AI 추론" : "기록된 사실"}
+              </Badge>
+            )}
             <Badge tone={response.stage === "INSUFFICIENT" ? "amber" : ""}>
               {stageLabels[response.stage] ?? response.stage}
             </Badge>
           </div>
         </section>
+
+        {uncertainty && (
+          <section aria-labelledby="evidence-uncertainty">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h3 id="evidence-uncertainty" className="m-0 text-[14px] font-bold text-green">
+                불확실성
+              </h3>
+              <Badge tone={uncertaintyLevels[uncertainty.level]?.tone ?? ""}>
+                {uncertaintyLevels[uncertainty.level]?.label ?? uncertainty.level}
+              </Badge>
+            </div>
+            {uncertainty.note && (
+              <p className="m-0 mb-2 text-[13px] leading-[1.7]">{uncertainty.note}</p>
+            )}
+            {uncertainty.reasons?.length ? (
+              <ul className="m-0 list-disc space-y-1 pl-5 text-[13px] text-muted">
+                {uncertainty.reasons.map((reason) => (
+                  <li key={reason}>{uncertaintyReasons[reason] ?? reason}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="m-0 text-[13px] text-muted">모든 문장이 기록으로 확인됐어요.</p>
+            )}
+            {uncertainty.conflicts?.map((conflict, index) => (
+              <div key={index} className="mt-3 rounded-xl border border-[#f1dcb6] bg-[#fff6e7] p-3 text-[13px]">
+                <strong className="block text-[12px] text-[#946015]">기록 충돌</strong>
+                <p className="mt-1 mb-2">{conflict.note}</p>
+                <ul className="m-0 space-y-1 p-0 text-[12px] text-muted">
+                  {conflict.evidenceIds.map((id) => {
+                    const number = sourceNumbers(response, [id])[0];
+                    const source = sources.find((item) => item.id === id);
+                    return (
+                      <li key={id} className="list-none">
+                        {number ? `[${number}] ` : ""}
+                        {!source || source.hidden
+                          ? "현재 접근 등급으로는 볼 수 없는 기록이에요."
+                          : sourceText(source)}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {claims.length > 0 && (
+          <section aria-labelledby="evidence-claims">
+            <h3 id="evidence-claims" className="mb-3 text-[14px] font-bold text-green">
+              문장별 판단
+            </h3>
+            <ol className="m-0 space-y-2 p-0">
+              {claims.map((claim, index) => {
+                const numbers = sourceNumbers(response, claim.evidenceIds);
+                return (
+                  <li key={index} className="list-none rounded-lg bg-surface p-3 text-[13px] leading-[1.7]">
+                    <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
+                      <Badge tone={claim.type === "INFERENCE" ? "blue" : ""}>
+                        {claimTypes[claim.type] ?? claim.type}
+                      </Badge>
+                      {numbers.length > 0 && <span>출처 {numbers.join(", ")}</span>}
+                    </div>
+                    <p className="m-0">{claim.text}</p>
+                    {claim.relabeled && (
+                      <p className="m-0 mt-1 text-[12px] text-muted">
+                        소유자 기록으로 확인되지 않아 추론으로 표시했어요.
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        )}
 
         <section aria-labelledby="evidence-reasons">
           <h3 id="evidence-reasons" className="mb-3 text-[14px] font-bold text-green">
@@ -710,6 +944,11 @@ function EvidencePanel({ response, level, onClose }) {
           <p className="m-0 whitespace-pre-line rounded-lg bg-surface p-3 text-[13px] leading-[1.7]">
             {response.reason || "판단 근거가 기록되지 않았어요."}
           </p>
+          {response.accessLevel && (
+            <p className="m-0 mt-2 text-[12px] text-muted">
+              L{response.accessLevel} 이하 등급으로 분류된 자료만 근거로 사용했어요.
+            </p>
+          )}
           {Object.keys(typeCounts).length > 0 && (
             <ul className="mt-3 space-y-1 text-[12px] text-muted">
               {Object.entries(typeCounts).map(([label, count]) => (
@@ -729,9 +968,19 @@ function EvidencePanel({ response, level, onClose }) {
             </h3>
             <Badge>{level}</Badge>
           </div>
+          {evidence.error && (
+            <p role="alert" className="m-0 mb-3 text-[12px] text-muted">
+              원문을 다시 확인하지 못했어요. {evidence.error}
+            </p>
+          )}
+          {hiddenCount > 0 && (
+            <p className="m-0 mb-3 text-[12px] text-muted">
+              현재 접근 등급 밖의 출처 {hiddenCount}건은 가렸어요.
+            </p>
+          )}
           {sources.length ? (
             <ul className="space-y-3">
-              {sources.map((source) => {
+              {sources.map((source, index) => {
                 const match =
                   typeof source.similarity === "number"
                     ? Math.round(Math.min(Math.max(source.similarity, 0), 1) * 100)
@@ -742,14 +991,40 @@ function EvidencePanel({ response, level, onClose }) {
                     className="rounded-xl border border-line p-3 text-[13px]"
                   >
                     <div className="flex items-center justify-between gap-2 text-[12px] text-muted">
-                      <span>{stageLabels[source.type] ?? source.type}</span>
+                      <span>
+                        <strong className="mr-1 text-ink">[{index + 1}]</strong>
+                        {stageLabels[source.type] ?? source.type}
+                      </span>
                       {match != null && (
                         <span className="font-semibold text-green">관련도 {match}%</span>
                       )}
                     </div>
-                    <p className="mt-1 mb-0 whitespace-pre-line break-words text-ink">
-                      {sourceText(source)}
-                    </p>
+                    {source.hidden ? (
+                      <p className="mt-1 mb-0 text-muted">
+                        현재 접근 등급으로는 볼 수 없는 출처예요.
+                      </p>
+                    ) : !sourceHasText(source) && evidence.loading ? (
+                      <p role="status" className="mt-1 mb-0 text-muted">
+                        원문을 확인하는 중이에요...
+                      </p>
+                    ) : (
+                      <>
+                        <p className="mt-1 mb-0 whitespace-pre-line break-words text-ink">
+                          {sourceText(source)}
+                        </p>
+                        {(recordedDate(source.recordedAt) || source.sessionId) && (
+                          <p className="mt-1 mb-0 text-[11px] text-muted">
+                            {[
+                              recordedDate(source.recordedAt) &&
+                                `기록일 ${recordedDate(source.recordedAt)}`,
+                              source.sessionId && `대화 #${source.sessionId}`,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        )}
+                      </>
+                    )}
                     {match != null && (
                       <div
                         className="mt-2 h-1.5 overflow-hidden rounded-full bg-line"

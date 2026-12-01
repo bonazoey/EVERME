@@ -20,6 +20,7 @@ import com.example.everme.service.ConversationAccessService;
 import com.example.everme.service.JwtService;
 import com.example.everme.service.MemberService;
 import io.jsonwebtoken.JwtException;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -134,13 +135,27 @@ class ControllerMigrationTests {
     when(sessions.selectSessionParticipants(12L)).thenReturn(Map.of(
         "owner_email", "me@example.test", "viewer_email", "me@example.test", "conversation_type", "viewer"));
     when(viewer.history("me@example.test", "me@example.test")).thenReturn(Map.of("sessionId", "12"));
-    when(viewer.answer(eq("me@example.test"), eq("me@example.test"), any(SessionMessages.class)))
+    when(viewer.answer(eq("me@example.test"), eq("me@example.test"), any(SessionMessages.class), eq(4)))
         .thenReturn(Map.of("answer", "reply"));
     mvc.perform(get("/api/viewer/conversations/12").header("Authorization", "Bearer valid"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.sessionId").value("12"));
     mvc.perform(post("/api/viewer/conversations/12/messages").header("Authorization", "Bearer valid")
         .contentType("application/json").content("{\"content\":\"hello\"}"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.answer").value("reply"));
+  }
+
+  @Test
+  void answerEvidenceUsesCurrentAccessLevelAndBlocksOtherParticipants() throws Exception {
+    when(sessions.selectSessionParticipants(12L)).thenReturn(Map.of(
+        "owner_email", "me@example.test", "viewer_email", "me@example.test", "conversation_type", "viewer"));
+    when(viewer.evidence("me@example.test", "me@example.test", 12L, 30L, 4))
+        .thenReturn(Map.of("messageId", "30", "sources", List.of()));
+    mvc.perform(get("/api/viewer/conversations/12/messages/30/evidence").header("Authorization", "Bearer valid"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.messageId").value("30"));
+    when(sessions.selectSessionParticipants(13L)).thenReturn(Map.of(
+        "owner_email", "me@example.test", "viewer_email", "other@example.test", "conversation_type", "viewer"));
+    mvc.perform(get("/api/viewer/conversations/13/messages/30/evidence").header("Authorization", "Bearer valid"))
+        .andExpect(status().isNotFound());
   }
 
   @Test

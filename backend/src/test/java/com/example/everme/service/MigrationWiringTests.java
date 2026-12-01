@@ -25,6 +25,7 @@ import com.example.everme.conf.AnalysisConfiguration;
 import com.example.everme.conf.ChatMemoryConfiguration;
 import com.example.everme.conf.VectorConfiguration;
 import com.example.everme.dao.ContextDao;
+import com.example.everme.dao.EvidenceDao;
 import com.example.everme.dao.MemberDao;
 import com.example.everme.dao.MemoryDao;
 import com.example.everme.dao.MessageDao;
@@ -93,6 +94,7 @@ class MigrationWiringTests {
         .withBean(MemoryDao.class, () -> mock(MemoryDao.class))
         .withBean(ProfileDao.class, () -> mock(ProfileDao.class))
         .withBean(RunDao.class, () -> mock(RunDao.class))
+        .withBean(EvidenceDao.class, () -> mock(EvidenceDao.class))
         .withUserConfiguration(AiConfiguration.class, AnalysisConfiguration.class,
             ChatMemoryConfiguration.class, VectorConfiguration.class, MemberDataService.class,
             OwnerConversationService.class, CloneConversationService.class, AnalysisService.class,

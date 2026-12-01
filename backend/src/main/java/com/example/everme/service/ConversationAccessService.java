@@ -32,7 +32,8 @@ public class ConversationAccessService {
     }
     if (viewerEmail.equalsIgnoreCase(ownerEmail)) return OWNER_LEVEL;
     Integer level = grantDao().selectActiveLevel(ownerEmail, viewerEmail);
-    if (level == null) {
+    // 등급이 없거나 1 미만(DB 제약상 0도 저장 가능)이면 이용 권한이 없는 것으로 본다.
+    if (level == null || level < 1) {
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "이 클론을 이용할 권한이 없습니다.");
     }
     return level;

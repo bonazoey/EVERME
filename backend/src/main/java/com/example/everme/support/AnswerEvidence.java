@@ -23,6 +23,12 @@ public final class AnswerEvidence {
     checked.add(type);
   }
 
+  // 서버가 제공한 자료의 경로(SESSION_RAG 등)를 반환한다. 제공하지 않은 ID면 null이다.
+  public String typeOf(String id) {
+    Map<String, Object> source = sources.get(id);
+    return source == null ? null : JsonUtils.text(source.get("type"));
+  }
+
   public void add(String type, String id, Object details) {
     checked(type);
     Map<String, Object> source =
@@ -63,6 +69,13 @@ public final class AnswerEvidence {
         };
     if (!valid) throw ApiException.invalid("답변 단계와 실제 인용 출처가 일치하지 않습니다.");
     Validation.text(JsonUtils.text(answer.get("reason")), 2000, "답변 판단 근거");
+    // 서로 충돌하는 기록은 단계 검증과 별개로 화면에서 비교할 수 있게 출처 목록에 함께 싣는다.
+    for (Object conflict : JsonUtils.list(JsonUtils.path(answer, "uncertainty", "conflicts"))) {
+      for (Object idValue : JsonUtils.list(JsonUtils.path(conflict, "evidenceIds"))) {
+        String id = JsonUtils.text(idValue);
+        if (sources.containsKey(id)) used.add(id);
+      }
+    }
     Map<String, Object> result = JsonUtils.object();
     List<Object> cited = JsonUtils.childList(result, "sources");
     used.forEach(id -> cited.add(sources.get(id)));

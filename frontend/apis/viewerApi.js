@@ -27,6 +27,11 @@ export function sendViewerMessage(conversationId, content) {
   );
 }
 
+// 답변 근거의 원본 기록을 현재 접근 등급으로 다시 확인해 받는다. 등급 밖 출처는 hidden=true로 온다.
+export function getAnswerEvidence(conversationId, messageId) {
+  return api.get(`/api/viewer/conversations/${conversationId}/messages/${messageId}/evidence`);
+}
+
 // 백엔드 오류를 화면에 보여줄 문장으로 바꾼다.
 export function viewerErrorMessage(error) {
   const status = error.response?.status;
