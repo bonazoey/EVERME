@@ -72,7 +72,7 @@
   ]]></select>
 
   <select id="existsActiveMember" resultType="boolean"><![CDATA[
-    SELECT EXISTS(SELECT 1 FROM public.member WHERE lower(email)=lower(#{email}) AND active=true)
+    SELECT EXISTS(SELECT 1 FROM public.member WHERE lower(email)=lower(#{email}) AND is_active=true)
   ]]></select>
 
   <select id="existsOwnerGroup" resultType="boolean"><![CDATA[

@@ -6,14 +6,14 @@
     SELECT g.max_access_level
     FROM public.access_grants g JOIN public.member m ON m.email=g.owner_email
     WHERE g.owner_email=#{ownerEmail} AND lower(g.viewer_email)=lower(#{viewerEmail})
-      AND g.status='active' AND m.active=true
+      AND g.status='active' AND m.is_active=true
   ]]></select>
 
   <select id="selectAvailableClones" resultType="map"><![CDATA[
     SELECT g.owner_email, m.name AS owner_name, g.max_access_level, g.group_id,
            to_char(g.granted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS granted_at
     FROM public.access_grants g JOIN public.member m ON m.email=g.owner_email
-    WHERE lower(g.viewer_email)=lower(#{viewerEmail}) AND g.status='active' AND m.active=true
+    WHERE lower(g.viewer_email)=lower(#{viewerEmail}) AND g.status='active' AND m.is_active=true
     ORDER BY g.granted_at DESC, g.id DESC
   ]]></select>
 </mapper>
