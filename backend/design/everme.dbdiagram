@@ -64,8 +64,8 @@
       {
         "name": "context",
         "schemaName": "public",
-        "x": 1816,
-        "y": 16
+        "x": 1293.7240375434087,
+        "y": 1351.7323287606616
       },
       {
         "name": "context_summaries",
@@ -130,8 +130,8 @@
       {
         "name": "clone_assessment_domains",
         "schemaName": "public",
-        "x": 1192,
-        "y": 1240
+        "x": 836.0482079293754,
+        "y": 1067.0770473852485
       },
       {
         "name": "clone_validation_cases",
@@ -682,6 +682,36 @@
         "secondTableName": "conversation_starters",
         "secondSchemaName": "public",
         "secondRelation": "*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "source_message_id"
+        ],
+        "firstTableName": "context",
+        "firstSchemaName": "public",
+        "firstRelation": "*",
+        "secondFieldNames": [
+          "is_active"
+        ],
+        "secondTableName": "context",
+        "secondSchemaName": "public",
+        "secondRelation": "0..*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "id"
+        ],
+        "firstTableName": "context",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "is_active"
+        ],
+        "secondTableName": "context",
+        "secondSchemaName": "public",
+        "secondRelation": "0..*",
         "checkPoints": []
       }
     ],

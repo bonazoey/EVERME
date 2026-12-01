@@ -21,17 +21,17 @@ public class ApiMemberContext {
 
   // JWT 서명·만료와 DB 회원 활성 상태를 함께 확인한다.
   public String email(String authorization) {
-    if (authorization == null || !authorization.startsWith("Bearer ")) {
+    if (authorization == null) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다.");
     }
     String email;
     try {
-      email = jwtService.getEmail(authorization.substring(7));
+      email = jwtService.getEmail(authorization);
     } catch (JwtException | IllegalArgumentException exception) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "유효하지 않은 인증 정보입니다.");
     }
     Member member = memberService.getMember(email);
-    if (member == null || !member.isActive()) {
+    if (member == null || !member.getIsActive()) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "활성 회원을 찾을 수 없습니다.");
     }
     return email;

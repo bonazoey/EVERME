@@ -27,7 +27,8 @@ public class MemberController {
     private final JwtService jwtService;
     private final EmailVerificationService emailVerificationService;
 
-    public MemberController(MemberService memberService, JwtService jwtService, EmailVerificationService emailVerificationService) {
+    public MemberController(MemberService memberService, JwtService jwtService,
+            EmailVerificationService emailVerificationService) {
         this.memberService = memberService;
         this.jwtService = jwtService;
         this.emailVerificationService = emailVerificationService;
@@ -42,8 +43,10 @@ public class MemberController {
 
     /** 인증번호 확인 후 회원가입용 인증 증표 발급. */
     @PostMapping("/email-verifications/confirm")
-    public ResponseEntity<Map<String, String>> confirmEmailVerification(@Valid @RequestBody EmailVerificationConfirmRequest request) {
-        return ResponseEntity.ok(Map.of("verificationToken", emailVerificationService.confirm(request.getEmail(), request.getCode())));
+    public ResponseEntity<Map<String, String>> confirmEmailVerification(
+            @Valid @RequestBody EmailVerificationConfirmRequest request) {
+        return ResponseEntity.ok(
+                Map.of("verificationToken", emailVerificationService.confirm(request.getEmail(), request.getCode())));
     }
 
     /** FR-001,008: 회원가입. */
@@ -59,7 +62,8 @@ public class MemberController {
         member.setPhone(request.getPhone());
 
         try {
-            emailVerificationService.signupVerified(request.getEmail(), request.getVerificationToken(), () -> memberService.signup(member));
+            emailVerificationService.signupVerified(request.getEmail(), request.getVerificationToken(),
+                    () -> memberService.signup(member));
         } catch (DuplicateKeyException exception) {
             return ResponseEntity.status(409)
                     .body(Map.of("message", "이미 가입된 이메일입니다. 로그인해 주세요."));
@@ -67,7 +71,7 @@ public class MemberController {
 
         Member dbMember = memberService.getMember(member.getEmail());
 
-        String token = jwtService.createToken(dbMember);  
+        String token = jwtService.createToken(dbMember);
         Map<String, String> map = new HashMap<>();
         map.put("token", token);
         return ResponseEntity.status(201).body(map);
@@ -93,17 +97,19 @@ public class MemberController {
         return ResponseEntity.ok(Map.of("token", token));
     }
 
-    // /** FR-003: 로그아웃. */ 프론트단에서 로그아웃처리 
+    // /** FR-003: 로그아웃. */ 프론트단에서 로그아웃처리
     // @PostMapping("/logout")
     // public ResponseEntity<?> logout() {
-    //     return null;
+    // return null;
     // }
 
     /** FR-005: 재설정 이메일 요청. */
     @PostMapping("/account-recovery-requests")
-    public ResponseEntity<Map<String, String>> requestAccountRecovery(@Valid @RequestBody PasswordResetRequest request) {
+    public ResponseEntity<Map<String, String>> requestAccountRecovery(
+            @Valid @RequestBody PasswordResetRequest request) {
         if (!memberService.requestAccountRecovery(request.getEmail())) {
-            return ResponseEntity.badRequest().body(Map.of("code", "ACCOUNT_NOT_WITHDRAWN", "message", "탈퇴한 계정이 아닙니다."));
+            return ResponseEntity.badRequest()
+                    .body(Map.of("code", "ACCOUNT_NOT_WITHDRAWN", "message", "탈퇴한 계정이 아닙니다."));
         }
         return ResponseEntity.accepted().build();
     }

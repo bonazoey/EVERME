@@ -102,7 +102,7 @@ public class MemberService {
         Instant now = Instant.now();
         recoveryTokens.entrySet().removeIf(entry -> !entry.getValue().expiresAt().isAfter(now));
         Member member = memberDao.selectForLogin(email);
-        if (member == null || member.isActive()) return false;
+        if (member == null || member.getIsActive()) return false;
         final String target = email;
         if (recoveryTokens.values().stream().anyMatch(entry -> entry.email().equals(target) && entry.sentAt().plusSeconds(60).isAfter(now))) return true;
         if (recoveryTokens.size() >= 10000 || sender.isBlank()) {
@@ -185,7 +185,7 @@ public class MemberService {
         if(!result){
             return "wrongPassword";
         }
-        if (!db.isActive()) return "withdrawn";
+        if (!db.getIsActive()) return "withdrawn";
         return "success";
     }
 

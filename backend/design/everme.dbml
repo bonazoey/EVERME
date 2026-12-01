@@ -66,7 +66,7 @@ Table public.member {
   nationality text
   phone text
   gender text
-  active boolean [not null, default: true]
+  is_active boolean [not null, default: true]
   name text [not null, note: '표시 이름']
   persona jsonb [note: '테스트 코드: 합성 인물 배경·정답. 합성 대화 생성에만 사용하며 분석·대변인 답변 입력에는 전달하지 않음. 일반 회원은 NULL 가능']
   profile_version bigint [not null, default: 0, note: '소유자 프로필 반영 시 증가. 낙관적 충돌 검사와 사용자 행 잠금을 함께 사용']
@@ -240,12 +240,12 @@ Table public.social_identities {
   id bigint [pk, increment]
   member_email varchar(254) [not null, ref: > public.member.email]
   provider varchar(40) [not null, note: '예: google / kakao / naver']
-  provider_subject varchar(255) [not null, note: '제공자가 발급한 안정적인 사용자 식별자. 제공자 이메일로 대체하지 않음']
+  provider_user_id varchar(255) [not null, note: '제공자가 발급한 안정적인 사용자 식별자. 제공자 이메일로 대체하지 않음']
   created_at timestamptz [not null, default: `now()`]
   last_login_at timestamptz
 
   indexes {
-    (provider, provider_subject) [unique]
+    (provider, provider_user_id) [unique]
     (member_email, provider)
   }
   Note: '''
@@ -877,3 +877,9 @@ TableGroup analysis_profiles {
   public.profile_relations
   public.profile_expression
 }
+
+
+Ref: context.source_message_id <>? context.is_active
+
+
+Ref: context.id <? context.is_active

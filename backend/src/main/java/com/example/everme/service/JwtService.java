@@ -38,8 +38,14 @@ public class JwtService {
         return jwt;
     }
 
-    public String getEmail(String token) {
-        if (token == null || token.isBlank()) throw new JwtException("유효하지 않은 토큰입니다.");
+    // Authorization 헤더에서 토큰을 꺼내 서명·만료와 이메일을 검증한다.
+    public String getEmail(String authorization) {
+        if (authorization == null || !authorization.startsWith("Bearer ")) {
+            throw new JwtException("유효하지 않은 인증 정보입니다.");
+        }
+        String token = authorization.substring(7);
+        if (token.isBlank())
+            throw new JwtException("유효하지 않은 토큰입니다.");
         Claims claims = Jwts.parser()
                 .verifyWith(secretKey) // 발급할 때 사용한 키로 서명 검증
                 .build()
@@ -48,7 +54,8 @@ public class JwtService {
 
         String email = claims.getSubject();
 
-        if (email == null || email.isBlank() || email.length() > 254 || !EMAIL_PATTERN.matcher(email).matches() || claims.getExpiration() == null) {
+        if (email == null || email.isBlank() || email.length() > 254 || !EMAIL_PATTERN.matcher(email).matches()
+                || claims.getExpiration() == null) {
             throw new JwtException("유효하지 않은 토큰입니다.");
         }
 
