@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.document.Document;
@@ -30,6 +31,18 @@ public class CloneTools {
   // 필드
   // 도구 스키마·인자·결과는 단순 JSON이라 Spring 설정 없이 고정 ObjectMapper로 변환한다.
   private static final ObjectMapper TOOL_JSON = new ObjectMapper();
+
+  // ==================================================================================================================
+  // ⚠️ [검토 필요 · 임시 기준] 분석 프로필 요소의 접근 등급 (2026-12-01)
+  // 현재는 건강·종교에 직접 해당하는 요소만 L3로 두고, L3 미만 정보이용자에게 제공하지 않는다.
+  // 나머지 요소는 모두 L1로 취급한다. 요소별 세밀한 등급은 팀 논의 후 이 목록에서 수정한다.
+  // 논의 후보: habits.sleep_regularity(취침 규칙성)·habits.exercise(운동) → 건강(L3)?,
+  //           values.financial_comfort·interests.finance(경제) → L2?, relations.intimacy_speed(친밀감) → L2?
+  // ==================================================================================================================
+  private static final int SENSITIVE_PROFILE_LEVEL = 3;
+  private static final Set<String> SENSITIVE_PROFILE_CODES =
+      Set.of("values.health", "values.spirituality", "habits.health_checks");
+
   private final ProfileService profiles;
   private final Catalog catalog;
   private final AiSchemas schemas;
@@ -44,14 +57,16 @@ public class CloneTools {
     this.retrieval = retrieval;
   }
 
-  public ToolCallback memory(String owner) {
+  // 정보이용자 접근 등급 이하의 장기 기억만 검색하는 도구를 구성하는 메소드
+  public ToolCallback memory(String owner, int maxAccessLevel) {
     return callback(
         owner,
         schemas.tool(
             "searchLongTermMemory",
             "현재 컨텍스트의 근거가 부족할 때 소유자 장기 기억 검색",
             Map.of("query", schemas.string())),
-        String.class);
+        String.class,
+        Map.of("ownerEmail", owner, "maxAccessLevel", maxAccessLevel));
   }
 
   // 현재 정보이용자의 대화방 이력 검색 도구를 구성하는 메소드
@@ -98,7 +113,7 @@ public class CloneTools {
     String owner = owner(toolContext);
     Validation.text(query, 1000, "검색어");
     List<Object> items = JsonUtils.array();
-    for (Document document : retrieval.memories(owner, query)) {
+    for (Document document : retrieval.memories(owner, query, maxAccessLevel(toolContext))) {
       Map<String, Object> meta = JsonUtils.map(JsonUtils.convert(TOOL_JSON, document.getMetadata()));
       Map<String, Object> item = JsonUtils.object();
       item.put("id", "memory:" + document.getId());
@@ -119,15 +134,19 @@ public class CloneTools {
     return items;
   }
 
-  // 분석 프로필을 조회하는 메소드
-  public ToolCallback profile(String owner) {
+  // 정보이용자 접근 등급으로 볼 수 있는 분석 프로필 요소만 조회하는 도구를 구성하는 메소드
+  public ToolCallback profile(String owner, int maxAccessLevel) {
+    List<String> codes = catalog.codes().stream()
+        .filter(code -> profileVisible(code, maxAccessLevel))
+        .toList();
     return callback(
         owner,
         schemas.tool(
             "getAnalysisProfile",
             "기억으로 판단 불가능한 성향·선택을 추정할 때 관련 요소 조회",
-            Map.of("codes", schemas.array(schemas.enumeration(catalog.codes()), 1, 20))),
-        List.class);
+            Map.of("codes", schemas.array(schemas.enumeration(codes), 1, 20))),
+        List.class,
+        Map.of("ownerEmail", owner, "maxAccessLevel", maxAccessLevel));
   }
 
   // 소유자의 분석 프로필을 조회하는 도구 메소드
@@ -139,9 +158,12 @@ public class CloneTools {
     if (codes == null || codes.isEmpty() || codes.size() > 20) {
       throw ApiException.invalid("관련 프로필 요소는 1~20개만 조회할 수 있습니다.");
     }
+    int maxAccessLevel = maxAccessLevel(toolContext);
     Map<String, Object> profile = JsonUtils.map(profiles.snapshot(owner).get("elements"));
     Map<String, Object> points = JsonUtils.object();
     for (String code : codes) {
+      // 도구 스키마에서 빠진 요소를 모델이 요청해도 접근 등급 밖이면 결과에 넣지 않는다.
+      if (!profileVisible(code, maxAccessLevel)) continue;
       Map<String, Object> definition = catalog.element(code);
       Object point = profile.get(code);
       if (JsonUtils.isNumber(JsonUtils.path(point, "score"))) {
@@ -169,11 +191,7 @@ public class CloneTools {
     }
   }
 
-  // 서버가 선택한 소유자와 도구 콜백을 연결하는 메소드
-  private ToolCallback callback(String owner, Map<String, Object> schema, Class<?> argumentType) {
-    return callback(owner, schema, argumentType, Map.of("ownerEmail", owner));
-  }
-
+  // 서버가 선택한 소유자·접근 범위와 도구 콜백을 연결하는 메소드
   private ToolCallback callback(
       String owner, Map<String, Object> schema, Class<?> argumentType, Map<String, Object> scope) {
     ToolDefinition definition =
@@ -232,6 +250,20 @@ public class CloneTools {
         }
       }
     };
+  }
+
+  // 분석 프로필 요소가 정보이용자 접근 등급 안에 있는지 확인하는 메소드 (출처 원문 조회에서도 같은 기준을 쓴다)
+  public static boolean profileVisible(String code, int maxAccessLevel) {
+    return !SENSITIVE_PROFILE_CODES.contains(code) || maxAccessLevel >= SENSITIVE_PROFILE_LEVEL;
+  }
+
+  // 서버 도구 컨텍스트의 정보이용자 접근 등급을 확인하는 메소드
+  private int maxAccessLevel(ToolContext toolContext) {
+    if (toolContext == null || !(toolContext.getContext().get("maxAccessLevel") instanceof Integer level)
+        || level < 1 || level > 4) {
+      throw ApiException.invalid("도구 실행에 접근 등급이 필요합니다.");
+    }
+    return level;
   }
 
   // 서버 도구 컨텍스트의 소유자를 확인하는 메소드
