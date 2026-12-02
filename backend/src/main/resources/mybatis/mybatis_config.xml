@@ -11,6 +11,7 @@
     </typeAliases>
     <mappers>
         <mapper resource="mybatis/mapper/MemberMapper.xml" />
+        <mapper resource="mybatis/mapper/AuthSessionsMapper.xml" />
         <mapper resource="mybatis/mapper/SocialAccountMapper.xml" />
         <mapper resource="mybatis/mapper/CloneAssessmentsMapper.xml" />
         <mapper resource="mybatis/mapper/SessionsMapper.xml" />

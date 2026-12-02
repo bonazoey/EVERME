@@ -1,5 +1,7 @@
 package com.example.everme.support;
 
+import java.util.List;
+
 import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.common.Vectors;
@@ -75,7 +77,7 @@ public class MessageWriter {
     meta.put("synthetic", synthetic);
     if (classification != null && !classification.isEmpty()) {
       String level = JsonUtils.text(classification.get("level"));
-      if (!java.util.List.of("L1", "L2", "L3", "L4").contains(level)) throw ApiException.invalid("공개 등급을 확인해 주세요.");
+      if (!List.of("L1", "L2", "L3", "L4").contains(level)) throw ApiException.invalid("공개 등급을 확인해 주세요.");
       meta.put("classification", classification);
       meta.put("access_level", Integer.parseInt(level.substring(1)));
     } else {

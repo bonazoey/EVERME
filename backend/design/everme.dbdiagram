@@ -150,6 +150,12 @@
         "schemaName": "public",
         "x": 1192,
         "y": 2064
+      },
+      {
+        "name": "auth_sessions",
+        "schemaName": "public",
+        "x": 16,
+        "y": 7394
       }
     ],
     "tableGroupCollapseStates": [],
@@ -712,6 +718,21 @@
         "secondTableName": "context",
         "secondSchemaName": "public",
         "secondRelation": "0..*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "email"
+        ],
+        "firstTableName": "member",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "member_email"
+        ],
+        "secondTableName": "auth_sessions",
+        "secondSchemaName": "public",
+        "secondRelation": "*",
         "checkPoints": []
       }
     ],

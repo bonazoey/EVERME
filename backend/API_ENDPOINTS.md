@@ -59,9 +59,9 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | OwnerConversationController | POST | `/api/owner/conversations/{conversationId}/messages` | MessageRequest | FR-009,014~016,021: 사용자 메시지 저장·AI 대화. 정보 추출·ETL 예약은 후속 서비스 내부 작업. |
 | OwnerConversationController | GET | `/api/owner/conversations/{conversationId}/messages/{messageId}/events` | 경로/쿼리 | FR-013: 응답 스트림 구독 (향후 SSE). |
 | OwnerConversationController | POST | `/api/owner/conversations/{conversationId}/messages/{messageId}/stop` | 경로/쿼리 | FR-018: 응답 생성·음성 출력 중단. |
-| OwnerConversationController | PATCH | `/api/owner/conversations/{conversationId}/messages/{messageId}` | MessageRequest | FR-026: 자신의 원문 발언 정정. |
-| OwnerConversationController | DELETE | `/api/owner/conversations/{conversationId}/messages/{messageId}` | 경로/쿼리 | FR-027; NFR-013: 메시지 논리 비활성화. |
-| OwnerConversationController | GET | `/api/owner/conversations/{conversationId}/summary` | 경로/쿼리 | FR-029: 세션 요약. |
+| OwnerConversationController | PATCH | `/api/owner/conversations/{conversationId}/messages/{messageId}` | MessageRequest | FR-026: 미분석 발언 정정과 AI 답변 재생성. 성공 시 갱신된 대화 상세 반환(200). |
+| OwnerConversationController | POST | `/api/owner/conversations/{conversationId}/messages/{messageId}/regenerate` | 없음 | 본인 미분석 발언을 유지하고 AI 답변만 재생성. 갱신된 대화 상세 반환(200). |
+| OwnerConversationController | DELETE | `/api/owner/conversations/{conversationId}/messages/{messageId}` | 경로/쿼리 | 메시지 논리 비활성화. 마지막 메시지 삭제 시 대화방도 `sessions.is_active=false`로 변경. 200 응답의 `conversationDeleted`로 대화방 삭제 여부 반환. |
 | OwnerConversationController | POST | `/api/owner/conversations/{conversationId}/speech-recognitions` | multipart file | FR-010,012,020: 사용자 음성 인식 요청. |
 | OwnerConversationController | GET | `/api/owner/conversations/{conversationId}/messages/{messageId}/audio` | 경로/쿼리 | FR-011: 사용자 대화 AI 응답 음성 조회. |
 | OwnerConversationController | GET | `/api/owner/conversations/topics` | 없음 | FR-017: 대화 주제 추천. |
@@ -138,7 +138,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | [FR-026 대화 기록 수정](https://app.notion.com/b4b1a5bdc52082b1b8c3811f1afefd9c) | 확정 | `PATCH /api/owner/conversations/{conversationId}/messages/{messageId}` |
 | [FR-027 대화 기록 삭제](https://app.notion.com/8641a5bdc520834b82dd810c12ef5cb0) | 확정 | `DELETE /api/owner/conversations/{conversationId}`<br>`DELETE /api/viewer/conversations/{conversationId}`<br>`DELETE /api/owner/conversations/{conversationId}/messages/{messageId}`<br>`DELETE /api/viewer/conversations/{conversationId}/messages/{messageId}` |
 | [FR-028 대화 분석 제외](https://app.notion.com/4501a5bdc52082c29e5a8173e7dca68a) | X | 제외 |
-| [FR-029 대화 요약](https://app.notion.com/a681a5bdc52082f892f0819fb1aeabfa) | 확정 | `GET /api/owner/conversations/{conversationId}/summary`<br>`GET /api/viewer/conversations/{conversationId}/summary` |
+| [FR-029 대화 요약](https://app.notion.com/a681a5bdc52082f892f0819fb1aeabfa) | 확정 | 대화 문맥 요약은 자동 생성하여 `context_summaries`에 저장. 정보이용자 요약: `GET /api/viewer/conversations/{conversationId}/summary` |
 | [FR-030 사용자 정보 추출](https://app.notion.com/9231a5bdc52082148306811422dd58de) | 확정 | 후속 내부/UI/운영; 분석 조회 API와 내부 분석 파이프라인 |
 | [FR-031 사실 정보 분석](https://app.notion.com/8d11a5bdc520828680360130ffea417b) | 확정 | 후속 내부/UI/운영; 분석 조회 API와 내부 분석 파이프라인 |
 | [FR-032 경험 및 기억 분석](https://app.notion.com/1451a5bdc52083a8a43e01fdca3097ed) | 확정 | 후속 내부/UI/운영; 분석 조회 API와 내부 분석 파이프라인 |

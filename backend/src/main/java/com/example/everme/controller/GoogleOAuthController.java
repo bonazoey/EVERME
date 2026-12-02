@@ -1,5 +1,7 @@
 package com.example.everme.controller;
 
+import org.slf4j.LoggerFactory;
+
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -15,6 +17,7 @@ import com.example.everme.service.GoogleOAuthService;
 import com.example.everme.service.GoogleOAuthService.Identity;
 import com.example.everme.service.JwtService;
 import com.example.everme.service.MemberService;
+import com.example.everme.service.TwoFactorService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import jakarta.validation.Valid;
@@ -40,18 +43,20 @@ public class GoogleOAuthController {
     private final JwtService jwtService;
     private final MemberService memberService;
     private final ApiMemberContext apiMemberContext;
+    private final TwoFactorService twoFactorService;
     private final String frontendUrl;
     private static final String ATTEMPT = "googleAttempt";
     private static final String PENDING = "googlePending";
     private static final String RESULT = "googleResult";
 
     public GoogleOAuthController(GoogleOAuthService googleOAuthService, JwtService jwtService,
-            MemberService memberService, ApiMemberContext apiMemberContext,
+            MemberService memberService, ApiMemberContext apiMemberContext, TwoFactorService twoFactorService,
             @Value("${app.frontend-url:http://localhost:3000}") String frontendUrl) {
         this.googleOAuthService = googleOAuthService;
         this.jwtService = jwtService;
         this.memberService = memberService;
         this.apiMemberContext = apiMemberContext;
+        this.twoFactorService = twoFactorService;
         this.frontendUrl = frontendUrl.replaceAll("/+$", "");
     }
 
@@ -209,6 +214,9 @@ public class GoogleOAuthController {
             Member member = googleOAuthService.linkedMember(pending.identity());
             if (member == null || !member.getIsActive())
                 return ResponseEntity.status(401).build();
+            if (memberService.twoFactorEnabled(member.getEmail())) {
+                return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("status", "twoFactor", "challenge", twoFactorService.start(member.getEmail())));
+            }
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                     .body(Map.of("status", "login", "token", jwtService.createToken(member)));
         }

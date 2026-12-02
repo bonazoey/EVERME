@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AuthContext } from "./AuthContext";
 import { getOwnerConversations } from "@/app/apis/conversationApi";
 
@@ -262,6 +262,7 @@ export function ChatSessionsProvider({ children }) {
 
 function MemberChatSessionsProvider({ children, jwt }) {
   const [conversations, setConversations] = useState({});
+  const deletedConversations = useRef(new Set());
   useEffect(() => {
     if (!jwt) return;
     const controller = new AbortController();
@@ -271,7 +272,8 @@ function MemberChatSessionsProvider({ children, jwt }) {
         const saved = data.map((session) => ({
           id: String(session.id), title: session.topic || "새 대화",
           path: "/owner/chat", updatedAt: session.created_at,
-        })).filter((session) => !current.some((item) => item.id === session.id));
+        })).filter((session) => !deletedConversations.current.has(`user:${session.id}`)
+          && !current.some((item) => item.id === session.id));
         return { ...previous, user: [...current, ...saved] };
       });
     }).catch(() => {
@@ -282,12 +284,17 @@ function MemberChatSessionsProvider({ children, jwt }) {
   function startConversation() {
     return crypto.randomUUID();
   }
-  function completeConversation(mode, text, conversationId, path) {
+  const completeConversation = useCallback((mode, text, conversationId, path, serverTitle) => {
     const id = conversationId ?? crypto.randomUUID();
-    const title = text.slice(0, 30);
+    const title = serverTitle?.trim() || text.slice(0, 30);
     setConversations((previous) => {
+      if (deletedConversations.current.has(`${mode}:${id}`)) return previous;
       const current = previous[mode] ?? getInitialConversations(mode);
-      if (current.some((item) => item.id === id)) return previous;
+      const existing = current.find((item) => item.id === id);
+      if (existing) {
+        if (!serverTitle?.trim() || existing.title === title) return previous;
+        return { ...previous, [mode]: current.map((item) => item.id === id ? { ...item, title } : item) };
+      }
       return {
         ...previous,
         [mode]: [
@@ -303,7 +310,7 @@ function MemberChatSessionsProvider({ children, jwt }) {
       };
     });
     return { id, title };
-  }
+  }, []);
   function renameConversation(mode, id, title) {
     if (!title.trim()) return;
     setConversations((previous) => ({
@@ -314,10 +321,11 @@ function MemberChatSessionsProvider({ children, jwt }) {
     }));
   }
   function deleteConversation(mode, id) {
+    deletedConversations.current.add(`${mode}:${id}`);
     setConversations((previous) => ({
       ...previous,
       [mode]: (previous[mode] ?? getInitialConversations(mode)).filter(
-        (item) => item.id !== id,
+        (item) => String(item.id) !== String(id),
       ),
     }));
   }

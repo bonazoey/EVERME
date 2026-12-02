@@ -2,7 +2,8 @@
 
 import { createContext, useEffect, useState } from "react";
 import api from "@/app/apis/axios";
-import { getMyMember } from "@/app/apis/memberApi";
+import { getMyMember, revokeCurrentLoginSession } from "@/app/apis/memberApi";
+import { ensureOwnerTopics } from "@/app/apis/conversationApi";
 
 export const AuthContext = createContext(null);
 
@@ -10,12 +11,14 @@ export default function AuthContextProvider({ children }) {
   const [jwt, setJwt] = useState("");
   const [user, setUser] = useState(null);
   const [profileStatus, setProfileStatus] = useState("idle");
+  const [profileImageVersion, setProfileImageVersion] = useState(0);
   const [isInitialized, setIsInitialized] = useState(false);
 
   useEffect(() => {
     const savedJwt = localStorage.getItem("jwt");
     if (savedJwt) {
       api.defaults.headers.common.Authorization = `Bearer ${savedJwt}`;
+      void ensureOwnerTopics(savedJwt).catch(() => {});
       /* eslint-disable react-hooks/set-state-in-effect */
       setJwt(savedJwt);
     }
@@ -42,24 +45,31 @@ export default function AuthContextProvider({ children }) {
     return () => { cancelled = true; };
   }, [jwt]);
 
-  function login(token) {
+  async function login(token) {
     setUser(null);
     setProfileStatus("idle");
     localStorage.setItem("jwt", token);
     api.defaults.headers.common.Authorization = `Bearer ${token}`;
     setJwt(token);
+    await ensureOwnerTopics(token).catch(() => {});
   }
 
   function logout() {
+    if (jwt) void revokeCurrentLoginSession(jwt).catch(() => {});
     setUser(null);
     setProfileStatus("idle");
     localStorage.removeItem("jwt");
     delete api.defaults.headers.common.Authorization;
     setJwt("");
+    setProfileImageVersion(0);
+  }
+
+  function refreshProfileImage() {
+    setProfileImageVersion((current) => current + 1);
   }
 
   return (
-    <AuthContext.Provider value={{ jwt, user, setUser, profileStatus, login, logout, isInitialized }}>
+    <AuthContext.Provider value={{ jwt, user, setUser, profileStatus, profileImageVersion, refreshProfileImage, login, logout, isInitialized }}>
       {children}
     </AuthContext.Provider>
   );

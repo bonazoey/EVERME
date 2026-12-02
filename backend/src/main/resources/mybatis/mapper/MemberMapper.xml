@@ -49,6 +49,14 @@
                           phone = #{phone}, gender = #{gender}
         WHERE email = #{email} AND is_active = true
     </update>
+    <update id="updateProfileImage">
+        UPDATE public.member SET profile_image = #{image}, profile_image_content_type = #{contentType}
+        WHERE email = #{email} AND is_active = true
+    </update>
+    <update id="updateTwoFactorEnabled">
+        UPDATE public.member SET two_factor_enabled = #{enabled}
+        WHERE email = #{email} AND is_active = true
+    </update>
     <update id="deactivate">
         UPDATE public.member SET is_active = false WHERE email = #{email} AND is_active = true
     </update>
@@ -60,6 +68,17 @@
         FROM member
         WHERE email = #{email}
         and is_active  = true
+    </select>
+    <select id="selectProfileImage" resultType="map">
+        SELECT profile_image AS "image", profile_image_content_type AS "contentType"
+        FROM public.member WHERE email = #{email} AND is_active = true AND profile_image IS NOT NULL
+    </select>
+    <select id="hasProfileImage" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM public.member
+        WHERE email = #{email} AND is_active = true AND profile_image IS NOT NULL)
+    </select>
+    <select id="isTwoFactorEnabled" resultType="boolean">
+        SELECT two_factor_enabled FROM public.member WHERE email = #{email} AND is_active = true
     </select>
     <select id="selectForLogin" resultType="com.example.everme.entity.Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at

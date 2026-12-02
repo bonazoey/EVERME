@@ -1,5 +1,7 @@
 package com.example.everme.lab.support;
 
+import com.example.everme.lab.common.LabRunPolicy;
+
 import com.example.everme.lab.service.LabMemberService;
 import com.example.everme.lab.service.LabProfileService;
 import com.example.everme.lab.service.LabOwnerConversationService;
@@ -45,7 +47,7 @@ public class LabPipeline {
     this.analysis = analysis;
   }
 
-  static final String MODE = com.example.everme.lab.common.LabRunPolicy.PIPELINE_MODE;
+  static final String MODE = LabRunPolicy.PIPELINE_MODE;
 
 
   // DB에 저장된 최신 실행 상태를 조회한다.

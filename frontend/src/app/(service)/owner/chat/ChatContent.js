@@ -2,7 +2,7 @@
 
 import { Fragment, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
-import { getOwnerConversation, sendOwnerMessage } from "@/app/apis/conversationApi";
+import { cachedOwnerTopics, correctOwnerMessage, deleteOwnerMessage, ensureOwnerTopics, getOwnerConversation, getOwnerMessageAudio, refreshOwnerTopics, regenerateOwnerMessage, stopOwnerMessage, stopOwnerMessageAudio, streamOwnerMessage } from "@/app/apis/conversationApi";
 import { useRouter } from "next/navigation";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
 import ChatInput from "./ChatInput";
@@ -30,23 +30,6 @@ const viewerQuestionSets = [
   ],
 ];
 
-const topicSets = [
-  [
-    "오늘 가장 기억에 남는 순간은?",
-    "어릴 때 자주 가던 곳은?",
-    "요즘 문득 떠오르는 사람은?",
-  ],
-  [
-    "최근에 무엇 때문에 웃었나요?",
-    "다시 가보고 싶은 곳은?",
-    "힘이 됐던 한마디가 있나요?",
-  ],
-  [
-    "오래 간직해 온 물건이 있나요?",
-    "마음이 편해지는 장소는?",
-    "오늘의 작은 행복은 뭐였나요?",
-  ],
-];
 export default function ChatContent({
   viewer = false,
   conversationId,
@@ -65,10 +48,27 @@ export default function ChatContent({
   const [loading, setLoading] = useState(!viewer && /^\d+$/.test(conversationId ?? ""));
   const [error, setError] = useState("");
   const requestRef = useRef(false);
+  const streamRef = useRef(null);
+  useEffect(() => () => {
+    const active = streamRef.current;
+    if (!active) return;
+    active.controller.abort();
+    void stopOwnerMessage(jwt, active.requestId).catch(() => {});
+  }, [jwt]);
+  const audioRef = useRef(null);
+  const [audioMessageId, setAudioMessageId] = useState(null);
   const sessionIdRef = useRef(null);
+  useEffect(() => () => {
+    const active = audioRef.current;
+    if (active) {
+      active.controller.abort();
+      active.player?.pause();
+      if (active.url) URL.revokeObjectURL(active.url);
+    }
+  }, []);
   const serverConversation = !viewer && /^\d+$/.test(conversationId ?? "");
   const mode = viewer ? "viewer" : "user";
-  const { conversations, completeConversation } = useChatSessions();
+  const { conversations, completeConversation, deleteConversation } = useChatSessions();
   const conversation = (
     conversations[mode] ?? getInitialConversations(mode)
   ).find((item) => item.id === conversationId);
@@ -77,9 +77,14 @@ export default function ChatContent({
   const [message, setMessage] = useState(conversation?.message ?? "");
   const [correction, setCorrection] = useState("");
   const [correctingTurn, setCorrectingTurn] = useState(0);
-  const [editedTurns, setEditedTurns] = useState({});
   const [sentTurns, setSentTurns] = useState([]);
-  const [deletedMessages, setDeletedMessages] = useState([]);
+  const [suggestedQuestions, setSuggestedQuestions] = useState(() => cachedOwnerTopics(jwt));
+  const [topicsLoading, setTopicsLoading] = useState(true);
+  const [topicsError, setTopicsError] = useState(false);
+  const [topicsRetry, setTopicsRetry] = useState(0);
+  const [selectedQuestion, setSelectedQuestion] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [regeneratingTurn, setRegeneratingTurn] = useState(null);
   const [answerFeedback, setAnswerFeedback] = useState({});
   const empty = !message && !sentTurns.length && (viewer ? (conversationId ? !conversation : initialEmpty) : !serverConversation);
   const messageListRef = useRef(null);
@@ -111,6 +116,9 @@ export default function ChatContent({
     updateScrollPosition(list);
   }
   const closeModal = useCallback(() => setModal(null), [setModal]);
+  const closeCorrectionModal = useCallback(() => {
+    if (!editing) closeModal();
+  }, [editing, closeModal]);
   const currentMessage =
     message ||
     (viewer
@@ -127,17 +135,37 @@ export default function ChatContent({
     getOwnerConversation(jwt, conversationId, controller.signal)
       .then(({ data }) => {
         setSentTurns(data.turns.map((turn) => ({
-          user: turn.user_text, assistant: turn.assistant_text,
+          id: turn.id, user: turn.user_text, assistant: turn.assistant_text,
         })));
+        completeConversation(mode, data.turns[0]?.user_text ?? "", String(data.id), base, data.topic);
       })
       .catch((failure) => {
         if (!controller.signal.aborted) setError(failure.response?.data?.message ?? "대화를 불러오지 못했습니다. 새로고침해 주세요.");
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [serverConversation, conversationId, jwt]);
+  }, [serverConversation, conversationId, jwt, completeConversation, mode, base]);
+
+  useEffect(() => {
+    if (viewer || serverConversation || !jwt) return;
+    const controller = new AbortController();
+    const cached = cachedOwnerTopics(jwt);
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted && cached.length === 3) setSuggestedQuestions(cached);
+    });
+    ensureOwnerTopics(jwt)
+      .then((questions) => {
+        if (controller.signal.aborted) return;
+        if (questions.length === 3) setSuggestedQuestions(questions);
+        setTopicsError(questions.length !== 3 && cached.length !== 3);
+      })
+      .catch(() => { if (!controller.signal.aborted && cached.length !== 3) setTopicsError(true); })
+      .finally(() => { if (!controller.signal.aborted) setTopicsLoading(false); });
+    return () => controller.abort();
+  }, [viewer, serverConversation, jwt, topicsRetry]);
 
   async function send(text) {
+    if (editing) return false;
     if (requestRef.current || loading) return false;
     if (!viewer) {
       if (!jwt) {
@@ -145,25 +173,48 @@ export default function ChatContent({
         return false;
       }
       requestRef.current = true;
+      const controller = new AbortController();
+      const requestId = crypto.randomUUID();
+      streamRef.current = { controller, requestId };
       setSending(true);
       setError("");
       try {
-        const { data } = await sendOwnerMessage(jwt, sessionIdRef.current ?? (serverConversation ? conversationId : null), text);
+        setMessage(text);
+        setSentTurns((previous) => [...previous, { user: text, assistant: "" }]);
+        const data = await streamOwnerMessage(jwt, sessionIdRef.current ?? (serverConversation ? conversationId : null), text,
+          selectedQuestion, requestId, controller.signal,
+          (delta) => {
+            if (controller.signal.aborted) return;
+            setSentTurns((previous) => previous.map((turn, index) =>
+              index === previous.length - 1 ? { ...turn, assistant: turn.assistant + delta } : turn));
+          });
+        if (!data) {
+          setSentTurns((previous) => previous.slice(0, -1));
+          setMessage("");
+          setError("");
+          return false;
+        }
         sessionIdRef.current = String(data.id);
         setSentTurns(data.turns.map((turn) => ({
-          user: turn.user_text, assistant: turn.assistant_text,
+          id: turn.id, user: turn.user_text, assistant: turn.assistant_text,
         })));
         setMessage(text);
+        setSelectedQuestion(null);
+        void refreshOwnerTopics(jwt).catch(() => {});
+        completeConversation(mode, text, String(data.id), base, data.topic);
         if (!serverConversation) {
           const id = String(data.id);
-          completeConversation(mode, text, id, base);
           router.replace(base + "?conversation=" + encodeURIComponent(id));
         }
         return true;
       } catch (failure) {
-        setError(failure.response?.data?.message ?? "메시지를 보내지 못했습니다. 다시 시도해 주세요.");
+        setSentTurns((previous) => previous.slice(0, -1));
+        setMessage("");
+        setError(controller.signal.aborted || failure?.name === "AbortError"
+          ? "" : failure.message ?? "메시지를 보내지 못했습니다. 다시 시도해 주세요.");
         return false;
       } finally {
+        streamRef.current = null;
         requestRef.current = false;
         setSending(false);
       }
@@ -182,7 +233,117 @@ export default function ChatContent({
       router.replace(base + "?conversation=" + encodeURIComponent(session.id));
     }
   }
-  const questionSets = viewer ? viewerQuestionSets : topicSets;
+  function stopResponse() {
+    const activeStream = streamRef.current;
+    if (!activeStream) return;
+    streamRef.current = null;
+    activeStream.controller.abort();
+    void stopOwnerMessage(jwt, activeStream.requestId).catch(() => {});
+  }
+  function stopAudio() {
+    const active = audioRef.current;
+    if (!active) return;
+    audioRef.current = null;
+    active.controller.abort();
+    active.player?.pause();
+    if (active.url) URL.revokeObjectURL(active.url);
+    setAudioMessageId(null);
+    if (!active.player) void stopOwnerMessageAudio(jwt, active.conversationId, active.messageId).catch(() => {});
+  }
+  async function playAudio(messageId) {
+    if (audioRef.current?.messageId === messageId) { stopAudio(); return; }
+    stopAudio();
+    const id = sessionIdRef.current ?? conversationId;
+    if (!jwt || !id || !messageId) return;
+    const active = { conversationId: id, messageId, controller: new AbortController(), player: null, url: null };
+    audioRef.current = active;
+    setAudioMessageId(messageId);
+    setError("");
+    try {
+      const { data } = await getOwnerMessageAudio(jwt, id, messageId, active.controller.signal);
+      if (audioRef.current !== active) return;
+      active.url = URL.createObjectURL(data);
+      active.player = new Audio(active.url);
+      active.player.onended = () => { if (audioRef.current === active) stopAudio(); };
+      await active.player.play();
+    } catch {
+      if (audioRef.current === active) {
+        stopAudio();
+        setError("음성 답변을 재생하지 못했습니다. 다시 시도해 주세요.");
+      }
+    }
+  }
+  async function removeTurn(index) {
+    const turn = sentTurns[index];
+    const id = sessionIdRef.current ?? conversationId;
+    if (!jwt || !id || !turn?.id || editing || sending) return;
+    setEditing(true);
+    setError("");
+    try {
+      const { data } = await deleteOwnerMessage(jwt, id, turn.id);
+      stopAudio();
+      if (data?.conversationDeleted) {
+        deleteConversation(mode, String(id));
+        sessionIdRef.current = null;
+        setSentTurns([]);
+        setMessage("");
+        router.replace(base);
+        return;
+      }
+      setSentTurns((previous) => previous.filter((item) => item.id !== turn.id));
+    } catch (failure) {
+      setError(failure.response?.data?.message ?? "메시지를 삭제하지 못했습니다.");
+    } finally {
+      setEditing(false);
+    }
+  }
+  async function regenerateTurn(index) {
+    const turn = sentTurns[index];
+    const id = sessionIdRef.current ?? conversationId;
+    if (viewer || !jwt || !id || !turn?.id || editing || sending) return;
+    setEditing(true);
+    setRegeneratingTurn(turn.id);
+    setError("");
+    setAnswerFeedback((previous) => ({ ...previous, [index]: "답변을 다시 작성하고 있어요…" }));
+    try {
+      stopAudio();
+      const { data } = await regenerateOwnerMessage(jwt, id, turn.id);
+      setSentTurns(data.turns.map((item) => ({
+        id: item.id, user: item.user_text, assistant: item.assistant_text,
+      })));
+      setAnswerFeedback((previous) => ({ ...previous, [index]: "답변을 다시 작성했어요." }));
+    } catch (failure) {
+      setAnswerFeedback((previous) => ({ ...previous,
+        [index]: failure.response?.data?.message ?? "답변을 다시 작성하지 못했습니다. 다시 시도해 주세요.",
+      }));
+    } finally {
+      setRegeneratingTurn(null);
+      setEditing(false);
+    }
+  }
+  async function saveCorrection(event) {
+    event.preventDefault();
+    const text = correction.trim();
+    const turn = sentTurns[correctingTurn];
+    const id = sessionIdRef.current ?? conversationId;
+    if (!text || !jwt || !id || !turn?.id || editing || sending) return;
+    setEditing(true);
+    setError("");
+    try {
+      stopAudio();
+      const { data } = await correctOwnerMessage(jwt, id, turn.id, text);
+      setSentTurns(data.turns.map((item) => ({
+        id: item.id, user: item.user_text, assistant: item.assistant_text,
+      })));
+      setAnswerFeedback({});
+      closeModal();
+    } catch (failure) {
+      setError(failure.response?.data?.message ?? "발언을 정정하지 못했습니다.");
+    } finally {
+      setEditing(false);
+    }
+  }
+  const questionSets = viewerQuestionSets;
   return (
     <>
       <div
@@ -228,7 +389,32 @@ export default function ChatContent({
                   ? "AI 대변인이 공유된 이야기와 기억을 바탕으로 답해요."
                   : "오늘의 일상부터 오래 간직한 기억까지, 편하게 이야기해 주세요."}
               </p>
-                <div className="mx-auto mt-5 flex max-w-200 flex-col items-center gap-2">
+                {!viewer && suggestedQuestions.length > 0 ? (
+                  <div className="mx-auto mt-5 max-w-160 text-left">
+                    <p className="mb-3 text-center text-sm font-semibold text-green">이런 이야기부터 시작해 볼까요?</p>
+                    <div className="space-y-2">
+                      {suggestedQuestions.map((question, index) => (
+                        <button key={question} type="button" onClick={() => setSelectedQuestion(question)}
+                          aria-pressed={selectedQuestion === question}
+                          className={`block w-full rounded-2xl border px-4 py-3 text-left text-sm text-ink ${selectedQuestion === question ? "border-green bg-green-light" : "border-transparent bg-surface hover:border-green"}`}>
+                          <span className="mr-2 font-semibold text-green">{index + 1}.</span>{question}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : !viewer ? <div className="mx-auto mt-5 text-center text-sm text-muted">
+                  {topicsLoading ? "이야기 시작 질문을 만들고 있어요…" : topicsError ? (
+                    <>
+                      <p className="mb-2">질문을 불러오지 못했어요. 직접 이야기를 시작해도 좋아요.</p>
+                      <button type="button" className="font-semibold text-green underline underline-offset-4"
+                        onClick={() => {
+                          setTopicsLoading(true);
+                          setTopicsError(false);
+                          setTopicsRetry((current) => current + 1);
+                        }}>다시 시도</button>
+                    </>
+                  ) : null}
+                </div> : <div className="mx-auto mt-5 flex max-w-200 flex-col items-center gap-2">
                   <div className="flex flex-wrap justify-center gap-2">
                     {questionSets[topicSet].map((topic) => (
                       <button
@@ -251,19 +437,18 @@ export default function ChatContent({
                     <Icon name="refresh-single" size={15} />
                     다른 질문 보기
                   </button>
-                </div>
+                </div>}
             </div>
           ) : (
             <div className="mx-auto w-full max-w-200 space-y-8 py-4">
               {turns.map((turn, index) => (
                 <Fragment key={index}>
-                  {!deletedMessages.includes(index) && (
                     <article
                       className="group/message ml-auto flex w-fit max-w-[85%] flex-col items-end gap-1 [@media(max-width:_760px)]:max-w-[95%]"
                       aria-label="내 메시지"
                     >
                       <p className="m-0 rounded-[20px] bg-green-light px-5 py-3 leading-[1.8] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                        {editedTurns[index] ?? turn.user}
+                        {turn.user}
                       </p>
                       {!viewer && (
                         <div className="flex items-center gap-1 text-muted opacity-0 pointer-events-none group-hover/message:opacity-100 group-hover/message:pointer-events-auto group-focus-within/message:opacity-100 group-focus-within/message:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto">
@@ -272,11 +457,12 @@ export default function ChatContent({
                             className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green"
                             onClick={() => {
                               setCorrectingTurn(index);
-                              setCorrection(editedTurns[index] ?? turn.user);
+                              setCorrection(turn.user);
                               setModal("correct");
                             }}
                             aria-label="발언 정정"
                             title="발언 정정"
+                            disabled={editing || sending}
                           >
                             <Icon name="edit" size={17} />
                           </button>
@@ -285,19 +471,13 @@ export default function ChatContent({
                             className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green"
                             aria-label="메시지 삭제"
                             title="메시지 삭제"
-                            onClick={() =>
-                              setDeletedMessages((previous) => [
-                                ...previous,
-                                index,
-                              ])
-                            }
+                            onClick={() => removeTurn(index)}
                           >
                             <Icon name="trash" size={17} />
                           </button>
                         </div>
                       )}
                     </article>
-                  )}
                   <article
                     className="group/message relative flex flex-col items-start gap-3 pl-16 leading-[1.8] break-words [overflow-wrap:anywhere] [&_p]:m-0 [@media(max-width:_760px)]:pl-12"
                     aria-label="AI 답변"
@@ -345,6 +525,13 @@ export default function ChatContent({
                       )}
                     </div>
                     <div className="-mt-2 flex items-center gap-1 text-muted opacity-0 pointer-events-none group-hover/message:opacity-100 group-hover/message:pointer-events-auto group-focus-within/message:opacity-100 group-focus-within/message:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto">
+                      {!viewer && turn.id && turn.assistant && <button type="button"
+                        className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green"
+                        aria-label={audioMessageId === turn.id ? "음성 중단" : "답변 음성 재생"}
+                        title={audioMessageId === turn.id ? "음성 중단" : "답변 음성 재생"}
+                        onClick={() => playAudio(turn.id)}>
+                        <Icon name={audioMessageId === turn.id ? "stop" : "speaker"} size={17} />
+                      </button>}
                       <button
                         type="button"
                         className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green"
@@ -374,33 +561,17 @@ export default function ChatContent({
                       >
                         <Icon name="copy" size={17} />
                       </button>
-                      <button
+                      {!viewer && turn.id && turn.assistant && <button
                         type="button"
-                        className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green"
+                        className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green disabled:opacity-50"
                         aria-label="답변 새로고침"
                         title="답변 새로고침"
-                        onClick={(event) => {
-                          const answer = event.currentTarget
-                            .closest("article")
-                            .querySelector("[data-answer]");
-                          if (
-                            !window.matchMedia(
-                              "(prefers-reduced-motion: reduce)",
-                            ).matches
-                          ) {
-                            answer.animate([{ opacity: 0.3 }, { opacity: 1 }], {
-                              duration: 400,
-                              easing: "ease-out",
-                            });
-                          }
-                          setAnswerFeedback((previous) => ({
-                            ...previous,
-                            [index]: "예시 답변을 다시 표시했어요.",
-                          }));
-                        }}
+                        aria-busy={regeneratingTurn === turn.id}
+                        disabled={editing || sending}
+                        onClick={() => regenerateTurn(index)}
                       >
                         <Icon name="refresh" size={17} />
-                      </button>
+                      </button>}
                       <span role="status" className="ml-2 text-[12px]">
                         {answerFeedback[index]}
                       </span>
@@ -425,9 +596,13 @@ export default function ChatContent({
               </span>
             </button>
           )}
-          {(sending || loading) && <p role="status" className="text-center text-muted">{sending ? "답변을 작성하고 있어요…" : "대화를 불러오는 중…"}</p>}
+          {loading && <p role="status" className="text-center text-muted">대화를 불러오는 중…</p>}
           {error && <p role="alert" className="text-center text-muted">{error}</p>}
-          <ChatInput onSend={send} disabled={sending || loading} />
+          {!viewer && empty && selectedQuestion && <p className="mx-auto mb-2 max-w-200 text-sm text-green">
+            이야기 소재: {selectedQuestion}
+            <button type="button" className="ml-2 underline" onClick={() => setSelectedQuestion(null)}>선택 해제</button>
+          </p>}
+          <ChatInput onSend={send} onStop={stopResponse} generating={sending && !viewer} disabled={sending || loading || editing} />
           <small className="ui-muted text-muted">
             {viewer
               ? "AI 답변은 참고용이며, 본인의 의사결정이나 동의를 대신하지 않습니다."
@@ -436,18 +611,9 @@ export default function ChatContent({
         </div>
       </div>
       {modal === "correct" && (
-        <Modal title="발언 정정" onClose={closeModal}>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!correction.trim()) return;
-              setEditedTurns((previous) => ({
-                ...previous,
-                [correctingTurn]: correction.trim(),
-              }));
-              closeModal();
-            }}
-          >
+        <Modal title="발언 정정" onClose={closeCorrectionModal}>
+          <form onSubmit={saveCorrection}>
+            {error && <p role="alert" className="mb-3 text-sm text-red-600">{error}</p>}
             <Field
               label="정정할 발언"
               value={correction}
@@ -455,10 +621,10 @@ export default function ChatContent({
               required
             />
             <div className="flex gap-3 mt-9 [&_.ui-button]:flex-1">
-              <Button variant="secondary" onClick={closeModal}>
+              <Button variant="secondary" onClick={closeModal} disabled={editing}>
                 취소
               </Button>
-              <Button type="submit">저장</Button>
+              <Button type="submit" disabled={editing}>{editing ? "답변을 다시 작성하고 있어요…" : "수정하고 다시 답변받기"}</Button>
             </div>
           </form>
         </Modal>

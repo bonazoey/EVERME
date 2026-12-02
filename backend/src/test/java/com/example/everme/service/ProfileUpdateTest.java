@@ -1,9 +1,19 @@
 package com.example.everme.service;
 
+import com.example.everme.dao.MemoryDao;
+
+import com.example.everme.dao.MessageDao;
+
+import com.example.everme.dao.SessionDao;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import java.time.LocalDate;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import javax.imageio.ImageIO;
+import org.springframework.mock.web.MockMultipartFile;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -16,9 +26,26 @@ import org.springframework.web.server.ResponseStatusException;
 
 class ProfileUpdateTest {
     @Test
+    void uploadsValidatedImageForAuthenticatedMember() throws Exception {
+        MemberDao dao = mock(MemberDao.class);
+        MemberService service = new MemberService(dao, mock(SessionDao.class), mock(MessageDao.class), mock(MemoryDao.class), mock(JavaMailSender.class), "", "http://localhost:3000");
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        ImageIO.write(new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB), "png", output);
+        MockMultipartFile image = new MockMultipartFile("file", "photo.png", "image/png", output.toByteArray());
+        when(dao.updateProfileImage(eq("owner@example.com"), eq("image/png"), any(byte[].class))).thenReturn(1);
+
+        service.saveProfileImage("owner@example.com", image);
+        verify(dao).updateProfileImage("owner@example.com", "image/png", output.toByteArray());
+        assertEquals(400, assertThrows(ResponseStatusException.class, () -> service.saveProfileImage(
+                "owner@example.com", new MockMultipartFile("file", "fake.png", "image/png", "not an image".getBytes())))
+                .getStatusCode().value());
+        verifyNoMoreInteractions(dao);
+    }
+
+    @Test
     void updateUsesAuthenticatedEmailAndSavesProfile() {
         MemberDao dao = mock(MemberDao.class);
-        MemberService service = new MemberService(dao, mock(JavaMailSender.class), "", "http://localhost:3000");
+        MemberService service = new MemberService(dao, mock(SessionDao.class), mock(MessageDao.class), mock(MemoryDao.class), mock(JavaMailSender.class), "", "http://localhost:3000");
         ProfileRequest request = new ProfileRequest();
         request.setName(" 이름 "); request.setBirthDate(LocalDate.of(1990, 1, 1));
         request.setNationality("대한민국"); request.setPhone("01012345678"); request.setGender("male");
@@ -35,7 +62,7 @@ class ProfileUpdateTest {
     void updateRequiresAuthenticationAndDoesNotUpdateMissingAccount() {
         JwtService jwt = mock(JwtService.class);
         MemberService members = mock(MemberService.class);
-        AccountController controller = new AccountController(new ApiMemberContext(jwt, members), members);
+        AccountController controller = new AccountController(new ApiMemberContext(jwt, members), members, jwt);
         ProfileRequest request = new ProfileRequest();
         assertEquals(401, assertThrows(ResponseStatusException.class, () -> controller.updateProfile(null, request)).getStatusCode().value());
         verifyNoInteractions(members);

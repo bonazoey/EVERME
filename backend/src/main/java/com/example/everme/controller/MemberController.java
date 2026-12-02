@@ -5,6 +5,7 @@ import com.example.everme.entity.Member;
 import com.example.everme.service.JwtService;
 import com.example.everme.service.MemberService;
 import com.example.everme.service.EmailVerificationService;
+import com.example.everme.service.TwoFactorService;
 import jakarta.validation.Valid;
 
 import lombok.extern.slf4j.Slf4j;
@@ -26,12 +27,14 @@ public class MemberController {
     private final MemberService memberService;
     private final JwtService jwtService;
     private final EmailVerificationService emailVerificationService;
+    private final TwoFactorService twoFactorService;
 
     public MemberController(MemberService memberService, JwtService jwtService,
-            EmailVerificationService emailVerificationService) {
+            EmailVerificationService emailVerificationService, TwoFactorService twoFactorService) {
         this.memberService = memberService;
         this.jwtService = jwtService;
         this.emailVerificationService = emailVerificationService;
+        this.twoFactorService = twoFactorService;
     }
 
     /** 회원가입용 이메일 인증번호 발송 요청. */
@@ -93,8 +96,21 @@ public class MemberController {
             return ResponseEntity.status(401)
                     .body(Map.of("message", "이메일 또는 비밀번호가 올바르지 않습니다."));
         }
+        if (memberService.twoFactorEnabled(member.getEmail())) {
+            return ResponseEntity.ok().header("Cache-Control", "no-store")
+                    .body(Map.of("status", "twoFactor", "challenge", twoFactorService.start(member.getEmail())));
+        }
         String token = jwtService.createToken(member);
-        return ResponseEntity.ok(Map.of("token", token));
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(Map.of("token", token));
+    }
+
+    @PostMapping("/login/confirm")
+    public ResponseEntity<Map<String, String>> confirmLogin(@RequestBody Map<String, String> request) {
+        String email = twoFactorService.confirm(request.get("challenge"), request.get("code"));
+        Member member = memberService.getMember(email);
+        if (member == null || !member.getIsActive()) return ResponseEntity.status(401).build();
+        return ResponseEntity.ok().header("Cache-Control", "no-store")
+                .body(Map.of("token", jwtService.createToken(member)));
     }
 
     // /** FR-003: 로그아웃. */ 프론트단에서 로그아웃처리
