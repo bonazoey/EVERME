@@ -20,4 +20,45 @@
     FROM public.vector_store v
     WHERE v.id=#{id} AND v.owner_email=#{ownerEmail}
   ]]></select>
+
+  <!-- selectAll -->
+  <!-- 범위(ids)는 벡터 검색과 같은 최근 100쌍을 서비스가 넘긴다. L4가 아니면 분류 등급(access_level) 이하만 남긴다. -->
+  <select id="selectAllKeywordOwnerRecords" resultType="map">
+    SELECT r.id, r.session_id, r.user_text, r.matched, r.similarity
+    FROM (
+      SELECT m.id, m.session_id, m.user_text, m.sequence_no,
+             (<foreach collection="keywords" item="keyword" separator=" + ">CASE WHEN m.user_text ILIKE '%' || #{keyword} || '%' ESCAPE '\' THEN 1 ELSE 0 END</foreach>) AS matched,
+             1 - (m.embedding &lt;=&gt; CAST(#{queryVector} AS vector)) AS similarity
+      FROM public.session_messages m JOIN public.sessions s ON s.session_id=m.session_id
+      WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner'
+        AND m.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        <if test="maxAccessLevel &lt; 4">AND m.access_level &lt;= #{maxAccessLevel}</if>
+    ) r
+    WHERE r.matched &gt; 0
+    ORDER BY r.matched DESC, r.similarity DESC NULLS LAST, r.sequence_no DESC
+    LIMIT #{limit}
+  </select>
+
+  <!-- 기준 원문(ids)마다 같은 대화방의 바로 앞·뒤 원문 한 건씩을 찾는다. 바로 옆 원문이 허용 등급을 넘으면 더 건너뛰지 않고 뺀다. -->
+  <select id="selectAllNeighborOwnerRecords" resultType="map">
+    SELECT a.id AS anchor_id, n.id, n.session_id, n.user_text, n.position
+    FROM public.session_messages a
+    JOIN public.sessions s ON s.session_id=a.session_id
+    CROSS JOIN LATERAL (
+      (SELECT m.id, m.session_id, m.user_text, m.access_level, 'before' AS position
+       FROM public.session_messages m
+       WHERE m.session_id=a.session_id AND m.sequence_no &lt; a.sequence_no
+       ORDER BY m.sequence_no DESC LIMIT 1)
+      UNION ALL
+      (SELECT m.id, m.session_id, m.user_text, m.access_level, 'after' AS position
+       FROM public.session_messages m
+       WHERE m.session_id=a.session_id AND m.sequence_no &gt; a.sequence_no
+       ORDER BY m.sequence_no ASC LIMIT 1)
+    ) n
+    WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner'
+      AND a.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+      AND n.user_text IS NOT NULL AND n.user_text &lt;&gt; ''
+      <if test="maxAccessLevel &lt; 4">AND n.access_level &lt;= #{maxAccessLevel}</if>
+    ORDER BY a.id, n.position DESC
+  </select>
 </mapper>

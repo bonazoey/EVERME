@@ -38,6 +38,24 @@ export function getMembers() {
     .then(requireBody((data) => Array.isArray(data.items)));
 }
 
+// 정보이용자 한 명의 최대 접근 등급을 바꾼다. kind는 목록 행의 종류(grant: 이용 중, invitation: 수락 전 초대)다.
+export function changeMemberAccess(member, maxAccessLevel) {
+  return api
+    .patch(
+      `/api/me/members/${member.id}/access`,
+      { maxAccessLevel },
+      { params: { kind: member.kind } },
+    )
+    .then(requireBody((data) => data.id != null));
+}
+
+// 정보이용자를 삭제한다. 이용 중이면 권한을 철회하고, 수락 전 초대면 취소한다.
+export function deleteMember(member) {
+  return api
+    .delete(`/api/me/members/${member.id}`, { params: { kind: member.kind } })
+    .then(requireBody((data) => data.id != null));
+}
+
 // 소유자가 만든 정보이용자 그룹 목록을 조회한다.
 export function getGroups() {
   return api

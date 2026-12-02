@@ -20,6 +20,7 @@ import com.example.everme.entity.Sessions;
 import com.example.everme.prompt.Prompts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,8 +50,9 @@ public class CloneConversationService {
   private final MemoryService memory;
   private final CloneTools cloneTools;
   private final EvidenceDao evidenceDao;
+  private final NeighborContextService neighborContext;
 
-  public CloneConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, ContextService contexts, MessageWriter messages, Ai ai, Catalog catalog, AiSchemas schemas, MemoryService memory, CloneTools cloneTools, EvidenceDao evidenceDao) {
+  public CloneConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, ContextService contexts, MessageWriter messages, Ai ai, Catalog catalog, AiSchemas schemas, MemoryService memory, CloneTools cloneTools, EvidenceDao evidenceDao, NeighborContextService neighborContext) {
     this.sessionDao = sessionDao;
     this.messageDao = messageDao;
     this.records = records;
@@ -64,6 +66,7 @@ public class CloneConversationService {
     this.memory = memory;
     this.cloneTools = cloneTools;
     this.evidenceDao = evidenceDao;
+    this.neighborContext = neighborContext;
   }
 
   private static final Logger log = LoggerFactory.getLogger(CloneConversationService.class);
@@ -203,6 +206,18 @@ public class CloneConversationService {
     return copy;
   }
 
+  // 앞뒤 문맥 원문의 근거 상세. 검색 점수가 아니라 문맥으로 붙은 원문이라 similarity를 넣지 않고 기준 원문(contextOf)을 남긴다.
+  private static Map<String, Object> neighborDetail(Map<String, Object> neighbor, String anchorId) {
+    Map<String, Object> detail = JsonUtils.object();
+    detail.put("content", JsonUtils.text(neighbor.get("content")));
+    detail.put("sessionId", JsonUtils.text(neighbor.get("sessionId")));
+    detail.put("messageId", JsonUtils.text(neighbor.get("id")));
+    detail.put("scope", "OWNER_FACT");
+    detail.put("position", JsonUtils.text(neighbor.get("position")));
+    detail.put("contextOf", anchorId);
+    return detail;
+  }
+
   // SESSION_RAG는 원문 ID, MEMORY는 'memory:' 접두사 뒤의 장기기억 ID로 소유자 기록을 조회한다.
   private Map<String, Object> ownerRecord(String owner, String type, String id) {
     try {
@@ -245,13 +260,23 @@ public class CloneConversationService {
     List<Object> input = JsonUtils.array();
     List<Object> sources = JsonUtils.array();
     HashSet<String> allowed = new HashSet<String>();
+    // 답변 전 검색으로 제공한 최근 원문 id. 기억 검색 도구가 같은 원문을 다시 싣지 않도록 넘긴다.
+    HashSet<String> sessionSourceIds = new HashSet<String>();
     AnswerEvidence evidence = new AnswerEvidence();
     evidence.checked("SESSION_RAG");
-    for (Document document : memory.context(user, null, question, maxAccessLevel)) {
+    List<Document> sessionDocuments = memory.context(user, null, question, maxAccessLevel);
+    List<String> anchorIds = new ArrayList<String>();
+    for (Document document : sessionDocuments) {
+      anchorIds.add(document.getId());
+      sessionSourceIds.add(document.getId());
+    }
+    // 검색된 원문마다 같은 대화방의 바로 앞뒤 원문을 함께 준다. 검색된 원문끼리 겹치면 다시 싣지 않는다.
+    Map<String, List<Map<String, Object>>> neighbors =
+        neighborContext.neighbors(user, anchorIds, maxAccessLevel, sessionSourceIds);
+    for (Document document : sessionDocuments) {
       Map<String, Object> source = JsonUtils.object();
       source.put("id", document.getId());
       source.put("userText", String.valueOf(document.getMetadata().get("user_text")));
-      sources.add(source);
       allowed.add(document.getId());
       Map<String, Object> detail = JsonUtils.object();
       detail.put("content", String.valueOf(document.getMetadata().get("user_text")));
@@ -260,6 +285,22 @@ public class CloneConversationService {
       detail.put("scope", "OWNER_FACT");
       if (document.getScore() != null) detail.put("similarity", document.getScore());
       evidence.add("SESSION_RAG", document.getId(), detail);
+      List<Map<String, Object>> neighborList = neighbors.get(document.getId());
+      if (neighborList != null) {
+        List<Object> contextSources = JsonUtils.array();
+        for (Map<String, Object> neighbor : neighborList) {
+          String neighborId = JsonUtils.text(neighbor.get("id"));
+          Map<String, Object> contextSource = JsonUtils.object();
+          contextSource.put("id", neighborId);
+          contextSource.put("position", neighbor.get("position"));
+          contextSource.put("userText", neighbor.get("content"));
+          contextSources.add(contextSource);
+          allowed.add(neighborId);
+          evidence.add("SESSION_RAG", neighborId, neighborDetail(neighbor, document.getId()));
+        }
+        source.put("context", contextSources);
+      }
+      sources.add(source);
     }
     Map<String, Object> request = JsonUtils.object();
     request.put("cloneName", row.get("name").toString());
@@ -281,6 +322,8 @@ public class CloneConversationService {
     input.add(Map.of("role", "user", "content", JsonUtils.write(json, request)));
     List<Object> trace = JsonUtils.array();
     HashSet<String> memoryIds = new HashSet<String>();
+    // 기억 검색 도구가 최근 원문에서 찾은 id. 장기 기억이 아니므로 근거 경로는 SESSION_RAG로 표시한다.
+    HashSet<String> toolSessionIds = new HashSet<String>();
     HashSet<String> profileIds = new HashSet<String>();
     boolean memoryUsed = false, profileUsed = false, viewerUsed = false;
     long inTokens = 0, outTokens = 0, start = System.nanoTime();
@@ -290,7 +333,7 @@ public class CloneConversationService {
       if (!viewerUsed)
         callbacks.put("searchViewerHistory", cloneTools.viewerHistory(user, actor, sessionId));
       if (!memoryUsed) {
-        callbacks.put("searchLongTermMemory", cloneTools.memory(user, maxAccessLevel));
+        callbacks.put("searchLongTermMemory", cloneTools.memory(user, maxAccessLevel, sessionSourceIds));
       } else if (!profileUsed) {
         callbacks.put("getAnalysisProfile", cloneTools.profile(user, maxAccessLevel));
       }
@@ -363,8 +406,21 @@ public class CloneConversationService {
             for (Object item : JsonUtils.list(data)) {
               String id = JsonUtils.text(JsonUtils.path(item, "id"));
               allowed.add(id);
-              memoryIds.add(id);
-              evidence.add("MEMORY", id, item);
+              // 최근 원문은 답변 전 검색과 같은 경로(기록된 대화)로, 장기 기억만 MEMORY로 표시한다.
+              if ("SESSION_RAG".equals(JsonUtils.text(JsonUtils.path(item, "route")))) {
+                toolSessionIds.add(id);
+                evidence.add("SESSION_RAG", id, item);
+                // 도구가 붙인 앞뒤 원문도 같은 경로의 인용 가능한 근거로 등록한다.
+                for (Object neighbor : JsonUtils.list(JsonUtils.path(item, "context"))) {
+                  String neighborId = JsonUtils.text(JsonUtils.path(neighbor, "id"));
+                  allowed.add(neighborId);
+                  toolSessionIds.add(neighborId);
+                  evidence.add("SESSION_RAG", neighborId, neighborDetail(JsonUtils.map(neighbor), id));
+                }
+              } else {
+                memoryIds.add(id);
+                evidence.add("MEMORY", id, item);
+              }
             }
             memoryUsed = true;
           } else {
@@ -414,13 +470,15 @@ public class CloneConversationService {
         throw ApiException.invalid("답변이 제공되지 않은 근거를 참조했습니다.");
       }
     }
-    boolean citesMemory = false, citesProfile = false;
+    boolean citesMemory = false, citesToolSession = false, citesProfile = false;
     for (Object id : evidenceIds) {
       citesMemory |= memoryIds.contains(JsonUtils.text(id));
+      citesToolSession |= toolSessionIds.contains(JsonUtils.text(id));
       citesProfile |= profileIds.contains(JsonUtils.text(id));
     }
+    // MEMORY 단계는 기억 검색 도구로 찾은 자료(장기 기억 또는 도구가 찾은 최근 원문)를 인용해야 한다.
     if (("CONTEXT".equals(stage) && (citesMemory || citesProfile))
-        || ("MEMORY".equals(stage) && (!citesMemory || citesProfile))
+        || ("MEMORY".equals(stage) && ((!citesMemory && !citesToolSession) || citesProfile))
         || ("PROFILE".equals(stage) && !citesProfile)) {
       throw ApiException.invalid("답변 단계와 실제 인용 근거가 일치하지 않습니다.");
     }

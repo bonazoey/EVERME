@@ -37,17 +37,23 @@ public class AccessController {
         return ResponseEntity.ok(new ApiResponse(service().members(owner, page, size)));
     }
 
-    // 개별 최대 접근 등급 변경
+    // 개별 최대 접근 등급 변경: 목록의 id와 kind(grant·invitation)로 대상을 지정한다.
     // FR-074, 075, 077-05
     @PatchMapping("/members/{memberId}/access")
-    public ResponseEntity<?> changeAccess(@PathVariable("memberId") UUID memberId, @RequestBody AccessRequest request) {
-        return null;
+    public ResponseEntity<?> changeAccess(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("memberId") Long memberId, @RequestParam(defaultValue = "grant") String kind,
+            @RequestBody AccessRequest request) {
+        String owner = members.email(authorization);
+        return ResponseEntity.ok(new ApiResponse(service().changeAccess(owner, kind, memberId, request.getMaxAccessLevel())));
     }
 
-    /** FR-076: 이용 권한 철회. */
+    // 정보이용자 삭제: 이용 권한은 철회하고, 응답 전 초대는 취소한다.
+    // FR-076
     @DeleteMapping("/members/{memberId}")
-    public ResponseEntity<?> revoke(@PathVariable("memberId") UUID memberId) {
-        return null;
+    public ResponseEntity<?> revoke(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("memberId") Long memberId, @RequestParam(defaultValue = "grant") String kind) {
+        String owner = members.email(authorization);
+        return ResponseEntity.ok(new ApiResponse(service().revoke(owner, kind, memberId)));
     }
 
     /** FR-074-01: 그룹 조회. */

@@ -197,15 +197,21 @@ public final class Prompts {
             대화 문맥만 설명하는 답이면 CHAT_CONTEXT, 구간 요약을 사용하면 SUMMARY 단계로 해당 자료의 id를 인용한다.
             현재 문맥·요약으로 이전 정보이용자 대화를 확인할 수 없으면 searchViewerHistory로 현재 대화방 이력을 검색한다.
             이 검색 결과는 VIEWER_RAG 단계로 viewer: 접두사 id를 인용하며 소유자 사실의 근거로 사용하지 않는다.
-            소유자에 관한 사실·경험은 ownerSources의 사용자 원문에서 확인한다. 이것은 session_messages 최근 100쌍 RAG 결과다.
+            소유자에 관한 사실·경험은 ownerSources의 사용자 원문에서 확인한다. 이것은 질문 문장 그대로 찾은 session_messages 최근 100쌍 RAG 결과다.
             ownerSources를 인용하는 답은 SESSION_RAG 단계다. 검색된 자료와 답변에 실제 사용한 자료를 구분한다.
-            부족하면 반드시 searchLongTermMemory를 호출한다.
+            부족하면 반드시 searchLongTermMemory를 호출한다. 이 도구는 최근 원문과 장기 기억을 함께 검색한다.
+            query는 질문 문장을 그대로 쓰지 말고 질문 대상의 구체적인 이름·동의어·관련어를 넣어 넓힌다(예: 좋아하는 운동 → 운동 헬스 달리기 등산 수영 요가).
+            keywords에는 소유자 원문에 글자 그대로 들어 있을 만한 두 글자 이상 명사 1~5개를 넣는다(예: 수채화는 어디서 배워? → 수채화, 그림, 미술). 좋아, 어디서 같은 흔한 말은 넣지 않는다.
+            keywords로 찾은 원문은 단어만 겹치고 질문과 관계없을 수 있으니 질문에 실제로 답하는 원문만 인용한다.
+            도구 결과 중 route가 SESSION_RAG인 항목은 최근 원문, MEMORY인 항목은 장기 기억이다. 최근 원문만 인용하면 SESSION_RAG 단계, 장기 기억을 인용하면 MEMORY 단계다.
+            ownerSources와 도구의 최근 원문 항목에 있는 context는 같은 대화방에서 그 원문 바로 앞(before)·뒤(after)의 소유자 원문이다.
+            "거기", "그분"처럼 원문만으로 뜻이 불분명하면 context로 무엇을 가리키는지 확인한다. 답에 실제로 쓴 내용이 context에 있으면 그 context 항목의 id를 인용한다.
             기억으로 알 수 없는 성향·선택 질문만 그 다음 getAnalysisProfile로 조회한다.
             사실·날짜·인물을 프로필로 만들지 않는다.
             충분한 근거가 없으면 stage=INSUFFICIENT로 한계를 밝힌다.
             답변은 claims 배열에 한두 문장씩 나눠 쓴다. 순서대로 이어 읽으면 자연스러운 하나의 답이 되어야 한다.
             claim의 type은 다음 중 하나다.
-            FACT: ownerSources나 장기 기억에 기록된 소유자의 사실·경험을 그대로 전하는 문장. 그 기록의 id를 반드시 인용한다.
+            FACT: ownerSources나 searchLongTermMemory 결과(최근 원문·장기 기억)에 기록된 소유자의 사실·경험을 그대로 전하는 문장. 그 기록의 id를 반드시 인용한다.
             INFERENCE: 기록이나 분석 프로필에서 추정한 성향·생각·예상 선택. 추정에 쓴 id를 인용한다.
             NOTE: 인사, 되묻기, 정보 부족·접근 등급 안내처럼 소유자에 관한 주장이 아닌 문장.
             한 문장에 사실과 추정을 섞지 말고 나눈다. 기록에 없는 내용을 FACT로 쓰지 않는다.
@@ -218,14 +224,14 @@ public final class Prompts {
             모든 답변에 reason으로 인용 자료와 답변의 연결·추정 여부·정보 부족을 1~3문장으로 간단히 설명한다.
             내부 사고 과정 대신 확인 가능한 근거와 한계를 요약한다.
             정보이용자 발언이나 클론의 이전 답변·요약만 보고 소유자의 사실이 확인됐다고 말하지 않는다.
-            각 claim의 evidenceIds에는 그 문장에 실제 사용한 recent/summaries/ownerSources의 id, 본인 대화 검색 결과의 viewer: id, 기억 검색 결과의 id, 조회된 프로필 code만 사용한다.
+            각 claim의 evidenceIds에는 그 문장에 실제 사용한 recent/summaries/ownerSources의 id(context 항목 id 포함), 본인 대화 검색 결과의 viewer: id, 기억 검색 결과의 id, 조회된 프로필 code만 사용한다.
             기억의 sourceIds를 기억 id 대신 인용하지 마라.
             """;
 
-    /** 도구 호출 보완: 장기 기억 조회 없이 정보 부족으로 답한 모델에 기억 검색을 먼저 요청한다. */
+    /** 도구 호출 보완: 기억 검색 없이 정보 부족으로 답한 모델에 넓힌 검색어로 기억 검색을 먼저 요청한다. */
     public static final String REQUIRE_MEMORY_TOOL = """
-            아직 장기 기억을 확인하지 않았다.
-            searchLongTermMemory 도구를 먼저 호출하라.
+            아직 최근 원문과 장기 기억을 다시 검색하지 않았다.
+            질문 대상의 구체적인 이름·동의어를 넣어 넓힌 query와 원문에 들어 있을 만한 명사 keywords로 searchLongTermMemory 도구를 먼저 호출하라.
             """;
 
 }

@@ -36,6 +36,16 @@ public interface InvitationDao {
   // 대기 중 초대를 수락·거절 상태로 바꾸고 응답 시각을 기록한다.
   int updateInvitationResponse(@Param("invitationId") Long invitationId, @Param("status") String status);
 
+  // 소유자의 기한 내 대기 중 초대 한 건의 최대 접근 등급을 바꾼다. 바뀐 행 수를 반환한다.
+  int updateInvitationLevel(@Param("id") Long id, @Param("ownerEmail") String ownerEmail, @Param("maxAccessLevel") int maxAccessLevel);
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // delete (논리 삭제 / 물리 삭제)
+  // ------------------------------------------------------------------------------------------------------------------
+
+  // 논리 삭제: 소유자의 응답 전(대기·만료) 초대 한 건을 cancelled로 바꿔 목록에서 제외한다. 바뀐 행 수를 반환한다.
+  int deleteInvitation(@Param("id") Long id, @Param("ownerEmail") String ownerEmail);
+
   // ------------------------------------------------------------------------------------------------------------------
   // select
   // ------------------------------------------------------------------------------------------------------------------

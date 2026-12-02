@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Button from "@/components/Button";
 import Badge from "@/components/Badge";
 import Card from "@/components/Card";
@@ -9,6 +9,9 @@ import Modal from "@/components/Modal";
 import Field from "@/components/Field";
 import Icon from "@/components/Icon";
 import {
+  accessLabel,
+  changeMemberAccess,
+  deleteMember,
   getGroups,
   getMembers,
   invitationErrorMessage,
@@ -24,6 +27,10 @@ const memberStatusLabels = {
 };
 // 이용 중이 아니어서 접근 범위를 바꿀 수 없는 상태
 const inactiveStatuses = ["삭제", "초대 거절", "초대 만료"];
+// 삭제할 수 없는 상태(이미 삭제됨, 거절된 초대는 서버가 기록을 보존)
+const undeletableStatuses = ["삭제", "초대 거절"];
+// 슬라이더를 끄는 동안 요청이 몰리지 않도록 마지막 값만 이 시간 뒤에 저장한다.
+const ACCESS_SAVE_DELAY_MS = 400;
 // 정보이용자·그룹 목록을 함께 불러와 화면에서 쓰는 형태(그룹은 이름으로 연결)로 바꾼다.
 async function fetchMembers() {
   const [memberResponse, groupResponse] = await Promise.all([
@@ -181,6 +188,112 @@ export default function MembersPage() {
       })
       .catch((error) => setLoadError(invitationErrorMessage(error)));
   }
+  // 이용자별 등급 저장 대기 타이머
+  const accessTimers = useRef(new Map());
+  useEffect(() => {
+    const timers = accessTimers.current;
+    return () => timers.forEach((timer) => clearTimeout(timer));
+  }, []);
+  // 개인 등급 슬라이더를 움직이면 화면에 바로 반영하고, 마지막 값을 서버에 저장한다.
+  // 저장에 실패하면 안내를 보여 주고 서버 목록으로 되돌린다.
+  // key(이용자 이메일 또는 group:그룹명)별로 마지막 저장만 실행되게 예약한다.
+  function scheduleSave(key, save) {
+    clearTimeout(accessTimers.current.get(key));
+    accessTimers.current.set(
+      key,
+      setTimeout(() => {
+        accessTimers.current.delete(key);
+        save();
+      }, ACCESS_SAVE_DELAY_MS),
+    );
+  }
+  function changePersonLevel(person, level) {
+    setMembers((current) =>
+      current.map((member) =>
+        member.email === person.email ? { ...member, level } : member,
+      ),
+    );
+    scheduleSave(person.email, () =>
+      changeMemberAccess(person, level)
+        .then(() =>
+          setInviteNotice({
+            tone: "success",
+            text: `${person.name}님의 접근 범위를 ${accessLabel(level)}로 바꿨어요.`,
+          }),
+        )
+        .catch((error) => {
+          setInviteNotice({
+            tone: "warning",
+            text: invitationErrorMessage(error),
+          });
+          reloadMembers();
+        }),
+    );
+  }
+  // 그룹 슬라이더는 이용 중·수락 전 초대 구성원의 개인 등급을 한꺼번에 바꿔 저장한다.
+  // 삭제·거절·만료된 구성원은 개인 슬라이더와 같이 건너뛴다. 그룹 자체 등급은 DB에 없어 화면에만 남는다.
+  function changeGroupLevel(group, groupMembers, level) {
+    const targets = groupMembers.filter(
+      (person) => !inactiveStatuses.includes(person.status),
+    );
+    const targetEmails = new Set(targets.map((person) => person.email));
+    setGroups((current) =>
+      current.map((item) => (item.name === group ? { ...item, level } : item)),
+    );
+    setMembers((current) =>
+      current.map((person) =>
+        targetEmails.has(person.email) ? { ...person, level } : person,
+      ),
+    );
+    // 구성원 개인 슬라이더로 예약된 저장은 그룹 값으로 대신한다.
+    targets.forEach((person) => {
+      clearTimeout(accessTimers.current.get(person.email));
+      accessTimers.current.delete(person.email);
+    });
+    if (!targets.length) return;
+    scheduleSave(`group:${group}`, () =>
+      Promise.allSettled(
+        targets.map((person) => changeMemberAccess(person, level)),
+      ).then((results) => {
+        const failed = results.filter((result) => result.status === "rejected");
+        if (!failed.length) {
+          setInviteNotice({
+            tone: "success",
+            text: `${group} 그룹 ${targets.length}명의 접근 범위를 ${accessLabel(level)}로 바꿨어요.`,
+          });
+          return;
+        }
+        setInviteNotice({
+          tone: "warning",
+          text: `${group} 그룹 ${targets.length}명 중 ${failed.length}명의 접근 범위를 바꾸지 못했어요. ${invitationErrorMessage(failed[0].reason)}`,
+        });
+        reloadMembers();
+      }),
+    );
+  }
+  const [deleting, setDeleting] = useState(false);
+  // 이용 중이면 권한을 철회하고, 수락 전 초대면 취소한 뒤 서버 목록을 다시 불러온다.
+  async function removePerson(person) {
+    setDeleting(true);
+    try {
+      await deleteMember(person);
+      setInviteNotice({
+        tone: "success",
+        text:
+          person.kind === "invitation"
+            ? `${person.name}님에게 보낸 초대를 취소했어요.`
+            : `${person.name}님은 이제 내 클론을 이용할 수 없어요.`,
+      });
+      closeModal();
+      reloadMembers();
+    } catch (error) {
+      setInviteNotice({ tone: "warning", text: invitationErrorMessage(error) });
+      closeModal();
+      reloadMembers();
+    } finally {
+      setDeleting(false);
+    }
+  }
   const [groupName, setGroupName] = useState("");
   const [selectedEmail, setSelectedEmail] = useState(null);
   const [destination, setDestination] = useState("");
@@ -317,10 +430,13 @@ export default function MembersPage() {
                     (person) => person.group === group,
                   );
                   const setting = groups.find((item) => item.name === group);
-                  const mixed = groupMembers.some(
-                    (person) =>
-                      person.level !==
-                      (groupMembers[0]?.level ?? setting?.level),
+                  // 그룹 슬라이더 값과 '혼합' 표시는 등급을 바꿀 수 있는 구성원(이용 중·수락 전 초대) 기준이다.
+                  const activeMembers = groupMembers.filter(
+                    (person) => !inactiveStatuses.includes(person.status),
+                  );
+                  const groupLevel = activeMembers[0]?.level ?? setting?.level;
+                  const mixed = activeMembers.some(
+                    (person) => person.level !== groupLevel,
                   );
                   return (
                     <Fragment key={group ?? "ungrouped"}>
@@ -347,24 +463,11 @@ export default function MembersPage() {
                             <td>
                               <AccessSlider
                                 label={group}
-                                value={groupMembers[0]?.level ?? setting.level}
+                                value={groupLevel}
                                 mixed={mixed}
-                                onChange={(level) => {
-                                  setGroups((current) =>
-                                    current.map((item) =>
-                                      item.name === group
-                                        ? { ...item, level }
-                                        : item,
-                                    ),
-                                  );
-                                  setMembers((current) =>
-                                    current.map((person) =>
-                                      person.group === group
-                                        ? { ...person, level }
-                                        : person,
-                                    ),
-                                  );
-                                }}
+                                onChange={(level) =>
+                                  changeGroupLevel(group, groupMembers, level)
+                                }
                               />
                             </td>
                             <td />
@@ -407,13 +510,7 @@ export default function MembersPage() {
                                   person.status,
                                 )}
                                 onChange={(level) =>
-                                  setMembers((current) =>
-                                    current.map((member) =>
-                                      member.email === person.email
-                                        ? { ...member, level }
-                                        : member,
-                                    ),
-                                  )
+                                  changePersonLevel(person, level)
                                 }
                               />
                             </td>
@@ -576,7 +673,7 @@ export default function MembersPage() {
             </Button>
             <Button
               variant="danger"
-              disabled={selectedPerson.status === "삭제"}
+              disabled={undeletableStatuses.includes(selectedPerson.status)}
               onClick={() => setModal("person-delete")}
             >
               이용자 삭제
@@ -645,16 +742,8 @@ export default function MembersPage() {
             </Button>
             <Button
               variant="danger"
-              onClick={() => {
-                setMembers((current) =>
-                  current.map((person) =>
-                    person.email === selectedEmail
-                      ? { ...person, status: "삭제" }
-                      : person,
-                  ),
-                );
-                closeModal();
-              }}
+              disabled={deleting}
+              onClick={() => removePerson(selectedPerson)}
             >
               이용자 삭제
             </Button>

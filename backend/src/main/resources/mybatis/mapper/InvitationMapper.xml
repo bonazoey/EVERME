@@ -42,6 +42,19 @@
     WHERE id=#{invitationId} AND status='pending'
   ]]></update>
 
+  <!-- 수락 전 초대의 등급만 바꾼다. 수락하면 바뀐 등급으로 권한이 생긴다. 기한이 지난 초대는 바꾸지 않는다. -->
+  <update id="updateInvitationLevel"><![CDATA[
+    UPDATE public.invitations SET max_access_level=#{maxAccessLevel}, updated_at=now()
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND status='pending' AND expires_at>now()
+  ]]></update>
+
+  <!-- delete (논리 삭제 / 물리 삭제) -->
+  <!-- 응답 전(대기·만료) 초대를 cancelled로 바꿔 목록에서 뺀다. 거절된 초대는 응답 시각 제약 때문에 바꾸지 않는다. -->
+  <update id="deleteInvitation"><![CDATA[
+    UPDATE public.invitations SET status='cancelled', updated_at=now()
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND status IN ('pending','expired')
+  ]]></update>
+
   <select id="selectInvitation" resultType="map">
     SELECT <include refid="invitationColumns"/>
     FROM public.invitations i JOIN public.member m ON m.email=i.owner_email
