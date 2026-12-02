@@ -1,7 +1,6 @@
 package com.example.everme.controller;
 
 import com.example.everme.dto.*;
-import java.util.UUID;
 import java.util.Map;
 import com.example.everme.common.ApiMemberContext;
 import com.example.everme.service.CloneConversationService;
@@ -39,10 +38,12 @@ public class ViewerConversationController {
 
 
 
-    /** FR-070: 본인 대변인 대화 조회. 현재 클론 권한도 재검증 예정. */
+    // 본인 대변인 대화 목록 조회: 지금 이용 권한이 있는 클론과 질문이 있는 대화만 마지막 질문 순으로 반환한다.
+    // FR-070
     @GetMapping("")
-    public ResponseEntity<?> list(@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size, @RequestParam(required = false) UUID cloneId) {
-        return null;
+    public ResponseEntity<ApiResponse> list(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        String viewer = members.email(authorization);
+        return ResponseEntity.ok(new ApiResponse(service().conversations(viewer)));
     }
 
     // 소유자 이메일로 대변인 세션을 시작한다. 이용자는 인증 회원으로 고정한다.
@@ -56,14 +57,16 @@ public class ViewerConversationController {
         return ResponseEntity.status(HttpStatus.CREATED).body(new ApiResponse(service().start(request.getOwnerEmail(), session, null)));
     }
 
-    /** FR-070: 본인 대변인 대화 조회. 현재 클론 권한도 재검증 예정. */
+    // 본인 대변인 대화 한 건 조회: 이전 대화도 열 수 있다. 지금 권한을 다시 확인하고, 지금 등급보다 높은 등급으로 받은 답변은 가린다.
+    // FR-070
     @GetMapping("/{conversationId}")
     public ResponseEntity<ApiResponse> detail(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId) {
         String viewer = members.email(authorization);
         String owner = access.ownerForViewer(viewer, conversationId);
-        Map<String, Object> history = service().history(owner, viewer);
+        int accessLevel = access.requireCloneAccess(owner, viewer);
+        Map<String, Object> history = service().history(owner, viewer, conversationId, accessLevel);
         if (!conversationId.toString().equals(String.valueOf(history.get("sessionId")))) {
-            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "현재 대화 이외의 이력 조회는 아직 지원하지 않습니다.");
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "대화를 찾을 수 없습니다.");
         }
         // 화면이 대화 상대 클론을 표시할 수 있도록 서버가 확인한 소유자 이메일을 함께 반환한다.
         Map<String, Object> result = new java.util.LinkedHashMap<>(history);
@@ -145,7 +148,7 @@ public class ViewerConversationController {
     @GetMapping("/current")
     public ApiResponse current(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestParam String ownerEmail) {
         String viewer = members.email(authorization);
-        access.requireCloneAccess(ownerEmail, viewer);
-        return new ApiResponse(service().history(ownerEmail, viewer));
+        int accessLevel = access.requireCloneAccess(ownerEmail, viewer);
+        return new ApiResponse(service().history(ownerEmail, viewer, accessLevel));
     }
 }

@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { AuthContext } from "./AuthContext";
 import { getOwnerConversations } from "@/app/apis/conversationApi";
+import { getViewerConversations, viewerConversationTitle } from "@/app/apis/viewerApi";
 
 const ChatSessionsContext = createContext(null);
 export const initialConversations = [
@@ -227,8 +228,8 @@ export const initialConversations = [
   },
 ];
 
-// 대변인 대화는 백엔드 세션으로 저장된다. 목록 조회 API(GET /api/viewer/conversations)가
-// 구현되기 전까지는 이번 실행에서 시작한 대화만 사이드바에 표시한다.
+// 대변인 대화는 백엔드 세션으로 저장되고, 로그인하면 목록 조회 API(GET /api/viewer/conversations)로 불러온다.
+// 불러오기 전·실패 시에는 이번 실행에서 시작한 대화만 사이드바에 표시한다.
 export const initialViewerConversations = [];
 
 export function getInitialConversations(mode) {
@@ -257,14 +258,30 @@ function MemberChatSessionsProvider({ children, jwt }) {
     }).catch(() => {
       // 목록 조회 실패 시에도 새 대화는 시작할 수 있다.
     });
+    // 정보이용자 모드의 AI 대변인 대화 목록. 새로고침해도 서버에 저장된 대화를 다시 보여준다.
+    getViewerConversations(jwt, controller.signal).then(({ data }) => {
+      setConversations((previous) => {
+        const current = previous.viewer ?? getInitialConversations("viewer");
+        const saved = data.items.map((item) => ({
+          id: item.id,
+          title: viewerConversationTitle(item.ownerName, item.title),
+          path: "/viewer/chat",
+          updatedAt: item.lastMessageAt,
+        })).filter((item) => !current.some((existing) => existing.id === item.id));
+        return { ...previous, viewer: [...current, ...saved] };
+      });
+    }).catch(() => {
+      // 목록 조회 실패 시에도 새 대화는 시작할 수 있다.
+    });
     return () => controller.abort();
   }, [jwt]);
   function startConversation() {
     return crypto.randomUUID();
   }
-  function completeConversation(mode, text, conversationId, path) {
+  // displayTitle을 주면 사이드바 제목으로 쓴다(대변인 대화는 클론 이름을 붙인 제목).
+  function completeConversation(mode, text, conversationId, path, displayTitle) {
     const id = conversationId ?? crypto.randomUUID();
-    const title = text.slice(0, 30);
+    const title = displayTitle ?? text.slice(0, 30);
     setConversations((previous) => {
       const current = previous[mode] ?? getInitialConversations(mode);
       if (current.some((item) => item.id === id)) return previous;

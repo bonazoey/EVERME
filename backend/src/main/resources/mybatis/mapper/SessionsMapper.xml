@@ -63,4 +63,33 @@
     WHERE owner_email=#{ownerEmail} AND viewer_email=#{viewerEmail} AND conversation_type='viewer'
     ORDER BY created_at DESC,session_id DESC LIMIT 1
   ]]></select>
+
+  <select id="selectViewerSession" resultType="map"><![CDATA[
+    SELECT session_id,analysis::text FROM public.sessions
+    WHERE session_id=#{sessionId} AND owner_email=#{ownerEmail} AND viewer_email=#{viewerEmail}
+      AND conversation_type='viewer'
+  ]]></select>
+
+  <!-- 권한이 철회된 클론과의 대화와 질문 없이 만든 빈 대화는 목록에서 뺀다(행은 보존). 본인 클론과의 대화는 권한 없이도 보인다.
+       제목용 첫 질문은 첫 원문의 user_text를 쓴다. -->
+  <select id="selectAllViewerSessions" resultType="map"><![CDATA[
+    SELECT s.session_id, s.owner_email, o.name AS owner_name, f.user_text AS first_question, t.message_count,
+           to_char(t.last_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS last_message_at
+    FROM public.sessions s
+    JOIN public.member o ON o.email=s.owner_email AND o.is_active=true
+    JOIN LATERAL (
+      SELECT count(*) AS message_count, max(m.created_at) AS last_at
+      FROM public.session_messages m WHERE m.session_id=s.session_id
+    ) t ON t.message_count>0
+    JOIN LATERAL (
+      SELECT m.user_text FROM public.session_messages m
+      WHERE m.session_id=s.session_id ORDER BY m.sequence_no LIMIT 1
+    ) f ON true
+    WHERE s.viewer_email=#{viewerEmail} AND s.conversation_type='viewer'
+      AND (s.owner_email=s.viewer_email OR EXISTS (
+        SELECT 1 FROM public.access_grants g
+        WHERE g.owner_email=s.owner_email AND lower(g.viewer_email)=lower(s.viewer_email)
+          AND g.status='active' AND g.max_access_level>=1))
+    ORDER BY t.last_at DESC, s.session_id DESC
+  ]]></select>
 </mapper>

@@ -14,6 +14,7 @@ import {
   getAnswerEvidence,
   getViewerConversation,
   sendViewerMessage,
+  viewerConversationTitle,
   viewerErrorMessage,
 } from "@/app/apis/viewerApi";
 import ChatInput from "./ChatInput";
@@ -274,6 +275,8 @@ export default function ChatContent({
     viewer && Boolean(backendConversation),
   );
   const [viewerLoadError, setViewerLoadError] = useState("");
+  // 지금 등급보다 높은 등급으로 받은 답변이 있는 이전 대화는 읽기만 할 수 있다(서버가 continuable=false로 알려 줌).
+  const [viewerContinuable, setViewerContinuable] = useState(true);
   const [evidenceTurn, setEvidenceTurn] = useState(null);
   // 대화 중 권한이 철회·만료되면(403) 대화 내용과 입력창을 숨기고 이용 가능 클론으로 안내한다.
   function blockIfRevoked(error) {
@@ -295,6 +298,7 @@ export default function ChatContent({
       .then(({ data }) => {
         if (cancelled) return;
         setViewerTurns(toViewerTurns(data));
+        setViewerContinuable(data.continuable !== false);
         if (data.ownerEmail) {
           setDetailOwnerEmail(data.ownerEmail);
           // 주소에 대화 상대를 남겨 사이드바의 새 대화(+)가 같은 클론으로 열리게 한다.
@@ -365,7 +369,7 @@ export default function ChatContent({
         const { data } = await createViewerConversation(ownerEmail);
         sessionId = data.sessionId;
         setViewerSessionId(sessionId);
-        completeConversation(mode, text, sessionId, base);
+        completeConversation(mode, text, sessionId, base, viewerConversationTitle(clone.ownerName, text));
         // 페이지를 다시 마운트하지 않고 주소에만 대화 ID를 남겨 응답 대기 상태를 유지한다.
         const params = new URLSearchParams(window.location.search);
         params.set("conversation", sessionId);
@@ -590,6 +594,10 @@ export default function ChatContent({
                           <p role="alert" className="text-muted">
                             {turn.error ?? "저장된 답변이 없어요."}
                           </p>
+                        ) : turn.response.hidden ? (
+                          <p className="text-muted">
+                            현재 접근 범위로는 볼 수 없는 답변이에요.
+                          </p>
                         ) : (
                           <>
                             <AnswerBadges response={turn.response} />
@@ -706,7 +714,21 @@ export default function ChatContent({
           )}
           {(sending || loading) && <p role="status" className="text-center text-muted">{sending ? "답변을 작성하고 있어요…" : "대화를 불러오는 중…"}</p>}
           {error && <p role="alert" className="text-center text-muted">{error}</p>}
-          {!viewerBlocked && <ChatInput onSend={send} disabled={sending || loading} />}
+          {viewer && !viewerBlocked && !viewerContinuable ? (
+            <div className="mx-auto mb-2 flex w-full max-w-200 flex-wrap items-center justify-center gap-3 text-center text-muted">
+              <p role="status" className="m-0">
+                접근 범위가 바뀌어 이 대화는 이어갈 수 없어요.
+              </p>
+              <Button
+                variant="secondary"
+                href={`/viewer/chat?owner=${encodeURIComponent(ownerEmail ?? "")}`}
+              >
+                새 대화 시작
+              </Button>
+            </div>
+          ) : (
+            !viewerBlocked && <ChatInput onSend={send} disabled={sending || loading} />
+          )}
           <small className="ui-muted text-muted">
             {viewer
               ? "AI 답변은 참고용이며, 본인의 의사결정이나 동의를 대신하지 않습니다."

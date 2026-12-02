@@ -8,6 +8,20 @@ export function createViewerConversation(ownerEmail) {
   return api.post("/api/viewer/conversations", { ownerEmail });
 }
 
+// 로그인 이용자의 대변인 대화 목록을 마지막 질문 순으로 조회한다. 권한이 철회된 클론과의 대화는 포함하지 않는다.
+// 새로고침 직후 공통 인증 헤더가 설정되기 전에도 불릴 수 있어 토큰을 직접 붙인다(소유자 대화 목록과 같은 방식).
+export function getViewerConversations(jwt, signal) {
+  return api.get("/api/viewer/conversations", {
+    headers: { Authorization: `Bearer ${jwt}` },
+    signal,
+  });
+}
+
+// 대변인 대화 목록·새 대화의 사이드바 제목: 여러 클론과 대화해도 구분되도록 클론 이름을 앞에 붙인다.
+export function viewerConversationTitle(ownerName, question) {
+  return `${ownerName} · ${question.slice(0, 30)}`;
+}
+
 // 대화 ID로 대변인 대화 이력을 조회한다.
 export function getViewerConversation(conversationId) {
   return api.get(`/api/viewer/conversations/${conversationId}`);
