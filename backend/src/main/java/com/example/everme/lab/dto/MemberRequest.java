@@ -1,5 +1,7 @@
 package com.example.everme.lab.dto;
 
+import jakarta.validation.constraints.Email;
+
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
@@ -13,7 +15,7 @@ import jakarta.validation.constraints.Size;
 @AllArgsConstructor
 public class MemberRequest {
 
-  @jakarta.validation.constraints.Email
+  @Email
   @NotBlank
   @Size(max = 254)
   private String email;

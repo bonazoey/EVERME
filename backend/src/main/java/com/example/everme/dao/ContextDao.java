@@ -27,6 +27,9 @@ public interface ContextDao {
   // 논리 삭제: 최근 20쌍의 문맥만 활성화하고 이전 문맥은 비활성화한다.
   void updateContextWindow(@Param("sessionId") Long sessionId);
 
+  // 논리 삭제: 삭제된 대화방의 모든 문맥을 비활성화한다.
+  void deactivateSessionContext(@Param("sessionId") Long sessionId);
+
   // 물리 삭제: 요약 저장이 완료된 비활성 문맥 메시지를 삭제한다.
   void deleteSummarizedContext(@Param("sessionId") Long sessionId);
 
@@ -35,6 +38,12 @@ public interface ContextDao {
 
   // 물리 삭제: 세션별 최신 요약 5개를 제외한 오래된 요약을 삭제한다.
   void deleteOldContextSummaries(@Param("sessionId") Long sessionId);
+
+  // 수정된 사용자 발언과 재생성한 AI 답변을 문맥에 함께 반영한다.
+  void updateOwnerMessageContext(@Param("messageId") Long messageId, @Param("userText") String userText, @Param("assistantText") String assistantText);
+
+  // 논리 삭제: 원문은 보존하고 해당 발언의 문맥만 비활성화한다.
+  void deactivateMessageContext(@Param("messageId") Long messageId);
 
   // ------------------------------------------------------------------------------------------------------------------
   // selectAll

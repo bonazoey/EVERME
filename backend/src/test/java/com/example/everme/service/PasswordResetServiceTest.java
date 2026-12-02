@@ -1,5 +1,11 @@
 package com.example.everme.service;
 
+import com.example.everme.dao.MemoryDao;
+
+import com.example.everme.dao.MessageDao;
+
+import com.example.everme.dao.SessionDao;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import org.junit.jupiter.api.Test;
@@ -18,7 +24,7 @@ class PasswordResetServiceTest {
         JavaMailSender mail = mock(JavaMailSender.class);
         when(dao.selectById("member@example.com")).thenReturn(new Member());
         when(dao.updatePassword(eq("member@example.com"), anyString())).thenReturn(1);
-        MemberService service = new MemberService(dao, mail, "sender@gmail.com", "https://example.com");
+        MemberService service = new MemberService(dao, mock(SessionDao.class), mock(MessageDao.class), mock(MemoryDao.class), mail, "sender@gmail.com", "https://example.com");
         service.requestPasswordReset("unknown@example.com");
         verifyNoInteractions(mail);
         service.requestPasswordReset("member@example.com");

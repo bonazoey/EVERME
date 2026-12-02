@@ -1,5 +1,9 @@
 package com.example.everme.support;
 
+import com.example.everme.common.RunPolicy;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+
 import com.example.everme.service.MemberDataService;
 import com.example.everme.service.ProfileService;
 import com.example.everme.service.OwnerConversationService;
@@ -22,8 +26,8 @@ import org.slf4j.MDC;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 테스트 코드: 자동 생성·분석·저장을 병행한다. migration-test 프로필에서만 등록한다.
-@org.springframework.stereotype.Component
-@org.springframework.context.annotation.Profile("!clone-lab & migration-test")
+@Component
+@Profile("!clone-lab & migration-test")
 public class Pipeline {
   private final RunDao runDao;
   private final MemberDataService records;
@@ -43,7 +47,7 @@ public class Pipeline {
     this.analysis = analysis;
   }
 
-  static final String MODE = com.example.everme.common.RunPolicy.PIPELINE_MODE;
+  static final String MODE = RunPolicy.PIPELINE_MODE;
 
 
   // DB에 저장된 최신 실행 상태를 조회한다.

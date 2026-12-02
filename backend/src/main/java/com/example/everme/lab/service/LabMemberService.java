@@ -1,5 +1,7 @@
 package com.example.everme.lab.service;
 
+import org.springframework.dao.DuplicateKeyException;
+
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
@@ -137,7 +139,7 @@ public class LabMemberService {
             profiles.initialize(domain, email);
           }
         });
-    } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+    } catch (DuplicateKeyException duplicate) {
       throw LabException.conflict("이미 등록된 회원 이메일입니다.");
     }
     Map<String, Object> r = new LinkedHashMap<>();

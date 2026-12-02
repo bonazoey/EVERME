@@ -1,10 +1,14 @@
 package com.example.everme.service;
 
+import java.util.ArrayList;
+
 import com.example.everme.dto.QueryResponse;
 import com.example.everme.entity.SessionMessages;
 import com.example.everme.entity.Sessions;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
@@ -27,19 +31,45 @@ public class OwnerDialogueService {
 
   // 저장된 메시지는 후속 분석 실패와 무관하게 반환하고 미완료 처리는 다음 메시지에서 재시도한다.
   public Map<String, Object> message(String email, Sessions session, SessionMessages message) {
-    Map<String, Object> response = conversations.message(email, session, message);
-    Long id = ((Number) response.get("id")).longValue();
-    try {
-      analysis.analyzeCompletedContexts(email, id);
-      assessments.assessIfChanged(email);
-    } catch (RuntimeException failure) {
-      log.error("owner_analysis_deferred ownerEmail={} sessionId={}", email, id, failure);
-    }
-    return response;
+    return message(email, session, message, null, null, () -> false);
   }
 
-  public List<QueryResponse.Session> batches(String email) {
-    return conversations.batches(email);
+  public Map<String, Object> message(String email, Sessions session, SessionMessages message,
+      Consumer<String> onDelta) {
+    return message(email, session, message, null, onDelta, () -> false);
+  }
+
+  public Map<String, Object> message(String email, Sessions session, SessionMessages message,
+      Consumer<String> onDelta, BooleanSupplier cancelled) {
+    return message(email, session, message, null, onDelta, cancelled);
+  }
+
+  public Map<String, Object> message(String email, Sessions session, SessionMessages message,
+      String selectedQuestion, Consumer<String> onDelta, BooleanSupplier cancelled) {
+    List<String> questions = assessments.suggestedQuestions(email);
+    if (questions == null) questions = List.of();
+    String question = selectedQuestion == null ? null : selectedQuestion.strip();
+    if (question != null && (question.isEmpty() || question.length() > 500)) question = null;
+    if (question != null && !questions.contains(question)) {
+      questions = new ArrayList<>(questions);
+      questions.add(question);
+    }
+    Map<String, Object> response = conversations.message(email, session.getSessionId(), session.getTopic(),
+        message.getUserText(), questions, question, onDelta, cancelled);
+    Long id = ((Number) response.get("id")).longValue();
+    Runnable followUp = () -> {
+      try {
+        if (onDelta != null) conversations.synchronizeContext(id);
+        analysis.analyzeCompletedContexts(email, id);
+        assessments.assessIfChanged(email);
+      } catch (RuntimeException failure) {
+        log.error("owner_analysis_deferred ownerEmail={} sessionId={}", email, id, failure);
+      }
+    };
+    // 답변 완료를 요약·분석·평가의 완료까지 지연시키지 않는다.
+    if (onDelta == null) followUp.run();
+    else Thread.ofVirtual().name("owner-follow-up-" + id).start(followUp);
+    return response;
   }
 
   // 본인 미분석 세션을 차례로 반영한 뒤 누적 프로필을 한 번 평가한다.
@@ -67,7 +97,4 @@ public class OwnerDialogueService {
         "assessmentFailed", assessmentFailed);
   }
 
-  public Map<String, Object> batch(String email, Long id) {
-    return conversations.batch(email, id);
-  }
 }

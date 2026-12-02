@@ -5,6 +5,7 @@ import com.example.everme.entity.Member;
 import com.example.everme.service.JwtService;
 import com.example.everme.service.MemberService;
 import com.example.everme.service.EmailVerificationService;
+import com.example.everme.service.TwoFactorService;
 import jakarta.validation.Valid;
 
 import lombok.extern.slf4j.Slf4j;
@@ -26,11 +27,14 @@ public class MemberController {
     private final MemberService memberService;
     private final JwtService jwtService;
     private final EmailVerificationService emailVerificationService;
+    private final TwoFactorService twoFactorService;
 
-    public MemberController(MemberService memberService, JwtService jwtService, EmailVerificationService emailVerificationService) {
+    public MemberController(MemberService memberService, JwtService jwtService,
+            EmailVerificationService emailVerificationService, TwoFactorService twoFactorService) {
         this.memberService = memberService;
         this.jwtService = jwtService;
         this.emailVerificationService = emailVerificationService;
+        this.twoFactorService = twoFactorService;
     }
 
     /** 회원가입용 이메일 인증번호 발송 요청. */
@@ -42,8 +46,10 @@ public class MemberController {
 
     /** 인증번호 확인 후 회원가입용 인증 증표 발급. */
     @PostMapping("/email-verifications/confirm")
-    public ResponseEntity<Map<String, String>> confirmEmailVerification(@Valid @RequestBody EmailVerificationConfirmRequest request) {
-        return ResponseEntity.ok(Map.of("verificationToken", emailVerificationService.confirm(request.getEmail(), request.getCode())));
+    public ResponseEntity<Map<String, String>> confirmEmailVerification(
+            @Valid @RequestBody EmailVerificationConfirmRequest request) {
+        return ResponseEntity.ok(
+                Map.of("verificationToken", emailVerificationService.confirm(request.getEmail(), request.getCode())));
     }
 
     /** FR-001,008: 회원가입. */
@@ -59,7 +65,8 @@ public class MemberController {
         member.setPhone(request.getPhone());
 
         try {
-            emailVerificationService.signupVerified(request.getEmail(), request.getVerificationToken(), () -> memberService.signup(member));
+            emailVerificationService.signupVerified(request.getEmail(), request.getVerificationToken(),
+                    () -> memberService.signup(member));
         } catch (DuplicateKeyException exception) {
             return ResponseEntity.status(409)
                     .body(Map.of("message", "이미 가입된 이메일입니다. 로그인해 주세요."));
@@ -67,7 +74,7 @@ public class MemberController {
 
         Member dbMember = memberService.getMember(member.getEmail());
 
-        String token = jwtService.createToken(dbMember);  
+        String token = jwtService.createToken(dbMember);
         Map<String, String> map = new HashMap<>();
         map.put("token", token);
         return ResponseEntity.status(201).body(map);
@@ -89,21 +96,36 @@ public class MemberController {
             return ResponseEntity.status(401)
                     .body(Map.of("message", "이메일 또는 비밀번호가 올바르지 않습니다."));
         }
+        if (memberService.twoFactorEnabled(member.getEmail())) {
+            return ResponseEntity.ok().header("Cache-Control", "no-store")
+                    .body(Map.of("status", "twoFactor", "challenge", twoFactorService.start(member.getEmail())));
+        }
         String token = jwtService.createToken(member);
-        return ResponseEntity.ok(Map.of("token", token));
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(Map.of("token", token));
     }
 
-    // /** FR-003: 로그아웃. */ 프론트단에서 로그아웃처리 
+    @PostMapping("/login/confirm")
+    public ResponseEntity<Map<String, String>> confirmLogin(@RequestBody Map<String, String> request) {
+        String email = twoFactorService.confirm(request.get("challenge"), request.get("code"));
+        Member member = memberService.getMember(email);
+        if (member == null || !member.getIsActive()) return ResponseEntity.status(401).build();
+        return ResponseEntity.ok().header("Cache-Control", "no-store")
+                .body(Map.of("token", jwtService.createToken(member)));
+    }
+
+    // /** FR-003: 로그아웃. */ 프론트단에서 로그아웃처리
     // @PostMapping("/logout")
     // public ResponseEntity<?> logout() {
-    //     return null;
+    // return null;
     // }
 
     /** FR-005: 재설정 이메일 요청. */
     @PostMapping("/account-recovery-requests")
-    public ResponseEntity<Map<String, String>> requestAccountRecovery(@Valid @RequestBody PasswordResetRequest request) {
+    public ResponseEntity<Map<String, String>> requestAccountRecovery(
+            @Valid @RequestBody PasswordResetRequest request) {
         if (!memberService.requestAccountRecovery(request.getEmail())) {
-            return ResponseEntity.badRequest().body(Map.of("code", "ACCOUNT_NOT_WITHDRAWN", "message", "탈퇴한 계정이 아닙니다."));
+            return ResponseEntity.badRequest()
+                    .body(Map.of("code", "ACCOUNT_NOT_WITHDRAWN", "message", "탈퇴한 계정이 아닙니다."));
         }
         return ResponseEntity.accepted().build();
     }

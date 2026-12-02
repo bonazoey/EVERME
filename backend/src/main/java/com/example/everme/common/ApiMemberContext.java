@@ -32,7 +32,7 @@ public class ApiMemberContext {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "유효하지 않은 인증 정보입니다.");
     }
     Member member = memberService.getMember(email);
-    if (member == null || !member.isActive()) {
+    if (member == null || !member.getIsActive()) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "활성 회원을 찾을 수 없습니다.");
     }
     return email;
