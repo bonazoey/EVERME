@@ -102,6 +102,34 @@ class AnswerClaimsTests {
   }
 
   @Test
+  void speechMarksInferenceAndAppendsUncertainty() {
+    Map<String, Object> answer = AnswerClaims.normalize(
+        output("SESSION_RAG", "CERTAIN", new ArrayList<Object>(),
+            claim("동네 문화센터(\"수채화\" 반)에서 배워요.", "FACT", "10"),
+            claim("그림을 오래 이어가실 거예요.", "INFERENCE", "values.family", "10")),
+        evidence());
+    // 추론이 섞여 '일부 불확실'이 되고, 설명이 없으면 기본 안내를 읽는다. 따옴표는 지우고 괄호는 공백으로 읽는다.
+    assertEquals("동네 문화센터 수채화 반 에서 배워요. 제 추측으로는 그림을 오래 이어가실 거예요. 일부는 확실하지 않아요.",
+        AnswerClaims.speech(answer));
+  }
+
+  @Test
+  void speechReadsCertainFactsAsIs() {
+    Map<String, Object> answer = AnswerClaims.normalize(
+        output("SESSION_RAG", "CERTAIN", new ArrayList<Object>(), claim("된장찌개를 좋아하세요.", "FACT", "10")),
+        evidence());
+    assertEquals("된장찌개를 좋아하세요.", AnswerClaims.speech(answer));
+  }
+
+  @Test
+  void speechDoesNotRepeatInferencePrefix() {
+    Map<String, Object> answer = AnswerClaims.normalize(
+        output("PROFILE", "MODERATE", new ArrayList<Object>(), claim("제 추측으로는 가족 중심적이에요.", "INFERENCE", "values.family")),
+        evidence());
+    assertTrue(AnswerClaims.speech(answer).startsWith("제 추측으로는 가족 중심적이에요."));
+  }
+
+  @Test
   void rejectsClaimCitingUnprovidedEvidence() {
     assertThrows(ApiException.class, () -> AnswerClaims.normalize(
         output("SESSION_RAG", "CERTAIN", new ArrayList<Object>(), claim("확인되지 않은 사실", "FACT", "99")),

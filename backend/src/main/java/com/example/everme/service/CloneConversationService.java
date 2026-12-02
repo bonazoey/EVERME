@@ -5,6 +5,7 @@ import com.example.everme.support.Catalog;
 import com.example.everme.support.Validation;
 import com.example.everme.support.AnswerEvidence;
 import com.example.everme.support.AnswerClaims;
+import com.example.everme.support.ViewerAnswerControl;
 
 import com.example.everme.ai.Ai;
 import com.example.everme.ai.CloneTools;
@@ -25,6 +26,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
@@ -79,7 +81,12 @@ public class CloneConversationService {
 
   // 현재 문맥과 검색 도구를 이용해 정보이용자 접근 등급 안에서 대변인 답변을 생성하고 원문을 보존한다.
   public Map<String, Object> answer(String ownerEmail, String viewerEmail, SessionMessages message, int maxAccessLevel) {
-    return answer(ownerEmail, viewerEmail == null ? ownerEmail : viewerEmail, message.getSessionId(), message.getUserText(), maxAccessLevel);
+    return answer(ownerEmail, viewerEmail, message, maxAccessLevel, ViewerAnswerControl.none());
+  }
+
+  // 스트림 질문: control로 진행 단계를 알리고, 저장 전에 중지되면 CancellationException을 던진다(아무것도 저장하지 않음).
+  public Map<String, Object> answer(String ownerEmail, String viewerEmail, SessionMessages message, int maxAccessLevel, ViewerAnswerControl control) {
+    return answer(ownerEmail, viewerEmail == null ? ownerEmail : viewerEmail, message.getSessionId(), message.getUserText(), maxAccessLevel, control);
   }
 
   // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
@@ -210,11 +217,7 @@ public class CloneConversationService {
   // FR-069: 저장된 답변의 출처를 현재 접근 등급으로 다시 확인한다. 소유자 기록은 원문 전체 문장·날짜와 함께 돌려주고,
   // 등급 밖이거나 확인할 수 없는 기록은 내용 없이 hidden=true로 가린다. 정보이용자 본인 대화 출처는 저장된 내용을 그대로 쓴다.
   public Map<String, Object> evidence(String owner, String viewer, Long sessionId, Long messageId, int maxAccessLevel) {
-    Map<String, Object> turn = messageDao.selectAllViewerMessages(owner, viewer, sessionId).stream()
-        .filter(row -> row.get("id") instanceof Number id && id.longValue() == messageId)
-        .findFirst()
-        .orElseThrow(() -> new ApiException(404, "답변을 찾을 수 없습니다."));
-    Map<String, Object> response = JsonUtils.map(JsonUtils.parseMap(json, turn.get("metadata")).get("response"));
+    Map<String, Object> response = storedResponse(owner, viewer, sessionId, messageId);
     // 대화 이력에서 가린 답변(답변 당시 등급이 지금보다 높음)은 근거도 보여주지 않는다.
     if (!answerVisible(response, maxAccessLevel)) {
       throw new ApiException(403, "현재 접근 범위로는 볼 수 없는 답변이에요.");
@@ -228,6 +231,28 @@ public class CloneConversationService {
     result.put("accessLevel", maxAccessLevel);
     result.put("sources", sources);
     return result;
+  }
+
+  // FR-059: 저장된 답변을 음성으로 읽을 문장을 만든다. 지금 등급으로 가린 답변은 읽지 않는다.
+  // 문장 규칙(추론 앞 "제 추측으로는", 불확실 안내)은 AnswerClaims.speech가 정한다.
+  public String speech(String owner, String viewer, Long sessionId, Long messageId, int maxAccessLevel) {
+    Map<String, Object> response = storedResponse(owner, viewer, sessionId, messageId);
+    if (!answerVisible(response, maxAccessLevel)) {
+      throw new ApiException(403, "현재 접근 범위로는 들을 수 없는 답변이에요.");
+    }
+    String speech = AnswerClaims.speech(response);
+    if (speech.isBlank()) throw new ApiException(404, "읽을 답변이 없어요.");
+    return speech;
+  }
+
+  // 이용자 본인 대화방에 저장된 답변 한 건을 찾는다. 다른 대화방의 답변 ID면 404다.
+  private Map<String, Object> storedResponse(String owner, String viewer, Long sessionId, Long messageId) {
+    for (Map<String, Object> row : messageDao.selectAllViewerMessages(owner, viewer, sessionId)) {
+      if (row.get("id") instanceof Number id && id.longValue() == messageId) {
+        return JsonUtils.map(JsonUtils.parseMap(json, row.get("metadata")).get("response"));
+      }
+    }
+    throw new ApiException(404, "답변을 찾을 수 없습니다.");
   }
 
   // 출처 한 건을 경로별로 다시 확인해 화면에 보낼 형태로 만든다.
@@ -306,6 +331,12 @@ public class CloneConversationService {
   // 현재 문맥과 검색 도구를 이용해 대변인 답변을 생성하고 원문을 보존한다.
   // maxAccessLevel(1~4)보다 높은 등급이나 등급 미분류 자료는 검색·프로필 조회 단계에서 제외하고, 답변 규칙에도 전달한다.
   public Map<String, Object> answer(String user, String actor, Long sessionId, String question, int maxAccessLevel) {
+    return answer(user, actor, sessionId, question, maxAccessLevel, ViewerAnswerControl.none());
+  }
+
+  // control이 알리는 진행 단계: searching(답변 전 검색) → thinking(AI 판단) → viewer_history·memory·profile(도구 검색) → checking(검증·저장).
+  // 중지 여부는 AI 호출·도구 실행 사이와 저장 직전에 확인한다. 저장을 시작한 뒤에는 중지되지 않는다.
+  public Map<String, Object> answer(String user, String actor, Long sessionId, String question, int maxAccessLevel, ViewerAnswerControl control) {
     Instant receivedAt = Instant.now();
     Validation.text(question, 4000, "질문");
     if (maxAccessLevel < 1 || maxAccessLevel > ConversationAccessService.OWNER_LEVEL) {
@@ -326,6 +357,7 @@ public class CloneConversationService {
     HashSet<String> sessionSourceIds = new HashSet<String>();
     AnswerEvidence evidence = new AnswerEvidence();
     evidence.checked("SESSION_RAG");
+    control.status("searching");
     List<Document> sessionDocuments = memory.context(user, null, question, maxAccessLevel);
     List<String> anchorIds = new ArrayList<String>();
     for (Document document : sessionDocuments) {
@@ -391,6 +423,8 @@ public class CloneConversationService {
     long inTokens = 0, outTokens = 0, start = System.nanoTime();
     Map<String, Object> finalAnswer = null;
     for (int step = 0; step < 6; step++) {
+      requireNotCancelled(control);
+      control.status("thinking");
       LinkedHashMap<String, ToolCallback> callbacks = new LinkedHashMap<String, ToolCallback>();
       if (!viewerUsed)
         callbacks.put("searchViewerHistory", cloneTools.viewerHistory(user, actor, sessionId));
@@ -403,6 +437,7 @@ public class CloneConversationService {
           callbacks.values().stream().map(cloneTools::descriptor).toList();
       Map<String, Object> response =
           ai.respond(Prompts.CLONE_ANSWER, input, schemas.answer(), tools);
+      requireNotCancelled(control);
       if (!"completed".equals(JsonUtils.text(response.get("status")))) {
         throw ApiException.invalid("도구 응답이 완료되지 않았습니다.");
       }
@@ -447,6 +482,9 @@ public class CloneConversationService {
               || ("getAnalysisProfile".equals(tool) && (!memoryUsed || profileUsed))) {
             throw ApiException.invalid("이미 실행했거나 순서가 잘못된 도구입니다.");
           }
+          control.status(
+              "searchViewerHistory".equals(tool) ? "viewer_history"
+                  : "searchLongTermMemory".equals(tool) ? "memory" : "profile");
           Object data;
           try {
             data = json.readValue(callback.call(JsonUtils.write(json, args)), Object.class);
@@ -514,6 +552,8 @@ public class CloneConversationService {
     if (finalAnswer == null) {
       throw ApiException.invalid("도구 호출 한도를 초과했습니다.");
     }
+    requireNotCancelled(control);
+    control.status("checking");
     // 문장별 사실·추론과 불확실성을 검증하고 answer·evidenceIds·inferred를 계산한 뒤 기존 단계 검증을 적용한다.
     finalAnswer = AnswerClaims.normalize(finalAnswer, evidence);
     String stage = JsonUtils.text(finalAnswer.get("stage"));
@@ -570,6 +610,8 @@ public class CloneConversationService {
     // 화면이 출처 원문(FR-069)을 다시 조회할 수 있도록 저장 전에 답변 ID를 정해 응답에 싣는다.
     Long messageId = records.nextId("session_messages", "id");
     result.put("messageId", messageId.toString());
+    // 여기서부터는 중지 요청을 받지 않는다. 이미 중지됐으면 질문·답변을 저장하지 않고 끝낸다.
+    if (!control.beginSave()) throw new CancellationException("답변 생성을 중지했습니다.");
     tx.executeWithoutResult(
         transaction -> {
           records.lockMember(user);
@@ -598,5 +640,10 @@ public class CloneConversationService {
         });
     contexts.recorded(sessionId);
     return result;
+  }
+
+  // 스트림 질문이 중지됐으면 남은 AI 호출·도구 실행을 하지 않고 끝낸다.
+  private static void requireNotCancelled(ViewerAnswerControl control) {
+    if (control.isCancelled()) throw new CancellationException("답변 생성을 중지했습니다.");
   }
 }

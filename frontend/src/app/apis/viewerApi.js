@@ -1,8 +1,5 @@
 import api from "./axios";
 
-// AI 대변인 답변은 검색·생성 시간이 길어 기본 제한시간보다 넉넉하게 기다린다.
-const ANSWER_TIMEOUT = 120000;
-
 // 소유자 이메일로 새 대변인 대화를 시작한다.
 export function createViewerConversation(ownerEmail) {
   return api.post("/api/viewer/conversations", { ownerEmail });
@@ -32,13 +29,134 @@ export function getCurrentViewerConversation(ownerEmail) {
   return api.get("/api/viewer/conversations/current", { params: { ownerEmail } });
 }
 
-// 대변인에게 질문을 보내고 답변·근거를 받는다.
-export function sendViewerMessage(conversationId, content) {
-  return api.post(
-    `/api/viewer/conversations/${conversationId}/messages`,
-    { content },
-    { timeout: ANSWER_TIMEOUT },
-  );
+// 서버가 보낸 SSE(text/event-stream) 응답을 이벤트 단위로 읽는다. onEvent(type, payload)가 true를 돌려주면 읽기를 멈춘다.
+async function readServerEvents(response, signal, onEvent) {
+  const reader = response.body.getReader();
+  const cancelReader = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener("abort", cancelReader, { once: true });
+  // read()와 별개로 거절되는 closed Promise도 중지 시 처리한다.
+  void reader.closed.catch(() => {});
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, "\n");
+      let boundary;
+      while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        const lines = frame.split("\n");
+        const type = lines.find((line) => line.startsWith("event:"))?.slice(6).trim();
+        const data = lines.filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
+        if (!data) continue;
+        if (onEvent(type, JSON.parse(data))) {
+          cancelReader();
+          return;
+        }
+      }
+      if (done) return;
+    }
+  } finally {
+    signal?.removeEventListener("abort", cancelReader);
+    reader.releaseLock();
+  }
+}
+
+// 화면의 오류 처리(viewerErrorMessage)가 axios 오류와 같은 형태로 읽도록 상태 코드와 본문을 붙인다.
+function serverError(status, body) {
+  return Object.assign(new Error(body?.message ?? "답변을 받지 못했어요."), { response: { status, data: body ?? {} } });
+}
+
+// 대변인 질문을 스트림으로 보낸다. 진행 단계(searching·thinking·viewer_history·memory·profile·checking)를 onStatus로 알리고,
+// 검증·저장을 마친 답변(done)을 돌려준다. 검증 전 문장은 오지 않는다.
+// signal로 중지하면 null을 돌려준다. 서버의 답변 생성 중지는 stopViewerMessage로 따로 알린다(저장 전이면 저장하지 않음).
+export async function streamViewerMessage(jwt, conversationId, content, requestId, signal, onStatus) {
+  if (signal?.aborted) return null;
+  let response;
+  try {
+    response = await fetch(
+      `${api.defaults.baseURL}/api/viewer/conversations/${encodeURIComponent(conversationId)}/messages/stream?requestId=${encodeURIComponent(requestId)}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${jwt}`,
+          "Content-Type": "application/json",
+          // 스트림을 열기 전 오류(권한·대화 없음)는 JSON으로 받는다.
+          Accept: "text/event-stream, application/json",
+        },
+        body: JSON.stringify({ content }),
+        signal,
+      },
+    );
+  } catch (failure) {
+    if (signal?.aborted || failure?.name === "AbortError") return null;
+    throw failure;
+  }
+  if (!response.ok) {
+    throw serverError(response.status, await response.json().catch(() => ({})));
+  }
+  if (!response.body) throw serverError(502, { message: "스트리밍 응답을 읽을 수 없어요." });
+  let result = null;
+  let failure = null;
+  try {
+    await readServerEvents(response, signal, (type, payload) => {
+      if (type === "status") onStatus?.(payload.stage);
+      if (type === "done") {
+        result = payload;
+        return true;
+      }
+      if (type === "error") {
+        failure = serverError(payload.status ?? 502, payload);
+        return true;
+      }
+      return false;
+    });
+  } catch (error) {
+    if (signal?.aborted || error?.name === "AbortError") return null;
+    throw error;
+  }
+  if (signal?.aborted) return null;
+  if (failure) throw failure;
+  if (!result) throw serverError(502, { message: "답변이 완료되지 않았어요. 다시 시도해 주세요." });
+  return result;
+}
+
+// 진행 중인 스트림 질문을 중지한다. 서버가 저장을 시작한 뒤라면 답변은 그대로 저장된다.
+export function stopViewerMessage(jwt, requestId) {
+  return api.post(`/api/viewer/conversations/stream/${encodeURIComponent(requestId)}/stop`, null, {
+    headers: { Authorization: `Bearer ${jwt}` },
+  });
+}
+
+// 대변인 대화의 실시간 음성 입력을 연결한다(듣기·전사만, 모델이 스스로 답하지 않음). 클론 이용 권한이 있어야 한다.
+export function connectViewerRealtime(jwt, ownerEmail, sdp) {
+  return api.post("/api/viewer/conversations/realtime", sdp, {
+    headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/sdp" },
+    params: { ownerEmail },
+    timeout: 55000,
+  });
+}
+
+// 실시간 음성 입력 연결을 종료한다.
+export function disconnectViewerRealtime(jwt, id) {
+  return api.delete(`/api/viewer/conversations/realtime/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${jwt}` },
+  });
+}
+
+// 저장된 대변인 답변의 검증된 음성(WAV)을 받는다. 소유자가 고른 목소리로, 추론 문장은 "제 추측으로는"을 붙여 읽는다.
+export function getViewerMessageAudio(jwt, conversationId, messageId, signal) {
+  return api.get(`/api/viewer/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio`, {
+    headers: { Authorization: `Bearer ${jwt}` }, responseType: "blob", signal, timeout: 100000,
+  });
+}
+
+// 답변 음성 생성을 중단한다.
+export function stopViewerMessageAudio(jwt, conversationId, messageId) {
+  return api.post(`/api/viewer/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/stop`, null, {
+    headers: { Authorization: `Bearer ${jwt}` },
+  });
 }
 
 // 답변 근거의 원본 기록을 현재 접근 등급으로 다시 확인해 받는다. 등급 밖 출처는 hidden=true로 온다.
@@ -53,7 +171,8 @@ export function viewerErrorMessage(error) {
   if (status === 401) return "로그인이 만료되었어요. 다시 로그인해 주세요.";
   if (status === 403) return "이 AI 클론에 접근할 권한이 없어요.";
   if (status === 404) return "대화를 찾을 수 없어요.";
-  if (status === 409) return "대화가 변경되었어요. 다시 질문해 주세요.";
+  // 409는 '대화 변경'과 '접근 범위가 바뀌어 이어갈 수 없음'이 있어 서버 안내를 우선한다.
+  if (status === 409) return message || "대화가 변경되었어요. 다시 질문해 주세요.";
   if (status === 503) return "AI 대변인 서비스를 지금 사용할 수 없어요.";
   if (error.code === "ECONNABORTED") return "답변이 늦어지고 있어요. 잠시 후 다시 시도해 주세요.";
   if (!error.response) return "서버에 연결하지 못했어요.";

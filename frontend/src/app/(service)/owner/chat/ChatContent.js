@@ -13,7 +13,8 @@ import {
   createViewerConversation,
   getAnswerEvidence,
   getViewerConversation,
-  sendViewerMessage,
+  stopViewerMessage,
+  streamViewerMessage,
   viewerConversationTitle,
   viewerErrorMessage,
 } from "@/app/apis/viewerApi";
@@ -41,6 +42,16 @@ const viewerQuestionSets = [
     "소중한 사람에게 전하고 싶은 말이 있나요?",
   ],
 ];
+
+// 대변인 스트림의 진행 단계(status 이벤트)를 대기 문구로 바꾼다.
+const viewerProgressLabels = {
+  searching: "기록을 찾고 있어요",
+  thinking: "답변을 생각하고 있어요",
+  viewer_history: "이전 대화를 찾아보고 있어요",
+  memory: "기억을 더 찾아보고 있어요",
+  profile: "성향 분석을 확인하고 있어요",
+  checking: "근거를 확인하고 있어요",
+};
 
 // 백엔드 답변 단계(stage)를 화면 문구로 바꾼다.
 const stageLabels = {
@@ -359,41 +370,78 @@ export default function ChatContent({
     if (!editing) closeModal();
   }, [editing, closeModal]);
   const turns = viewer ? viewerTurns : sentTurns;
-  function updateViewerTurn(index, values) {
+  // 대변인 질문은 스트림으로 보낸다. 음성 세션은 시작할 때 받은 함수를 계속 쓰므로,
+  // 대화 ID·진행 중 요청·대화 상대는 렌더링 시점 값이 아니라 ref로 읽고 대화 턴은 요청 ID(key)로 갱신한다.
+  const viewerSessionIdRef = useRef(backendConversation);
+  const viewerStreamRef = useRef(null);
+  const viewerTargetRef = useRef({ ownerEmail, clone });
+  useEffect(() => {
+    viewerTargetRef.current = { ownerEmail, clone };
+  }, [ownerEmail, clone]);
+  useEffect(() => () => {
+    const active = viewerStreamRef.current;
+    if (!active) return;
+    active.controller.abort();
+    void stopViewerMessage(jwt, active.requestId).catch(() => {});
+  }, [jwt]);
+  const viewerPending = viewerTurns.some((turn) => turn.pending);
+  function updateViewerTurn(key, values) {
     setViewerTurns((previous) =>
-      previous.map((turn, position) =>
-        position === index ? { ...turn, ...values } : turn,
-      ),
+      previous.map((turn) => (turn.key === key ? { ...turn, ...values } : turn)),
     );
   }
-  async function sendViewer(text) {
-    if (viewerTurns.some((turn) => turn.pending)) return;
-    const index = viewerTurns.length;
-    setViewerTurns((previous) => [...previous, { user: text, pending: true }]);
+  // 질문을 보내고 검증·저장된 답변을 기다린다. 음성 턴이면 답변 음성을 요청할 대화·답변 ID를 돌려준다.
+  // 중지(끼어들기)하면 서버가 저장 전에 멈추므로 화면에서도 그 질문을 지운다.
+  async function sendViewer(text, { voice = false } = {}) {
+    if (viewerStreamRef.current) return null;
+    const requestId = crypto.randomUUID();
+    const active = { controller: new AbortController(), requestId };
+    viewerStreamRef.current = active;
+    setViewerTurns((previous) => [...previous, { key: requestId, user: text, pending: true }]);
     try {
-      if (!ownerEmail || !clone) throw new Error("대화할 AI 클론을 확인하지 못했어요.");
-      let sessionId = viewerSessionId;
+      const target = viewerTargetRef.current;
+      if (!target.ownerEmail || !target.clone) throw new Error("대화할 AI 클론을 확인하지 못했어요.");
+      let sessionId = viewerSessionIdRef.current;
       if (!sessionId) {
-        const { data } = await createViewerConversation(ownerEmail);
+        const { data } = await createViewerConversation(target.ownerEmail);
         sessionId = data.sessionId;
+        viewerSessionIdRef.current = sessionId;
         setViewerSessionId(sessionId);
-        completeConversation(mode, text, sessionId, base, viewerConversationTitle(clone.ownerName, text));
+        completeConversation(mode, text, sessionId, base, viewerConversationTitle(target.clone.ownerName, text));
         // 페이지를 다시 마운트하지 않고 주소에만 대화 ID를 남겨 응답 대기 상태를 유지한다.
         const params = new URLSearchParams(window.location.search);
         params.set("conversation", sessionId);
         window.history.replaceState(null, "", `${base}?${params}`);
       }
-      const { data } = await sendViewerMessage(sessionId, text);
-      updateViewerTurn(index, { pending: false, response: data });
+      const data = await streamViewerMessage(jwt, sessionId, text, requestId, active.controller.signal,
+        (stage) => updateViewerTurn(requestId, { status: stage }));
+      if (!data) {
+        setViewerTurns((previous) => previous.filter((turn) => turn.key !== requestId));
+        return null;
+      }
+      updateViewerTurn(requestId, { pending: false, status: null, response: data });
+      return voice ? { text: data.answer, conversationId: sessionId, messageId: data.messageId } : data;
     } catch (error) {
       blockIfRevoked(error);
-      updateViewerTurn(index, {
+      updateViewerTurn(requestId, {
         pending: false,
+        status: null,
         error: error.response || error.request
           ? viewerErrorMessage(error)
           : error.message,
       });
+      return null;
+    } finally {
+      if (viewerStreamRef.current === active) viewerStreamRef.current = null;
     }
+  }
+  // 진행 중인 대변인 질문을 멈춘다(중지 버튼·음성 끼어들기). 서버가 저장을 시작하기 전이면 질문·답변이 저장되지 않는다.
+  function stopViewerResponse() {
+    const active = viewerStreamRef.current;
+    if (!active) return;
+    viewerStreamRef.current = null;
+    active.controller.abort();
+    void stopViewerMessage(jwt, active.requestId).catch(() => {});
   }
   useEffect(() => {
     if (!serverConversation || !jwt) return;
@@ -432,7 +480,9 @@ export default function ChatContent({
 
   async function send(text, { voice = false } = {}) {
     if (viewer) {
-      sendViewer(text);
+      // 음성 턴은 답변 음성을 요청해야 해서 끝까지 기다린다. 글 입력은 바로 입력창을 비운다.
+      if (voice) return sendViewer(text, { voice: true });
+      void sendViewer(text);
       return true;
     }
     if (editing) return false;
@@ -771,7 +821,7 @@ export default function ChatContent({
                       {viewer ? (
                         turn.pending ? (
                           <p role="status" className="text-muted">
-                            답변을 준비하고 있어요
+                            {viewerProgressLabels[turn.status] ?? "답변을 준비하고 있어요"}
                           </p>
                         ) : turn.error || !turn.response ? (
                           <p role="alert" className="text-muted">
@@ -910,11 +960,11 @@ export default function ChatContent({
               </Button>
             </div>
           ) : (
-            !viewerBlocked && <ChatInput key={`${jwt}:${viewer}:${conversationId ?? "new"}`} jwt={jwt} onSend={send} onStop={stopResponse}
+            !viewerBlocked && <ChatInput key={`${jwt}:${viewer}:${conversationId ?? "new"}`} jwt={jwt} onSend={send} onStop={viewer ? stopViewerResponse : stopResponse}
               onVoiceTurn={viewer ? undefined : (text) => send(text, { voice: true })}
               onVoiceStart={() => { stopAudio(); setVoiceActive(true); }}
               onVoiceEnd={() => { setVoiceActive(false); }}
-              generating={sending && !viewer} disabled={sending || loading || editing} />
+              generating={viewer ? viewerPending : sending} disabled={sending || loading || editing} />
           )}
           <small className="ui-muted text-muted">
             {viewer
