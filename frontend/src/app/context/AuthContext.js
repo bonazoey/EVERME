@@ -56,6 +56,11 @@ export default function AuthContextProvider({ children }) {
 
   function logout() {
     if (jwt) void revokeCurrentLoginSession(jwt).catch(() => {});
+    clearAuth();
+  }
+
+  // 서버에서 이미 로그아웃·탈퇴를 처리한 경우에는 브라우저 인증 정보만 정리한다.
+  function clearAuth() {
     setUser(null);
     setProfileStatus("idle");
     localStorage.removeItem("jwt");
@@ -69,7 +74,7 @@ export default function AuthContextProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ jwt, user, setUser, profileStatus, profileImageVersion, refreshProfileImage, login, logout, isInitialized }}>
+    <AuthContext.Provider value={{ jwt, user, setUser, profileStatus, profileImageVersion, refreshProfileImage, login, logout, clearAuth, isInitialized }}>
       {children}
     </AuthContext.Provider>
   );

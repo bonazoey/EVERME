@@ -28,7 +28,7 @@ function deviceLocation(ipAddress) {
 }
 
 export default function SecuritySettings({ modal, onClose }) {
-  const { jwt, logout } = useContext(AuthContext);
+  const { jwt, clearAuth } = useContext(AuthContext);
   const router = useRouter();
   const [sessions, setSessions] = useState([]);
   const [twoFactor, setTwoFactor] = useState(false);
@@ -56,7 +56,7 @@ export default function SecuritySettings({ modal, onClose }) {
     try {
       await revokeLoginSession(session.id);
       if (session.current) {
-        logout(); router.replace("/");
+        clearAuth(); router.replace("/");
       } else setSessions((current) => current.filter((item) => item.id !== session.id));
     } catch { setError("기기 로그아웃에 실패했습니다. 다시 시도해 주세요."); }
     finally { setBusy(false); }
@@ -66,7 +66,7 @@ export default function SecuritySettings({ modal, onClose }) {
     setBusy(true); setError("");
     try {
       await revokeAllLoginSessions();
-      logout(); router.replace("/");
+      clearAuth(); router.replace("/");
     } catch { setError("전체 기기 로그아웃에 실패했습니다. 다시 시도해 주세요."); }
     finally { setBusy(false); }
   };

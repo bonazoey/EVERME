@@ -23,7 +23,7 @@ class LoginSessionManagementTests {
     when(jwt.sessions("owner@example.com")).thenReturn(List.of(
         Map.of("id", current, "userAgent", "current"), Map.of("id", other, "userAgent", "other")));
     when(jwt.revoke("owner@example.com", other)).thenReturn(true);
-    AccountController controller = new AccountController(context, mock(MemberService.class), jwt);
+    MemberController controller = new MemberController(mock(MemberService.class), jwt, mock(com.example.everme.service.EmailVerificationService.class), mock(com.example.everme.service.TwoFactorService.class), mock(com.example.everme.service.GoogleOAuthService.class), context, "http://localhost:3000");
 
     var listed = controller.loginSessions("Bearer token").getBody();
     assertNotNull(listed);

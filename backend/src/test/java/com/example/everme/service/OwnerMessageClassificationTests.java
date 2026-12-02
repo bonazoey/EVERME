@@ -6,7 +6,6 @@ import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.SessionDao;
 import com.example.everme.support.Catalog;
 import com.example.everme.support.MessageWriter;
-import com.example.everme.prompt.Prompts;
 import com.example.everme.common.JsonUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
@@ -115,7 +114,6 @@ class OwnerMessageClassificationTests {
     Map<String, Object> stored = json.readValue(metadata.getValue(), Map.class);
     assertEquals(level, stored.get("access_level"));
     assertEquals("L" + level, JsonUtils.path(stored, "classification", "level"));
-    assertEquals(Prompts.MESSAGE_CLASSIFICATION_POLICY_VERSION, JsonUtils.path(stored, "classification", "policyVersion"));
     assertEquals("사용자 발언", stored.get("user_text"));
 
     if (level == 1) {

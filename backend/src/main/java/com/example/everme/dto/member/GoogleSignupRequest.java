@@ -1,4 +1,4 @@
-package com.example.everme.dto;
+package com.example.everme.dto.member;
 
 import java.time.LocalDate;
 import jakarta.validation.constraints.AssertTrue;

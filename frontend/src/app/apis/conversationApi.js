@@ -1,5 +1,28 @@
 import api from "./axios";
 
+export function connectOwnerRealtime(jwt, sdp) {
+  return api.post("/owner/realtime", sdp, {
+    headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/sdp" }, timeout: 55000,
+  });
+}
+
+export function disconnectOwnerRealtime(jwt, id) {
+  return api.delete(`/owner/realtime/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${jwt}` },
+  });
+}
+
+export function recognizeOwnerSpeech(jwt, conversationId, file, signal) {
+  const form = new FormData();
+  form.append("file", file);
+  const path = conversationId
+    ? `/owner/${encodeURIComponent(conversationId)}/speech-recognitions`
+    : "/owner/speech-recognitions";
+  return api.post(path, form, {
+    headers: { Authorization: `Bearer ${jwt}` }, signal, timeout: 120000,
+  });
+}
+
 export function getOwnerConversations(jwt, signal) {
   return api.get("/owner?size=100", {
     headers: { Authorization: `Bearer ${jwt}` }, signal,

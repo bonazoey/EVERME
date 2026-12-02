@@ -205,7 +205,7 @@ public class OwnerConversationService {
     String personalityPrompt = records.personalityPrompt(email);
     String instructions = Prompts.OWNER_REPLY_WITH_CLASSIFICATION;
     if (personalityPrompt != null && !personalityPrompt.isBlank()) {
-      instructions += "\n계정 설정에서 선택한 AI 응답 스타일을 assistant 답변에 적용한다:\n" + personalityPrompt;
+      instructions += "\n " + personalityPrompt;
     }
     return instructions;
   }

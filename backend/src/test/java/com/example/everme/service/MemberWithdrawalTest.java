@@ -9,7 +9,7 @@ import com.example.everme.dao.SessionDao;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.example.everme.controller.AccountController;
+import com.example.everme.controller.MemberController;
 import com.example.everme.common.ApiMemberContext;
 import com.example.everme.dao.MemberDao;
 import com.example.everme.entity.Member;
@@ -23,7 +23,7 @@ class MemberWithdrawalTest {
     void withdrawalRequiresAValidTokenAndUsesItsEmail() {
         JwtService jwt = mock(JwtService.class);
         MemberService members = mock(MemberService.class);
-        AccountController controller = new AccountController(new ApiMemberContext(jwt, members), members, jwt);
+        MemberController controller = new MemberController(members, jwt, mock(com.example.everme.service.EmailVerificationService.class), mock(com.example.everme.service.TwoFactorService.class), mock(com.example.everme.service.GoogleOAuthService.class), new ApiMemberContext(jwt, members), "http://localhost:3000");
 
         assertEquals(401, assertThrows(ResponseStatusException.class, () -> controller.withdraw(null)).getStatusCode().value());
         when(jwt.getEmail("Bearer invalid")).thenThrow(new JwtException("invalid"));

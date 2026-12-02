@@ -17,7 +17,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import com.example.everme.controller.MemberController;
 import com.example.everme.dao.MemberDao;
-import com.example.everme.dto.LoginRequest;
+import com.example.everme.dto.member.LoginRequest;
 import com.example.everme.entity.Member;
 import java.util.Map;
 
@@ -52,7 +52,7 @@ class MemberLoginTest {
         MemberService service = mock(MemberService.class);
         JwtService jwt = mock(JwtService.class);
         when(service.login(any(Member.class))).thenReturn("withdrawn");
-        var response = new MemberController(service, jwt, mock(EmailVerificationService.class), mock(TwoFactorService.class)).login(new LoginRequest());
+        var response = new MemberController(service, jwt, mock(EmailVerificationService.class), mock(TwoFactorService.class), mock(GoogleOAuthService.class), mock(com.example.everme.common.ApiMemberContext.class), "http://localhost:3000").login(new LoginRequest());
         assertEquals(403, response.getStatusCode().value());
         assertEquals("ACCOUNT_WITHDRAWN", response.getBody().get("code"));
         verifyNoInteractions(jwt);
@@ -64,7 +64,7 @@ class MemberLoginTest {
         JwtService jwt = mock(JwtService.class);
         when(service.login(any(Member.class))).thenReturn("wrongPassword");
 
-        var response = new MemberController(service, jwt, mock(EmailVerificationService.class), mock(TwoFactorService.class)).login(new LoginRequest());
+        var response = new MemberController(service, jwt, mock(EmailVerificationService.class), mock(TwoFactorService.class), mock(GoogleOAuthService.class), mock(com.example.everme.common.ApiMemberContext.class), "http://localhost:3000").login(new LoginRequest());
 
         assertEquals(401, response.getStatusCode().value());
         verifyNoInteractions(jwt);
@@ -80,7 +80,7 @@ class MemberLoginTest {
         request.setEmail("member@example.com");
         request.setPassword("password123");
 
-        var response = new MemberController(service, jwt, mock(EmailVerificationService.class), mock(TwoFactorService.class)).login(request);
+        var response = new MemberController(service, jwt, mock(EmailVerificationService.class), mock(TwoFactorService.class), mock(GoogleOAuthService.class), mock(com.example.everme.common.ApiMemberContext.class), "http://localhost:3000").login(request);
 
         assertEquals(200, response.getStatusCode().value());
         assertEquals("test-token", response.getBody().get("token"));
@@ -95,7 +95,7 @@ class MemberLoginTest {
         when(members.login(any(Member.class))).thenReturn("success");
         when(members.twoFactorEnabled("member@example.com")).thenReturn(true);
         when(twoFactor.start("member@example.com")).thenReturn("challenge-id");
-        MemberController controller = new MemberController(members, jwt, mock(EmailVerificationService.class), twoFactor);
+        MemberController controller = new MemberController(members, jwt, mock(EmailVerificationService.class), twoFactor, mock(GoogleOAuthService.class), mock(com.example.everme.common.ApiMemberContext.class), "http://localhost:3000");
         LoginRequest request = new LoginRequest(); request.setEmail("member@example.com"); request.setPassword("password123");
 
         assertEquals("challenge-id", controller.login(request).getBody().get("challenge"));
