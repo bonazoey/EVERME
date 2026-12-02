@@ -4,7 +4,6 @@ import com.example.everme.ai.Ai;
 import com.example.everme.ai.AiSchemas;
 import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.SessionDao;
-import com.example.everme.dao.RunDao;
 import com.example.everme.support.Catalog;
 import com.example.everme.support.MessageWriter;
 import com.example.everme.prompt.Prompts;
@@ -43,7 +42,7 @@ class OwnerMessageClassificationTests {
         .thenReturn(List.of("나는 등산을 좋아해"));
     when(ai.streamStructured(eq("answer"), anyString(), anyMap(), anyMap(), any()))
         .thenThrow(new IllegalStateException("captured"));
-    OwnerConversationService service = new OwnerConversationService(sessions, messages, mock(RunDao.class), records,
+    OwnerConversationService service = new OwnerConversationService(sessions, messages,  records,
         new ObjectMapper(), mock(TransactionTemplate.class), Catalog.load(new ObjectMapper()),
         new AiSchemas(), ai, mock(MessageWriter.class), contexts, memory, mock(com.example.everme.dao.ProfileDao.class));
 
@@ -71,7 +70,7 @@ class OwnerMessageClassificationTests {
         .thenThrow(new IllegalStateException("captured"));
     ObjectMapper json = new ObjectMapper();
     OwnerConversationService service = new OwnerConversationService(mock(SessionDao.class), mock(MessageDao.class),
-        mock(RunDao.class), records, json, mock(TransactionTemplate.class), Catalog.load(json),
+         records, json, mock(TransactionTemplate.class), Catalog.load(json),
         new AiSchemas(), ai, mock(MessageWriter.class), mock(ContextService.class), memory, mock(com.example.everme.dao.ProfileDao.class));
     assertThrows(IllegalStateException.class, () -> service.message("owner", null, "", "내 나이가 뭐야?"));
     ArgumentCaptor<Map> input = ArgumentCaptor.forClass(Map.class);
@@ -89,7 +88,6 @@ class OwnerMessageClassificationTests {
     ObjectMapper json = new ObjectMapper();
     SessionDao sessions = mock(SessionDao.class);
     MessageDao messages = mock(MessageDao.class);
-    RunDao runs = mock(RunDao.class);
     MemberDataService records = mock(MemberDataService.class);
     TransactionTemplate tx = mock(TransactionTemplate.class);
     Ai ai = mock(Ai.class);
@@ -107,7 +105,7 @@ class OwnerMessageClassificationTests {
     when(ai.structured(eq("answer"), contains("반말로 답해"), anyMap(), anyMap()))
         .thenReturn(new Ai.Result(Map.of("assistant", "응답", "userMessageClassification",
             Map.of("level", "L" + level, "reason", "사용자 발언의 정보 유형에 따라 판정했습니다.")), "mock", 0, 0, 0));
-    OwnerConversationService service = new OwnerConversationService(sessions, messages, runs, records, json, tx,
+    OwnerConversationService service = new OwnerConversationService(sessions, messages, records, json, tx,
         Catalog.load(json), new AiSchemas(), ai, new MessageWriter(sessions, messages, json),
         mock(ContextService.class), mock(MemoryService.class), mock(com.example.everme.dao.ProfileDao.class));
     service.message("owner", null, "", "사용자 발언");

@@ -4,14 +4,11 @@ import com.example.everme.support.Validation;
 
 import com.example.everme.ai.Ai;
 import com.example.everme.ai.AiSchemas;
-import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
-import com.example.everme.common.AiUsage;
-import com.example.everme.common.RunPolicy;
 import com.example.everme.dao.SessionDao;
+import com.example.everme.exception.ApiException;
 import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.ContextDao;
-import com.example.everme.dao.RunDao;
 import com.example.everme.prompt.Prompts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
@@ -19,19 +16,17 @@ import java.util.Map;
 import java.util.Set;
 import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.context.annotation.Profile;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** 최근 20쌍 문맥을 JDBC에 보존하고 20쌍 단위 요약을 최근 5개로 제한한다. */
 @Service
-@Profile("!clone-lab")
 public class ContextService {
   // 필드
   private final SessionDao sessionDao;
   private final MessageDao messageDao;
   private final ContextDao contextDao;
-  private final RunDao runDao;
   private final MemberDataService records;
   private final ChatMemory memory;
   private final Ai ai;
@@ -41,7 +36,7 @@ public class ContextService {
 
   // 생성자
   public ContextService(
-      SessionDao sessionDao, MessageDao messageDao, ContextDao contextDao, RunDao runDao,
+      SessionDao sessionDao, MessageDao messageDao, ContextDao contextDao,
       MemberDataService records,
       ChatMemory memory,
       Ai ai,
@@ -51,7 +46,6 @@ public class ContextService {
     this.sessionDao = sessionDao;
     this.messageDao = messageDao;
     this.contextDao = contextDao;
-    this.runDao = runDao;
     this.records = records;
     this.memory = memory;
     this.ai = ai;
@@ -193,20 +187,7 @@ public class ContextService {
                     summary);
             contextDao.deleteOldContextSummaries(session);
             write(session);
-            Object parsedRun = JsonUtils.parse(json, runDao.selectLatestRun(owner));
-            if (JsonUtils.isMap(parsedRun)) {
-              Map<String, Object> run = JsonUtils.map(parsedRun);
-              if (session.toString().equals(JsonUtils.text(run.get("batchId")))
-                  && Set.of("running", "stopping").contains(JsonUtils.text(run.get("status")))) {
-                Map<String, Object> metrics = JsonUtils.object();
-                metrics.put("inputTokens", result.inputTokens());
-                metrics.put("outputTokens", result.outputTokens());
-                metrics.put("cachedTokens", result.cachedTokens());
-                metrics.put("elapsedMs", result.elapsedMs());
-                AiUsage.accumulate(run, metrics);
-                runDao.insertRunState(owner, JsonUtils.write(json, run));
-              }
-            }
+
           });
     }
     tx.executeWithoutResult(

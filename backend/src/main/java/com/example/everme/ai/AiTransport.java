@@ -29,9 +29,9 @@ import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
-import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.common.Timing;
+import com.example.everme.exception.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.extern.slf4j.Slf4j;

@@ -1,13 +1,13 @@
 import api from "./axios";
 
 export function getOwnerConversations(jwt, signal) {
-  return api.get("/api/owner/conversations?size=100", {
+  return api.get("/owner?size=100", {
     headers: { Authorization: `Bearer ${jwt}` }, signal,
   });
 }
 
 export function getOwnerTopics(jwt, signal) {
-  return api.get("/api/owner/conversations/topics", {
+  return api.get("/owner/topics", {
     headers: { Authorization: `Bearer ${jwt}` }, signal, timeout: 120000,
   });
 }
@@ -57,8 +57,8 @@ export function ensureOwnerTopics(jwt) {
 
 export function sendOwnerMessage(jwt, conversationId, content, selectedQuestion) {
   const path = conversationId
-    ? `/api/owner/conversations/${conversationId}/messages`
-    : "/api/owner/conversations";
+    ? `/owner/${conversationId}/messages`
+    : "/owner";
   return api.post(path, { content, selectedQuestion }, {
     headers: { Authorization: `Bearer ${jwt}` },
     timeout: 120000,
@@ -85,8 +85,8 @@ export async function streamOwnerMessage(jwt, conversationId, content, selectedQ
 
 async function readOwnerMessageStream(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta) {
   const path = conversationId
-    ? `/api/owner/conversations/${encodeURIComponent(conversationId)}/messages/stream`
-    : "/api/owner/conversations/stream";
+    ? `/owner/${encodeURIComponent(conversationId)}/messages/stream`
+    : "/owner/stream";
   const response = await fetch(`http://localhost:8080${path}?requestId=${encodeURIComponent(requestId)}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json", Accept: "text/event-stream" },
@@ -145,52 +145,52 @@ async function readOwnerMessageStream(jwt, conversationId, content, selectedQues
 }
 
 export function stopOwnerMessage(jwt, requestId) {
-  return api.post(`/api/owner/conversations/stream/${encodeURIComponent(requestId)}/stop`, null, {
+  return api.post(`/owner/stream/${encodeURIComponent(requestId)}/stop`, null, {
     headers: { Authorization: `Bearer ${jwt}` },
   });
 }
 
 export function getOwnerMessageAudio(jwt, conversationId, messageId, signal) {
-  return api.get(`/api/owner/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio`, {
+  return api.get(`/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio`, {
     headers: { Authorization: `Bearer ${jwt}` }, responseType: "blob", signal, timeout: 100000,
   });
 }
 
 export function stopOwnerMessageAudio(jwt, conversationId, messageId) {
-  return api.post(`/api/owner/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/stop`, null, {
+  return api.post(`/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/stop`, null, {
     headers: { Authorization: `Bearer ${jwt}` },
   });
 }
 
 export function getOwnerConversation(jwt, conversationId, signal) {
-  return api.get(`/api/owner/conversations/${conversationId}`, {
+  return api.get(`/owner/${conversationId}`, {
     headers: { Authorization: `Bearer ${jwt}` }, signal,
   });
 }
 
 export function correctOwnerMessage(jwt, conversationId, messageId, content) {
-  return api.patch(`/api/owner/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+  return api.patch(`/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
     { content }, { headers: { Authorization: `Bearer ${jwt}` }, timeout: 120000 });
 }
 
 export function regenerateOwnerMessage(jwt, conversationId, messageId) {
-  return api.post(`/api/owner/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/regenerate`,
+  return api.post(`/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/regenerate`,
     {}, { headers: { Authorization: `Bearer ${jwt}` }, timeout: 120000 });
 }
 
 export function deleteOwnerMessage(jwt, conversationId, messageId) {
-  return api.delete(`/api/owner/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
+  return api.delete(`/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
     { headers: { Authorization: `Bearer ${jwt}` } });
 }
 
 export function renameOwnerConversation(jwt, conversationId, title) {
-  return api.patch(`/api/owner/conversations/${encodeURIComponent(conversationId)}`, { title }, {
+  return api.patch(`/owner/${encodeURIComponent(conversationId)}`, { title }, {
     headers: { Authorization: `Bearer ${jwt}` },
   });
 }
 
 export function deleteOwnerConversation(jwt, conversationId) {
-  return api.delete(`/api/owner/conversations/${encodeURIComponent(conversationId)}`, {
+  return api.delete(`/owner/${encodeURIComponent(conversationId)}`, {
     headers: { Authorization: `Bearer ${jwt}` },
   });
 }

@@ -16,7 +16,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
@@ -47,18 +46,12 @@ class OwnerConversationApiTests {
     service = mock(OwnerConversationService.class);
     dialogue = mock(OwnerDialogueService.class);
     audio = mock(OwnerAudioService.class);
-    ObjectProvider<OwnerConversationService> provider = mock(ObjectProvider.class);
-    ObjectProvider<OwnerDialogueService> dialogueProvider = mock(ObjectProvider.class);
-    ObjectProvider<OwnerAudioService> audioProvider = mock(ObjectProvider.class);
-    when(provider.getIfAvailable()).thenReturn(service);
-    when(dialogueProvider.getIfAvailable()).thenReturn(dialogue);
-    when(audioProvider.getIfAvailable()).thenReturn(audio);
     when(members.email("Bearer test")).thenReturn("owner@example.com");
     when(dialogue.message(eq("owner@example.com"), any(Sessions.class), any(SessionMessages.class),
         isNull(), isNull(), any()))
         .thenReturn(Map.of("id", 42L, "topic", "", "turns", List.of(
             Map.of("id", 1L, "user_text", "hello", "assistant_text", "reply"))));
-    mvc = MockMvcBuilders.standaloneSetup(new OwnerConversationController(members, provider, dialogueProvider, audioProvider)).build();
+    mvc = MockMvcBuilders.standaloneSetup(new OwnerConversationController(members, service, dialogue, audio)).build();
   }
 
   @Test
@@ -68,7 +61,7 @@ class OwnerConversationApiTests {
     QueryResponse.Session second = new QueryResponse.Session();
     second.setId(42L);
     when(service.batches("owner@example.com")).thenReturn(List.of(first, second));
-    mvc.perform(get("/api/owner/conversations").param("page", "1").param("size", "1")
+    mvc.perform(get("/owner").param("page", "1").param("size", "1")
         .header("Authorization", "Bearer test"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.length()").value(1))
@@ -80,7 +73,7 @@ class OwnerConversationApiTests {
   @Test
   void returnsAnalyzedQuestionsForAuthenticatedOwner() throws Exception {
     when(service.conversationStarters("owner@example.com")).thenReturn(List.of("첫 질문?", "둘째 질문?", "셋째 질문?"));
-    mvc.perform(get("/api/owner/conversations/topics")
+    mvc.perform(get("/owner/topics")
         .header("Authorization", "Bearer test"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[0]").value("첫 질문?"))
@@ -95,7 +88,7 @@ class OwnerConversationApiTests {
         eq("어떤 경험이 있었나요?"), isNull(), any()))
         .thenReturn(Map.of("id", 42L, "topic", "", "turns", List.of(
             Map.of("id", 1L, "user_text", "지난여름", "assistant_text", "어땠나요?"))));
-    mvc.perform(post("/api/owner/conversations").header("Authorization", "Bearer test")
+    mvc.perform(post("/owner").header("Authorization", "Bearer test")
         .contentType(MediaType.APPLICATION_JSON)
         .content("{\"content\":\"지난여름\",\"selectedQuestion\":\"어떤 경험이 있었나요?\"}"))
         .andExpect(status().isCreated());
@@ -105,7 +98,7 @@ class OwnerConversationApiTests {
 
   @Test
   void firstMessageCreatesSessionForAuthenticatedOwner() throws Exception {
-    mvc.perform(post("/api/owner/conversations").header("Authorization", "Bearer test")
+    mvc.perform(post("/owner").header("Authorization", "Bearer test")
         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"hello\"}"))
         .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(42))
         .andExpect(jsonPath("$.turns[0].assistant_text").value("reply"));
@@ -116,7 +109,7 @@ class OwnerConversationApiTests {
 
   @Test
   void subsequentMessageUsesRequestedSession() throws Exception {
-    mvc.perform(post("/api/owner/conversations/42/messages").header("Authorization", "Bearer test")
+    mvc.perform(post("/owner/42/messages").header("Authorization", "Bearer test")
         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"hello\"}"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.turns[0].user_text").value("hello"));
     verify(dialogue).message(eq("owner@example.com"), argThat((Sessions s) -> Long.valueOf(42).equals(s.getSessionId())),
@@ -125,7 +118,7 @@ class OwnerConversationApiTests {
 
   @Test
   void blankMessageDoesNotCallAiService() throws Exception {
-    mvc.perform(post("/api/owner/conversations").header("Authorization", "Bearer test")
+    mvc.perform(post("/owner").header("Authorization", "Bearer test")
         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"  \"}"))
         .andExpect(status().isBadRequest());
     verifyNoInteractions(dialogue);
@@ -136,7 +129,7 @@ class OwnerConversationApiTests {
     when(service.correctMessage("owner@example.com", 42L, 7L, "정정한 발언"))
         .thenReturn(Map.of("id", 42L, "turns", List.of(Map.of("id", 7L,
             "user_text", "정정한 발언", "assistant_text", "새로운 답변"))));
-    mvc.perform(patch("/api/owner/conversations/42/messages/7")
+    mvc.perform(patch("/owner/42/messages/7")
         .header("Authorization", "Bearer test").contentType(MediaType.APPLICATION_JSON)
         .content("{\"content\":\"정정한 발언\"}"))
         .andExpect(status().isOk())
@@ -150,7 +143,7 @@ class OwnerConversationApiTests {
     when(service.regenerateMessage("owner@example.com", 42L, 7L))
         .thenReturn(Map.of("id", 42L, "turns", List.of(Map.of("id", 7L,
             "user_text", "기존 발언", "assistant_text", "새로운 답변"))));
-    mvc.perform(post("/api/owner/conversations/42/messages/7/regenerate")
+    mvc.perform(post("/owner/42/messages/7/regenerate")
         .header("Authorization", "Bearer test"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.turns[0].user_text").value("기존 발언"))
@@ -160,7 +153,7 @@ class OwnerConversationApiTests {
 
   @Test
   void deactivatesOnlyTheAuthenticatedOwnersMessage() throws Exception {
-    mvc.perform(delete("/api/owner/conversations/42/messages/7")
+    mvc.perform(delete("/owner/42/messages/7")
         .header("Authorization", "Bearer test"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.conversationDeleted").value(false));
@@ -170,7 +163,7 @@ class OwnerConversationApiTests {
   @Test
   void replaysOnlyTheOwnersSavedAnswerAsEvents() throws Exception {
     when(service.assistantText("owner@example.com", 42L, 7L)).thenReturn("저장된 답변");
-    MvcResult pending = mvc.perform(get("/api/owner/conversations/42/messages/7/events")
+    MvcResult pending = mvc.perform(get("/owner/42/messages/7/events")
         .header("Authorization", "Bearer test").accept(MediaType.TEXT_EVENT_STREAM))
         .andExpect(request().asyncStarted()).andReturn();
     pending.getAsyncResult(5000);
@@ -185,7 +178,7 @@ class OwnerConversationApiTests {
   void transcribesAudioOnlyAfterCheckingConversation() throws Exception {
     MockMultipartFile file = new MockMultipartFile("file", "recording.webm", "audio/webm", new byte[] {1, 2});
     when(audio.recognize(file)).thenReturn("인식한 말");
-    mvc.perform(multipart("/api/owner/conversations/42/speech-recognitions")
+    mvc.perform(multipart("/owner/42/speech-recognitions")
         .file(file).header("Authorization", "Bearer test"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.text").value("인식한 말"));
     var order = inOrder(service, audio);
@@ -197,7 +190,7 @@ class OwnerConversationApiTests {
   void returnsAudioForTheOwnersSavedAnswer() throws Exception {
     when(service.assistantText("owner@example.com", 42L, 7L)).thenReturn("저장된 답변");
     when(audio.audio("owner@example.com", 42L, 7L, "저장된 답변")).thenReturn(new byte[] {1, 2, 3});
-    mvc.perform(get("/api/owner/conversations/42/messages/7/audio")
+    mvc.perform(get("/owner/42/messages/7/audio")
         .header("Authorization", "Bearer test").accept("audio/wav"))
         .andExpect(status().isOk()).andExpect(content().contentType("audio/wav"))
         .andExpect(content().bytes(new byte[] {1, 2, 3}));
@@ -206,14 +199,14 @@ class OwnerConversationApiTests {
   @Test
   void stopsOnlyAnAuthorizedMessagesAudioTask() throws Exception {
     when(service.assistantText("owner@example.com", 42L, 7L)).thenReturn("저장된 답변");
-    mvc.perform(post("/api/owner/conversations/42/messages/7/stop")
+    mvc.perform(post("/owner/42/messages/7/stop")
         .header("Authorization", "Bearer test")).andExpect(status().isNoContent());
     verify(audio).stop("owner@example.com", 42L, 7L);
   }
 
   @Test
   void renamesOnlyTheAuthenticatedOwnersConversation() throws Exception {
-    mvc.perform(patch("/api/owner/conversations/42").header("Authorization", "Bearer test")
+    mvc.perform(patch("/owner/42").header("Authorization", "Bearer test")
         .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\" 새 제목 \"}"))
         .andExpect(status().isNoContent());
     verify(service).rename("owner@example.com", 42L, " 새 제목 ");
@@ -221,7 +214,7 @@ class OwnerConversationApiTests {
 
   @Test
   void rejectsBlankConversationTitle() throws Exception {
-    mvc.perform(patch("/api/owner/conversations/42").header("Authorization", "Bearer test")
+    mvc.perform(patch("/owner/42").header("Authorization", "Bearer test")
         .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"   \"}"))
         .andExpect(status().isBadRequest());
     verify(service, never()).rename(anyString(), anyLong(), anyString());
@@ -229,7 +222,7 @@ class OwnerConversationApiTests {
 
   @Test
   void deactivatesOnlyTheAuthenticatedOwnersConversation() throws Exception {
-    mvc.perform(delete("/api/owner/conversations/42").header("Authorization", "Bearer test"))
+    mvc.perform(delete("/owner/42").header("Authorization", "Bearer test"))
         .andExpect(status().isNoContent());
     verify(service).deactivate("owner@example.com", 42L);
   }
@@ -244,7 +237,7 @@ class OwnerConversationApiTests {
           return Map.of("id", 42L, "topic", "", "turns", List.of(
               Map.of("id", 1L, "user_text", "hello", "assistant_text", "partial reply")));
         });
-    MvcResult pending = mvc.perform(post("/api/owner/conversations/stream")
+    MvcResult pending = mvc.perform(post("/owner/stream")
         .param("requestId", UUID.randomUUID().toString())
         .header("Authorization", "Bearer test").accept(MediaType.TEXT_EVENT_STREAM)
         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"hello\"}"))
@@ -272,15 +265,15 @@ class OwnerConversationApiTests {
           cancelled.countDown();
           throw new java.util.concurrent.CancellationException();
         });
-    MvcResult pending = mvc.perform(post("/api/owner/conversations/stream")
+    MvcResult pending = mvc.perform(post("/owner/stream")
         .param("requestId", requestId.toString())
         .header("Authorization", "Bearer test").accept(MediaType.TEXT_EVENT_STREAM)
         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"hello\"}"))
         .andExpect(request().asyncStarted()).andReturn();
     org.junit.jupiter.api.Assertions.assertTrue(started.await(5, TimeUnit.SECONDS));
-    mvc.perform(post("/api/owner/conversations/stream/" + requestId + "/stop")
+    mvc.perform(post("/owner/stream/" + requestId + "/stop")
         .header("Authorization", "Bearer other")).andExpect(status().isNotFound());
-    mvc.perform(post("/api/owner/conversations/stream/" + requestId + "/stop")
+    mvc.perform(post("/owner/stream/" + requestId + "/stop")
         .header("Authorization", "Bearer test")).andExpect(status().isNoContent());
     org.junit.jupiter.api.Assertions.assertTrue(cancelled.await(5, TimeUnit.SECONDS));
     pending.getAsyncResult(5000);
