@@ -1,5 +1,11 @@
 package com.example.everme.service;
 
+import com.example.everme.dao.MemoryDao;
+
+import com.example.everme.dao.MessageDao;
+
+import com.example.everme.dao.SessionDao;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -17,7 +23,7 @@ class AccountRecoveryTest {
     @Test
     void recoveryRequestReportsWhenAccountIsNotWithdrawn() {
         MemberService service = mock(MemberService.class);
-        MemberController controller = new MemberController(service, mock(JwtService.class), mock(EmailVerificationService.class));
+        MemberController controller = new MemberController(service, mock(JwtService.class), mock(EmailVerificationService.class), mock(TwoFactorService.class));
         PasswordResetRequest request = new PasswordResetRequest();
         request.setEmail("active@example.com");
         var response = controller.requestAccountRecovery(request);
@@ -32,11 +38,11 @@ class AccountRecoveryTest {
         MemberDao dao = mock(MemberDao.class);
         JavaMailSender mail = mock(JavaMailSender.class);
         Member inactive = new Member();
-        inactive.setActive(false);
+        inactive.setIsActive(false);
         when(dao.selectForLogin("inactive@example.com")).thenReturn(inactive);
         when(dao.selectForLogin("active@example.com")).thenReturn(new Member());
         when(dao.reactivate("inactive@example.com")).thenReturn(1);
-        MemberService service = new MemberService(dao, mail, "sender@gmail.com", "https://example.com");
+        MemberService service = new MemberService(dao, mock(SessionDao.class), mock(MessageDao.class), mock(MemoryDao.class), mail, "sender@gmail.com", "https://example.com");
 
         assertFalse(service.requestAccountRecovery("missing@example.com"));
         assertFalse(service.requestAccountRecovery("active@example.com"));
@@ -57,9 +63,9 @@ class AccountRecoveryTest {
     void resetAndRecoveryTokensCannotBeInterchanged() {
         MemberDao dao = mock(MemberDao.class);
         JavaMailSender mail = mock(JavaMailSender.class);
-        Member inactive = new Member(); inactive.setActive(false);
+        Member inactive = new Member(); inactive.setIsActive(false);
         when(dao.selectForLogin("inactive@example.com")).thenReturn(inactive);
-        MemberService service = new MemberService(dao, mail, "sender@gmail.com", "https://example.com");
+        MemberService service = new MemberService(dao, mock(SessionDao.class), mock(MessageDao.class), mock(MemoryDao.class), mail, "sender@gmail.com", "https://example.com");
         service.requestAccountRecovery("inactive@example.com");
         ArgumentCaptor<SimpleMailMessage> message = ArgumentCaptor.forClass(SimpleMailMessage.class);
         verify(mail).send(message.capture());

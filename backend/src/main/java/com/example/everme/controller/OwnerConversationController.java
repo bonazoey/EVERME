@@ -1,38 +1,64 @@
 package com.example.everme.controller;
 
-import com.example.everme.dto.MessageRequest;
-import com.example.everme.dto.TitleRequest;
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+
+import com.example.everme.dto.*;
 import com.example.everme.common.ApiMemberContext;
+import com.example.everme.service.OwnerDialogueService;
 import com.example.everme.service.OwnerConversationService;
+import com.example.everme.service.OwnerAudioService;
 import com.example.everme.dto.QueryResponse;
 import com.example.everme.entity.Sessions;
 import com.example.everme.entity.SessionMessages;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
-// 사용자 대화 조회·메시지 전송을 연결하고 미이관 기능의 기존 경로는 유지한다.
+// 대화 관리는 대화 서비스에, 메시지 전송과 후속 분석은 대화 조율 서비스에 연결한다.
 @RestController
 @RequestMapping(value = "/owner", produces = "application/json")
 public class OwnerConversationController {
-    
     private final ApiMemberContext members;
-    private final OwnerConversationService ownerConversationService;
+    private final OwnerConversationService conversations;
+    private final OwnerDialogueService dialogue;
+    private final OwnerAudioService audio;
+    private final ConcurrentHashMap<UUID, ActiveStream> activeStreams = new ConcurrentHashMap<>();
 
-    public OwnerConversationController(ApiMemberContext members, OwnerConversationService ownerConversationService) {
-        this.members = members;
-        this.ownerConversationService = ownerConversationService;
+    private record ActiveStream(String email, AtomicBoolean cancelled, Thread worker) {
+        void cancel() {
+            cancelled.set(true);
+            worker.interrupt();
+        }
     }
 
+    public OwnerConversationController(ApiMemberContext members, OwnerConversationService conversations,
+            OwnerDialogueService dialogue,
+            OwnerAudioService audio) {
+        this.members = members;
+        this.conversations = conversations;
+        this.dialogue = dialogue;
+        this.audio = audio;
+    }
 
     /** FR-023: 본인 사용자 대화 조회. */
     @GetMapping("")
     public ResponseEntity<?> list(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
         String email = members.email(authorization);
         if (page < 0 || size < 1 || size > 100) throw new IllegalArgumentException("페이지 범위를 확인해 주세요.");
-        return ResponseEntity.ok(ownerConversationService.batches(email).stream().skip((long) page * size).limit(size).toList());
+        List<QueryResponse.Session> sessions = conversations.batches(email);
+        int from = (int) Math.min((long) page * size, sessions.size());
+        int to = (int) Math.min((long) from + size, sessions.size());
+        return ResponseEntity.ok(sessions.subList(from, to));
     }
 
     /** FR-022: 본인 대화 생성. 서버가 kind=personal과 인증 참여자를 결정한다. */
@@ -42,26 +68,108 @@ public class OwnerConversationController {
         Sessions session = new Sessions();
         SessionMessages message = new SessionMessages();
         message.setUserText(request.getContent());
-        return ResponseEntity.status(HttpStatus.CREATED).body(QueryResponse.Detail.from(ownerConversationService.message(email, session, message)));
+        return ResponseEntity.status(HttpStatus.CREATED).body(QueryResponse.Detail.from(
+                dialogue.message(email, session, message, request.getSelectedQuestion(), null, () -> false)));
+    }
+
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter createStream(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestParam UUID requestId, @Valid @RequestBody MessageRequest request) {
+        return stream(members.email(authorization), null, request.getContent(), request.getSelectedQuestion(), requestId);
+    }
+
+    @PostMapping(value = "/{conversationId}/messages/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter sendStream(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId, @RequestParam UUID requestId,
+            @Valid @RequestBody MessageRequest request) {
+        return stream(members.email(authorization), conversationId, request.getContent(), request.getSelectedQuestion(), requestId);
+    }
+
+    @PostMapping("/stream/{requestId}/stop")
+    public ResponseEntity<Void> stopStream(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable UUID requestId) {
+        String email = members.email(authorization);
+        ActiveStream active = activeStreams.get(requestId);
+        if (active == null || !active.email().equals(email)) return ResponseEntity.notFound().build();
+        active.cancel();
+        return ResponseEntity.noContent().build();
+    }
+
+    private SseEmitter stream(String email, Long conversationId, String content, String selectedQuestion, UUID requestId) {
+        SseEmitter emitter = new SseEmitter(180_000L);
+        AtomicBoolean cancelled = new AtomicBoolean();
+        Thread worker = Thread.ofVirtual().unstarted(() -> {
+            Sessions session = new Sessions();
+            session.setSessionId(conversationId);
+            SessionMessages message = new SessionMessages();
+            message.setUserText(content);
+            try {
+                emitter.send(SseEmitter.event().name("ready").data(Map.of("requestId", requestId.toString())));
+                if (cancelled.get()) {
+                    emitter.complete();
+                    return;
+                }
+                var result = dialogue.message(email, session, message, selectedQuestion, delta -> {
+                    try {
+                        emitter.send(SseEmitter.event().name("delta").data(Map.of("text", delta)));
+                    } catch (IOException failure) {
+                        throw new IllegalStateException("스트리밍 연결이 끊겼습니다.", failure);
+                    }
+                }, cancelled::get);
+                if (cancelled.get()) {
+                    emitter.complete();
+                    return;
+                }
+                emitter.send(SseEmitter.event().name("done").data(QueryResponse.Detail.from(result)));
+                emitter.complete();
+            } catch (Exception failure) {
+                if (cancelled.get()) {
+                    emitter.complete();
+                    return;
+                }
+                try {
+                    emitter.send(SseEmitter.event().name("error").data(Map.of("message", "응답을 생성하지 못했습니다. 다시 시도해 주세요.")));
+                    emitter.complete();
+                } catch (Exception disconnected) {
+                    emitter.completeWithError(disconnected);
+                }
+            } finally {
+                activeStreams.remove(requestId);
+            }
+        });
+        ActiveStream active = new ActiveStream(email, cancelled, worker);
+        if (activeStreams.putIfAbsent(requestId, active) != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 진행 중인 요청입니다.");
+        }
+        emitter.onTimeout(active::cancel);
+        emitter.onError(failure -> active.cancel());
+        emitter.onCompletion(active::cancel);
+        worker.start();
+        return emitter;
     }
 
     /** FR-023: 본인 사용자 대화 조회. */
     @GetMapping("/{conversationId}")
     public ResponseEntity<?> detail(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId) {
         String email = members.email(authorization);
-        return ResponseEntity.ok(QueryResponse.Detail.from(ownerConversationService.batch(email, conversationId)));
+        return ResponseEntity.ok(QueryResponse.Detail.from(conversations.batch(email, conversationId)));
     }
 
     /** FR-022; 화면: 대화 제목 변경. */
     @PatchMapping("/{conversationId}")
-    public ResponseEntity<?> rename(@PathVariable("conversationId") Long conversationId, @RequestBody TitleRequest request) {
-        return null;
+    public ResponseEntity<Void> rename(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId, @Valid @RequestBody TitleRequest request) {
+        String email = members.email(authorization);
+        conversations.rename(email, conversationId, request.getTitle());
+        return ResponseEntity.noContent().build();
     }
 
     /** FR-027; NFR-013: 세션 논리 비활성화. */
     @DeleteMapping("/{conversationId}")
-    public ResponseEntity<?> deactivate(@PathVariable("conversationId") Long conversationId) {
-        return null;
+    public ResponseEntity<Void> deactivate(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId) {
+        conversations.deactivate(members.email(authorization), conversationId);
+        return ResponseEntity.noContent().build();
     }
 
     /** FR-009,014~016,021: 사용자 메시지 저장·AI 대화. 정보 추출·ETL 예약은 후속 서비스 내부 작업. */
@@ -73,54 +181,88 @@ public class OwnerConversationController {
         SessionMessages message = new SessionMessages();
         message.setSessionId(conversationId);
         message.setUserText(request.getContent());
-        return ResponseEntity.ok(QueryResponse.Detail.from(ownerConversationService.message(email, session, message)));
+        return ResponseEntity.ok(QueryResponse.Detail.from(
+                dialogue.message(email, session, message, request.getSelectedQuestion(), null, () -> false)));
     }
 
-    /** FR-013: 응답 스트림 구독 (향후 SSE). */
-    @GetMapping("/{conversationId}/messages/{messageId}/events")
-    public ResponseEntity<?> events(@PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
-        return null;
+    /** FR-013: 저장된 답변을 SSE로 전송한다. 생성 중 실시간 조각은 메시지 전송 스트림에서 받는다. */
+    @GetMapping(value = "/{conversationId}/messages/{messageId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter events(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
+        String answer = conversations.assistantText(members.email(authorization), conversationId, messageId);
+        SseEmitter emitter = new SseEmitter(30_000L);
+        Thread.ofVirtual().start(() -> {
+            try {
+                emitter.send(SseEmitter.event().name("delta").data(Map.of("text", answer)));
+                emitter.send(SseEmitter.event().name("done").data(Map.of("messageId", messageId)));
+                emitter.complete();
+            } catch (Exception failure) {
+                emitter.completeWithError(failure);
+            }
+        });
+        return emitter;
     }
 
     /** FR-018: 응답 생성·음성 출력 중단. */
     @PostMapping("/{conversationId}/messages/{messageId}/stop")
-    public ResponseEntity<?> stop(@PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
-        return null;
+    public ResponseEntity<Void> stop(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
+        String email = members.email(authorization);
+        conversations.assistantText(email, conversationId, messageId);
+        audio.stop(email, conversationId, messageId);
+        return ResponseEntity.noContent().build();
     }
 
     /** FR-026: 자신의 원문 발언 정정. */
     @PatchMapping("/{conversationId}/messages/{messageId}")
-    public ResponseEntity<?> correct(@PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId, @RequestBody MessageRequest request) {
-        return null;
+    public ResponseEntity<?> correct(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId,
+            @Valid @RequestBody MessageRequest request) {
+        return ResponseEntity.ok(QueryResponse.Detail.from(
+                conversations.correctMessage(members.email(authorization), conversationId, messageId, request.getContent())));
+    }
+
+    // 저장된 본인 발언으로 AI 답변을 재생성하고 갱신된 대화를 반환한다.
+    @PostMapping("/{conversationId}/messages/{messageId}/regenerate")
+    public ResponseEntity<?> regenerate(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
+        return ResponseEntity.ok(QueryResponse.Detail.from(
+                conversations.regenerateMessage(members.email(authorization), conversationId, messageId)));
     }
 
     /** FR-027; NFR-013: 메시지 논리 비활성화. */
     @DeleteMapping("/{conversationId}/messages/{messageId}")
-    public ResponseEntity<?> deleteMessage(@PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
-        return null;
-    }
-
-    /** FR-029: 세션 요약. */
-    @GetMapping("/{conversationId}/summary")
-    public ResponseEntity<?> summary(@PathVariable("conversationId") Long conversationId) {
-        return null;
+    public ResponseEntity<Map<String, Boolean>> deleteMessage(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
+        boolean deleted = conversations.deactivateMessage(members.email(authorization), conversationId, messageId);
+        return ResponseEntity.ok(Map.of("conversationDeleted", deleted));
     }
 
     /** FR-010,012,020: 사용자 음성 인식 요청. */
     @PostMapping(value = "/{conversationId}/speech-recognitions", consumes = "multipart/form-data")
-    public ResponseEntity<?> recognize(@PathVariable("conversationId") Long conversationId, @RequestParam("file") MultipartFile file) {
-        return null;
+    public ResponseEntity<Map<String, String>> recognize(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId, @RequestParam("file") MultipartFile file) {
+        conversations.requireConversation(members.email(authorization), conversationId);
+        return ResponseEntity.ok(Map.of("text", audio.recognize(file)));
     }
 
     /** FR-011: 사용자 대화 AI 응답 음성 조회. */
-    @GetMapping("/{conversationId}/messages/{messageId}/audio")
-    public ResponseEntity<?> audio(@PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
-        return null;
+    @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = "audio/wav")
+    public ResponseEntity<byte[]> audio(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
+        String email = members.email(authorization);
+        String answer = conversations.assistantText(email, conversationId, messageId);
+        byte[] wav = audio.audio(email, conversationId, messageId, answer);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
+                .header("Cache-Control", "private, no-store").body(wav);
     }
 
     /** FR-017: 대화 주제 추천. */
     @GetMapping("/topics")
-    public ResponseEntity<?> topics() {
-        return null;
+    public ResponseEntity<List<String>> topics(
+            @RequestHeader(value = "Authorization", required = false) String authorization) {
+        return ResponseEntity.ok(conversations.conversationStarters(members.email(authorization)));
     }
 }

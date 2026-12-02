@@ -94,6 +94,48 @@ public class ContextService {
     refresh(session);
   }
 
+  // 수정 대상과 이후 대화를 제외한 직전 문맥만 준비한다.
+  public Map<String, Object> prepareBefore(Long session, Long messageId) {
+    refresh(session);
+    List<Map<String, Object>> pairs = messageDao.selectAllSessionPairs(session);
+    int end = -1;
+    for (int i = 0; i < pairs.size(); i++) {
+      if (messageId.equals(((Number) pairs.get(i).get("id")).longValue())) { end = i; break; }
+    }
+    if (end < 0) throw new ApiException(404, "메시지를 찾을 수 없습니다.");
+    int start = Math.max(0, end - 20);
+    Map<String, Object> input = JsonUtils.object();
+    List<Object> summaries = JsonUtils.childList(input, "summaries");
+    for (Map<String, Object> row : contextDao.selectAllContextSummaries(session)) {
+      long firstId = ((Number) row.get("start_message_id")).longValue();
+      long lastId = ((Number) row.get("end_message_id")).longValue();
+      if (firstId <= messageId && messageId <= lastId)
+        throw ApiException.conflict("이미 요약된 발언은 정정할 수 없습니다.");
+      if (start > 0 && lastId < ((Number) pairs.get(start).get("id")).longValue())
+        summaries.add(Map.of("summary", row.get("content")));
+    }
+    List<Object> recent = JsonUtils.childList(input, "recent");
+    for (int i = start; i < end; i++) {
+      Map<String, Object> pair = pairs.get(i);
+      recent.add(Map.of("role", "user", "content", pair.get("user_text")));
+      recent.add(Map.of("role", "assistant", "content", pair.get("assistant_text")));
+    }
+    return input;
+  }
+
+  public void correctMessage(Long messageId, String content, String assistant) {
+    contextDao.updateOwnerMessageContext(messageId, content, assistant);
+  }
+
+  public void deactivateMessage(Long messageId) {
+    contextDao.deactivateMessageContext(messageId);
+  }
+
+  // 대화방 삭제 시 저장된 모든 문맥을 비활성화한다.
+  public void deactivateSession(Long sessionId) {
+    contextDao.deactivateSessionContext(sessionId);
+  }
+
   private void refresh(Long session) {
     List<Map<String, Object>> pairs = messageDao.selectAllSessionPairs(session);
     int count = pairs.size(), blocks = Math.max(0, (count - 20) / 20);

@@ -1,5 +1,7 @@
 package com.example.everme.service;
 
+import org.springframework.dao.DuplicateKeyException;
+
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
@@ -56,6 +58,18 @@ public class MemberDataService {
       throw new ApiException(404, "회원을 찾을 수 없습니다.");
     }
     return row;
+  }
+
+  // 계정 설정에서 선택한 AI 응답 스타일을 조회한다.
+  public String personalityPrompt(String email) {
+    Map<String, Object> settings = memberDao.selectSettings(email);
+    return settings == null ? null : (String) settings.get("personalityPrompt");
+  }
+
+  // 음성 응답에 사용할 회원의 음성 코드를 조회한다.
+  public String voiceCode(String email) {
+    Map<String, Object> settings = memberDao.selectSettings(email);
+    return settings == null ? "marin" : (String) settings.getOrDefault("voice", "marin");
   }
 
   // 후속 저장이 사용할 사용자 행 잠금을 획득한다.
@@ -135,7 +149,7 @@ public class MemberDataService {
             profiles.initialize(domain, email);
           }
         });
-    } catch (org.springframework.dao.DuplicateKeyException duplicate) {
+    } catch (DuplicateKeyException duplicate) {
       throw ApiException.conflict("이미 등록된 회원 이메일입니다.");
     }
     Map<String, Object> r = new LinkedHashMap<>();

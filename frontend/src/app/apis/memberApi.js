@@ -48,6 +48,16 @@ export function updateMemberProfile(profile) {
     return api.patch("/api/me", profile);
 }
 
+export function uploadMemberProfileImage(file) {
+    const form = new FormData();
+    form.append("file", file);
+    return api.post("/api/me/profile-image", form);
+}
+
+export function getMemberProfileImage() {
+    return api.get("/api/me/profile-image", { responseType: "blob" });
+}
+
 export function withdrawMember() {
     return api.delete("/api/me");
 }
@@ -56,11 +66,21 @@ export function memberLogin(loginForm){
     return api.post("/api/member/login", loginForm);
 }
 
+export const confirmMemberLogin = (challenge, code) => api.post("/api/member/login/confirm", { challenge, code });
+export const getLoginSessions = () => api.get("/api/me/login-sessions");
+export const revokeLoginSession = (id) => api.delete(`/api/me/login-sessions/${encodeURIComponent(id)}`);
+export const revokeAllLoginSessions = () => api.delete("/api/me/login-sessions");
+export const revokeCurrentLoginSession = (token) => api.delete("/api/me/login-sessions/current",
+    { headers: { Authorization: `Bearer ${token}` } });
+export const getTwoFactor = () => api.get("/api/me/two-factor");
+export const updateTwoFactor = (enabled) => api.patch("/api/me/two-factor", { enabled });
+
 export const getGoogleConnection = () => api.get("/api/member/oauth/google/connection");
 export const startGoogleConnection = () => api.post("/api/member/oauth/google/connection/start", {}, { withCredentials: true });
 export const disconnectGoogle = (password) => api.post("/api/member/oauth/google/connection/delete", { password });
 
 export const getConversationSettings = () => api.get("/api/me/conversation-settings");
+export const getMyDataExport = () => api.get("/api/me/data-export", { responseType: "blob", timeout: 120000 });
 export const updateConversationSettings = (settings) => api.patch("/api/me/conversation-settings", settings);
 
 export function getMyMember(jwt) {

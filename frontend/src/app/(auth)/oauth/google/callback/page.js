@@ -14,8 +14,12 @@ const GoogleCallbackPage = () => {
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    googleOAuthResult().then(({ data }) => {
-      if (data.status === "login" && data.token) { login(data.token); router.replace("/owner/chat"); }
+    googleOAuthResult().then(async ({ data }) => {
+      if (data.status === "login" && data.token) { await login(data.token); router.replace("/owner/chat"); }
+      else if (data.status === "twoFactor" && data.challenge) {
+        sessionStorage.setItem("loginChallenge", data.challenge);
+        router.replace("/");
+      }
       else if (data.status === "signup") router.replace("/oauth/google/signup");
       else if (data.status === "withdrawn") setError("탈퇴된 계정입니다. 로그인 화면에서 계정을 복구해 주세요.");
       else if (data.status === "existing") setError("같은 이메일의 계정이 이미 있습니다. 기존 방식으로 로그인해 주세요.");

@@ -32,4 +32,8 @@ public interface MemoryDao {
 
   // 소유자의 장기기억 전체를 생성 시각과 ID 순으로 조회한다.
   List<Map<String, Object>> selectAllMemories(@Param("ownerEmail") String ownerEmail);
+
+  List<Map<String, Object>> selectExportMemories(@Param("ownerEmail") String ownerEmail);
+
+  List<String> selectActiveArchivedMessageIds(@Param("ownerEmail") String ownerEmail);
 }

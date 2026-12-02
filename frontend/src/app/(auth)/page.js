@@ -1,12 +1,12 @@
 "use client";
 
-import { useContext, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Button from "@/components/Button";
 import Field from "@/components/Field";
 import { AuthContext } from "@/app/context/AuthContext";
-import { memberLogin, startGoogleLogin } from "@/app/apis/memberApi";
+import { confirmMemberLogin, memberLogin, startGoogleLogin } from "@/app/apis/memberApi";
 const LoginPage = () => {
   const { login } = useContext(AuthContext);
 
@@ -15,6 +15,12 @@ const LoginPage = () => {
   const [submitted, setSubmitted] = useState(false);
   const [loginError, setLoginError] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [challenge, setChallenge] = useState("");
+  const [code, setCode] = useState("");
+  useEffect(() => {
+    const saved = sessionStorage.getItem("loginChallenge");
+    if (saved) Promise.resolve().then(() => setChallenge(saved));
+  }, []);
   const fieldsRef = useRef(null);
   const router = useRouter();
 
@@ -53,12 +59,18 @@ const LoginPage = () => {
     try {
       const email = loginForm.email.trim();
       const response = await memberLogin({ ...loginForm, email });
+      if (response.data?.status === "twoFactor" && response.data.challenge) {
+        sessionStorage.setItem("loginChallenge", response.data.challenge);
+        setChallenge(response.data.challenge);
+        setLoginForm((current) => ({ ...current, password: "" }));
+        return;
+      }
       const token = response.data?.token;
       if (typeof token !== "string" || !token) {
         setLoginError("로그인 응답을 확인할 수 없습니다. 다시 시도해 주세요.");
         return;
       }
-      login(token);
+      await login(token);
       router.push("/owner/chat");
     } catch (error) {
       if (error.response?.status === 403 && error.response?.data?.code === "ACCOUNT_WITHDRAWN") {
@@ -70,11 +82,34 @@ const LoginPage = () => {
       setIsLoggingIn(false);
     }
   };
+  const confirmCode = async (event) => {
+    event.preventDefault();
+    if (isLoggingIn) return;
+    setIsLoggingIn(true); setLoginError("");
+    try {
+      const { data } = await confirmMemberLogin(challenge, code);
+      sessionStorage.removeItem("loginChallenge");
+      await login(data.token);
+      router.push("/owner/chat");
+    } catch {
+      setLoginError("인증번호가 올바르지 않거나 만료되었습니다. 다시 확인해 주세요.");
+    } finally { setIsLoggingIn(false); }
+  };
   return (
     <>
       <h2>서비스 소개 및 로그인</h2>
       <p className="ui-muted text-muted">나의 이야기를 이어가 볼까요?</p>
-      <form ref={fieldsRef} onSubmit={handleLogin} noValidate className="mt-11 [&_>_.ui-button]:flex [&_>_.ui-button]:w-full [&_>_.ui-button]:m-[10px_0] [&_.ui-field]:m-[0_0_26px]">
+      {challenge && <form onSubmit={confirmCode} className="mt-11 space-y-5">
+        <p>이메일로 보낸 6자리 로그인 인증번호를 입력해 주세요.</p>
+        <Field label="인증번호" name="code" value={code} onChange={(event) => setCode(event.target.value)}
+          inputMode="numeric" autoComplete="one-time-code" maxLength={6} required />
+        {loginError && <p role="alert" className="text-sm text-red-600">{loginError}</p>}
+        <Button type="submit" disabled={isLoggingIn || !/^[0-9]{6}$/.test(code)}>인증하고 로그인</Button>
+        <button type="button" className="text-sm text-green underline" onClick={() => {
+          sessionStorage.removeItem("loginChallenge"); setChallenge(""); setCode(""); setLoginError("");
+        }}>처음부터 다시 로그인</button>
+      </form>}
+      {!challenge && <form ref={fieldsRef} onSubmit={handleLogin} noValidate className="mt-11 [&_>_.ui-button]:flex [&_>_.ui-button]:w-full [&_>_.ui-button]:m-[10px_0] [&_.ui-field]:m-[0_0_26px]">
         <Field
           label="이메일"
           placeholder="이메일 주소를 입력해 주세요"
@@ -112,9 +147,6 @@ const LoginPage = () => {
         >
           또는 소셜 계정으로 시작하기
         </div>
-        <Button variant="secondary" href="/owner/chat">
-          카카오로 계속하기
-        </Button>
         <Button variant="secondary" onClick={startGoogleLogin}>
           Google로 계속하기
         </Button>
@@ -124,7 +156,7 @@ const LoginPage = () => {
         >
           처음이신가요? 회원가입
         </Link>
-      </form>
+      </form>}
     </>
   );
 };

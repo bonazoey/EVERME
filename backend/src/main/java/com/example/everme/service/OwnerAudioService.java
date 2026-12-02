@@ -1,0 +1,257 @@
+package com.example.everme.service;
+
+import java.util.concurrent.CompletionStage;
+
+import com.example.everme.exception.ApiException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Service;
+import org.springframework.web.multipart.MultipartFile;
+
+// 사용자 음성을 문자로 옮기고 저장된 AI 답변을 선택한 목소리로 읽는다.
+@Service
+@Profile("!clone-lab")
+public class OwnerAudioService {
+  private static final List<String> VOICES = List.of("alloy", "ash", "ballad", "coral", "echo",
+      "sage", "shimmer", "verse", "marin", "cedar");
+  private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+  private final ObjectMapper json;
+  private final MemberDataService members;
+  private final String apiBase;
+  private final String apiKey;
+  private final String realtimeModel;
+  private final String transcriptionModel;
+  private final ConcurrentHashMap<AudioKey, AudioJob> active = new ConcurrentHashMap<>();
+
+  private record AudioKey(String email, Long conversationId, Long messageId) {}
+
+  private static class AudioJob {
+    private final AtomicBoolean cancelled = new AtomicBoolean();
+    private final AtomicReference<WebSocket> socket = new AtomicReference<>();
+    private final CompletableFuture<byte[]> completed = new CompletableFuture<>();
+
+    void cancel() {
+      cancelled.set(true);
+      WebSocket connection = socket.get();
+      if (connection != null) connection.abort();
+      completed.completeExceptionally(new IllegalStateException("음성 생성이 중단됐습니다."));
+    }
+  }
+
+  public OwnerAudioService(ObjectMapper json, MemberDataService members,
+      @Value("${ai.api-base}") String apiBase,
+      @Value("${spring.ai.openai.api-key}") String apiKey,
+      @Value("${ai.realtime-model}") String realtimeModel,
+      @Value("${ai.transcription-model}") String transcriptionModel) {
+    this.json = json;
+    this.members = members;
+    this.apiBase = apiBase.replaceAll("/+$", "");
+    this.apiKey = apiKey;
+    this.realtimeModel = realtimeModel;
+    this.transcriptionModel = transcriptionModel;
+  }
+
+  // 업로드한 음성을 전사한다. 전사 결과를 대화 메시지로 저장하지는 않는다.
+  public String recognize(MultipartFile file) {
+    if (file == null || file.isEmpty() || file.getSize() > 10_000_000) {
+      throw ApiException.bad("10MB 이하의 음성 파일을 올려 주세요.");
+    }
+    String type = file.getContentType();
+    String format = type == null ? "" : type.split(";", 2)[0].strip();
+    String extension = switch (format) {
+      case "audio/webm", "video/webm" -> "webm";
+      case "audio/wav", "audio/x-wav", "audio/wave" -> "wav";
+      case "audio/mpeg", "audio/mp3" -> "mp3";
+      case "audio/mp4" -> "mp4";
+      case "audio/x-m4a" -> "m4a";
+      case "audio/ogg" -> "ogg";
+      case "audio/flac" -> "flac";
+      default -> "";
+    };
+    if (extension.isEmpty()) {
+      throw ApiException.bad("지원하는 음성 파일을 올려 주세요.");
+    }
+    String boundary = "everme-" + UUID.randomUUID();
+    try {
+      byte[] prefix = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n"
+          + transcriptionModel + "\r\n--" + boundary
+          + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"recording." + extension + "\"\r\n"
+          + "Content-Type: " + format + "\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+      byte[] suffix = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
+      HttpRequest request = HttpRequest.newBuilder(URI.create(apiBase + "/audio/transcriptions"))
+          .timeout(Duration.ofSeconds(90)).header("Authorization", "Bearer " + apiKey)
+          .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+          .POST(HttpRequest.BodyPublishers.ofByteArrays(List.of(prefix, file.getBytes(), suffix))).build();
+      HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+      if (response.statusCode() != 200) throw ApiException.invalid("음성을 인식하지 못했습니다.");
+      String text = json.readTree(response.body()).path("text").asText().strip();
+      if (text.isEmpty()) throw ApiException.invalid("음성에서 말을 찾지 못했습니다.");
+      return text;
+    } catch (IOException failure) {
+      throw ApiException.invalid("음성 인식 요청을 처리하지 못했습니다.");
+    } catch (InterruptedException failure) {
+      Thread.currentThread().interrupt();
+      throw ApiException.invalid("음성 인식이 중단됐습니다.");
+    }
+  }
+
+  // Realtime 모델의 PCM 조각을 WAV로 묶어 반환한다.
+  public byte[] audio(String email, Long conversationId, Long messageId, String answer) {
+    if (answer.length() > 4096) throw ApiException.bad("음성으로 읽을 답변이 너무 깁니다.");
+    AudioKey key = new AudioKey(email, conversationId, messageId);
+    AudioJob job = new AudioJob();
+    if (active.putIfAbsent(key, job) != null) throw ApiException.conflict("이미 음성을 생성 중입니다.");
+    try {
+      String voice = members.voiceCode(email);
+      if (voice == null || !VOICES.contains(voice)) voice = "marin";
+      URI endpoint = URI.create(apiBase.replaceFirst("^http", "ws") + "/realtime?model=" + realtimeModel);
+      String selectedVoice = voice;
+      http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10))
+          .header("Authorization", "Bearer " + apiKey)
+          .buildAsync(endpoint, new AudioListener(job, answer, selectedVoice)).whenComplete((socket, failure) -> {
+            if (failure != null) job.completed.completeExceptionally(failure);
+            else {
+              job.socket.set(socket);
+              if (job.cancelled.get()) socket.abort();
+            }
+          });
+      return job.completed.get(90, TimeUnit.SECONDS);
+    } catch (InterruptedException failure) {
+      Thread.currentThread().interrupt();
+      job.cancel();
+      throw ApiException.invalid("음성 생성이 중단됐습니다.");
+    } catch (CancellationException failure) {
+      throw ApiException.conflict("음성 생성이 중단됐습니다.");
+    } catch (ExecutionException | TimeoutException failure) {
+      job.cancel();
+      if (job.cancelled.get() && failure instanceof ExecutionException
+          && failure.getCause() instanceof IllegalStateException
+          && "음성 생성이 중단됐습니다.".equals(failure.getCause().getMessage())) {
+        throw ApiException.conflict("음성 생성이 중단됐습니다.");
+      }
+      throw ApiException.invalid("AI 응답 음성을 만들지 못했습니다.");
+    } finally {
+      active.remove(key, job);
+      WebSocket socket = job.socket.get();
+      if (socket != null && !job.cancelled.get()) socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
+    }
+  }
+
+  // 진행 중인 음성 생성만 중단한다. 이미 내려간 오디오 재생은 클라이언트가 멈춰야 한다.
+  public boolean stop(String email, Long conversationId, Long messageId) {
+    AudioJob job = active.get(new AudioKey(email, conversationId, messageId));
+    if (job == null) return false;
+    job.cancel();
+    return true;
+  }
+
+  private class AudioListener implements WebSocket.Listener {
+    private final AudioJob job;
+    private final String answer;
+    private final String voice;
+    private final StringBuilder incoming = new StringBuilder();
+    private final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+
+    AudioListener(AudioJob job, String answer, String voice) {
+      this.job = job;
+      this.answer = answer;
+      this.voice = voice;
+    }
+
+    @Override
+    public void onOpen(WebSocket socket) {
+      socket.request(1);
+      try {
+        socket.sendText(json.writeValueAsString(Map.of("type", "session.update", "session",
+            Map.of("type", "realtime", "audio", Map.of("output", Map.of("voice", voice,
+                "format", Map.of("type", "audio/pcm", "rate", 24000)))))), true);
+      } catch (IOException failure) {
+        job.completed.completeExceptionally(failure);
+      }
+    }
+
+    @Override
+    public CompletionStage<?> onText(WebSocket socket, CharSequence data, boolean last) {
+      incoming.append(data);
+      if (last) {
+        try {
+          JsonNode event = json.readTree(incoming.toString());
+          String type = event.path("type").asText();
+          if ("session.updated".equals(type)) {
+            String instructions = "다음 문장을 내용 변경이나 추가 없이 한국어로 자연스럽게 읽으세요: " + answer;
+            socket.sendText(json.writeValueAsString(Map.of("type", "response.create", "response",
+                Map.of("output_modalities", List.of("audio"), "instructions", instructions,
+                    "input", List.of()))), true);
+          } else if ("response.output_audio.delta".equals(type)) {
+            pcm.writeBytes(Base64.getDecoder().decode(event.path("delta").asText()));
+            if (pcm.size() > 20_000_000) {
+              job.completed.completeExceptionally(new IllegalStateException("음성 응답이 너무 깁니다."));
+              socket.abort();
+            }
+          } else if ("response.done".equals(type)) {
+            if (!"completed".equals(event.path("response").path("status").asText()) || pcm.size() == 0) {
+              job.completed.completeExceptionally(new IllegalStateException("음성 응답이 완료되지 않았습니다."));
+            } else {
+              job.completed.complete(wav(pcm.toByteArray()));
+            }
+          } else if ("error".equals(type)) {
+            job.completed.completeExceptionally(new IllegalStateException("음성 API 오류"));
+          }
+        } catch (Exception failure) {
+          job.completed.completeExceptionally(failure);
+        } finally {
+          incoming.setLength(0);
+        }
+      }
+      socket.request(1);
+      return CompletableFuture.completedFuture(null);
+    }
+
+    @Override
+    public CompletionStage<?> onClose(WebSocket socket, int status, String reason) {
+      job.completed.completeExceptionally(new IllegalStateException("음성 연결이 종료됐습니다."));
+      return CompletableFuture.completedFuture(null);
+    }
+
+    @Override
+    public void onError(WebSocket socket, Throwable failure) {
+      job.completed.completeExceptionally(failure);
+    }
+  }
+
+  private byte[] wav(byte[] pcm) {
+    ByteBuffer header = ByteBuffer.allocate(44 + pcm.length).order(ByteOrder.LITTLE_ENDIAN);
+    header.put("RIFF".getBytes(StandardCharsets.US_ASCII));
+    header.putInt(36 + pcm.length);
+    header.put("WAVEfmt ".getBytes(StandardCharsets.US_ASCII));
+    header.putInt(16).putShort((short) 1).putShort((short) 1);
+    header.putInt(24000).putInt(48000).putShort((short) 2).putShort((short) 16);
+    header.put("data".getBytes(StandardCharsets.US_ASCII)).putInt(pcm.length).put(pcm);
+    return header.array();
+  }
+}

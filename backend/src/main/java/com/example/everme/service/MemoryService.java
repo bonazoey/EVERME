@@ -93,15 +93,39 @@ public class MemoryService {
             .build());
   }
 
-  // 선택한 소유자의 장기기억 중 정보이용자 접근 등급 이하로 분류된 것만 벡터 검색한다.
+  // 선택한 소유자의 장기기억만 벡터 검색한다.
   public List<Document> memories(String owner, String question, int maxAccessLevel) {
+    List<Object> activeIds = new java.util.ArrayList<>();
+    for (String id : memoryDao.selectActiveArchivedMessageIds(owner)) activeIds.add(id);
+    if (activeIds.isEmpty()) return List.of();
+    FilterExpressionBuilder builder = new FilterExpressionBuilder();
     return memory.similaritySearch(
         SearchRequest.builder()
             .query(question)
             .topK(8)
             .similarityThreshold(0.35)
-            .filterExpression(withAccessLevel(scope(owner, owner, "owner"), maxAccessLevel).build())
+            .filterExpression(withAccessLevel(builder.and(scope(owner, owner, "owner"), builder.in("message_id", activeIds)), maxAccessLevel).build())
             .build());
+  }
+
+  // 삭제되지 않은 본인 대화의 사용자 발언만 답변의 참고 자료로 제공한다.
+  public List<String> ownerRelated(String owner, Long currentSession, String question) {
+    List<Document> found = new java.util.ArrayList<>(context(owner, null, question));
+    List<Object> archivedIds = memoryDao.selectActiveArchivedMessageIds(owner).stream()
+        .map(id -> (Object) id).toList();
+    if (!archivedIds.isEmpty()) {
+      FilterExpressionBuilder builder = new FilterExpressionBuilder();
+      found.addAll(memory.similaritySearch(SearchRequest.builder().query(question).topK(8)
+          .similarityThreshold(0.35)
+          .filterExpression(builder.and(scope(owner, owner, "owner"),
+              builder.in("message_id", archivedIds)).build()).build()));
+    }
+    return found.stream()
+        .filter(doc -> currentSession == null || !currentSession.toString().equals(
+            String.valueOf(doc.getMetadata().get("session_id"))))
+        .map(doc -> doc.getMetadata().get("user_text"))
+        .filter(String.class::isInstance).map(String.class::cast)
+        .filter(text -> !text.isBlank()).distinct().limit(8).toList();
   }
 
   // L4 미만이면 access_level이 허용 등급 이하인 자료만 남긴다. 등급이 없는 자료는 조건을 만족하지 않아 제외된다.

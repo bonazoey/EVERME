@@ -1,5 +1,9 @@
 package com.example.everme.support;
 
+import com.example.everme.common.RunPolicy;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+
 import com.example.everme.service.MemberDataService;
 import com.example.everme.service.ProfileService;
 import com.example.everme.service.OwnerConversationService;
@@ -42,7 +46,7 @@ public class Pipeline {
     this.analysis = analysis;
   }
 
-  static final String MODE = com.example.everme.common.RunPolicy.PIPELINE_MODE;
+  static final String MODE = RunPolicy.PIPELINE_MODE;
 
 
   // DB에 저장된 최신 실행 상태를 조회한다.

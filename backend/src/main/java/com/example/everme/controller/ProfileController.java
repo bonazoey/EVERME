@@ -18,7 +18,7 @@ import com.example.everme.common.LogFormatter;
 import com.example.everme.entity.CloneAssessmentDomains;
 import com.example.everme.entity.CloneAssessments;
 import com.example.everme.service.JwtService;
-import com.example.everme.service.OwnerConversationService;
+import com.example.everme.service.OwnerDialogueService;
 import com.example.everme.service.ProfileService;
 
 import lombok.extern.slf4j.Slf4j;
@@ -33,15 +33,15 @@ public class ProfileController {
     private final JwtService jwtService;
     private final ProfileService profileService;
     private final ApiMemberContext members;
-    private final OwnerConversationService ownerConversationService;
+    private final OwnerDialogueService ownerDialogueService;
     private final LogFormatter logFormatter;
 
     // [V] 생성자
-    public ProfileController(JwtService jwtService, ProfileService profileService, ApiMemberContext members, OwnerConversationService ownerConversationService, LogFormatter logFormatter) {
+    public ProfileController(JwtService jwtService, ProfileService profileService, ApiMemberContext members, OwnerDialogueService ownerDialogueService, LogFormatter logFormatter) {
         this.jwtService = jwtService;
         this.profileService = profileService;
         this.members = members;
-        this.ownerConversationService = ownerConversationService;
+        this.ownerDialogueService = ownerDialogueService;
         this.logFormatter = logFormatter;
     }
 
@@ -49,7 +49,7 @@ public class ProfileController {
     @PostMapping(value = "/refresh", produces = "application/json")
     public ResponseEntity<Map<String, Object>> refresh(@RequestHeader(value = "Authorization") String auth) {
         String email = members.email(auth);
-        return ResponseEntity.ok(ownerConversationService.refreshPending(email));
+        return ResponseEntity.ok(ownerDialogueService.refreshPending(email));
     }
 
     // [V] 수집된 대시보드 현황을 가져온다.

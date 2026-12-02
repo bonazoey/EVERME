@@ -29,6 +29,14 @@ public interface SessionDao {
   // 세션의 대화 주제를 갱신한다.
   void updateSessionTopic(@Param("sessionId") Long sessionId, @Param("topic") String topic);
 
+  // 본인 소유의 대화 세션 제목만 변경한다.
+  int updateOwnerSessionTopic(@Param("ownerEmail") String ownerEmail, @Param("sessionId") Long sessionId, @Param("topic") String topic);
+
+  // 논리 삭제: 본인 소유 대화 세션의 삭제 시각을 기록한다.
+  int deactivateOwnerSession(@Param("ownerEmail") String ownerEmail, @Param("sessionId") Long sessionId);
+
+  int deactivateEmptyOwnerSession(@Param("ownerEmail") String ownerEmail, @Param("sessionId") Long sessionId);
+
   // ------------------------------------------------------------------------------------------------------------------
   // select
   // ------------------------------------------------------------------------------------------------------------------

@@ -75,7 +75,7 @@ export default function GoogleSignupPage() {
     setBusy(true); setError("");
     try {
       const { data } = await googleSignup(form);
-      login(data.token); router.replace("/owner/chat");
+      await login(data.token); router.replace("/owner/chat");
     } catch (err) {
       setError(err.response?.status === 409 ? "이미 가입된 계정입니다. 기존 방식으로 로그인해 주세요." : err.response?.status === 401 ? "Google 인증이 만료되었습니다. 다시 로그인해 주세요." : "가입을 완료하지 못했습니다. 입력 정보를 확인해 주세요.");
     } finally { setBusy(false); }

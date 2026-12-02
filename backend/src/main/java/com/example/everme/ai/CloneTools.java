@@ -1,5 +1,7 @@
 package com.example.everme.ai;
 
+import org.springframework.stereotype.Component;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,7 +24,7 @@ import com.example.everme.support.Validation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 서버가 선택한 소유자 범위를 도구에 고정하고 일반 기억·프로필 서비스를 호출한다.
-@org.springframework.stereotype.Component
+@Component
 public class CloneTools {
   // 필드
   // 도구 스키마·인자·결과는 단순 JSON이라 Spring 설정 없이 고정 ObjectMapper로 변환한다.

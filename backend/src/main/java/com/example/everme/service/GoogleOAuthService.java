@@ -21,18 +21,18 @@ import org.springframework.web.util.UriComponentsBuilder;
 public class GoogleOAuthService {
     public record Identity(String subject, String email, String name) {}
     private final WebClient webClient;
-    private final MemberDao members;
-    private final SocialAccountDao accounts;
+    private final MemberDao memberDao;
+    private final SocialAccountDao socialAccountDao;
     private final MemberService memberService;
     private final String clientId;
     private final String clientSecret;
     private final String redirectUri;
 
-    public GoogleOAuthService(WebClient.Builder builder, MemberDao members, SocialAccountDao accounts, MemberService memberService,
+    public GoogleOAuthService(WebClient.Builder builder, MemberDao memberDao, SocialAccountDao socialAccountDao, MemberService memberService,
             @Value("${google.client-id:}") String clientId,
             @Value("${google.client-secret:}") String clientSecret,
             @Value("${google.redirect-uri}") String redirectUri) {
-        this.webClient = builder.build(); this.members = members; this.accounts = accounts;
+        this.webClient = builder.build(); this.memberDao = memberDao; this.socialAccountDao = socialAccountDao;
         this.memberService = memberService; this.clientId = clientId; this.clientSecret = clientSecret; this.redirectUri = redirectUri;
     }
 
@@ -62,24 +62,24 @@ public class GoogleOAuthService {
     }
 
     public Member linkedMember(Identity identity) {
-        String email = accounts.findMemberEmail("google", identity.subject());
-        return email == null ? null : members.selectForLogin(email);
+        String email = socialAccountDao.findMemberEmail("google", identity.subject());
+        return email == null ? null : memberDao.selectForLogin(email);
     }
 
     public boolean emailExists(Identity identity) {
-        return members.selectForLogin(identity.email()) != null;
+        return memberDao.selectForLogin(identity.email()) != null;
     }
 
-    public boolean isConnected(String email) { return accounts.findSubject("google", email) != null; }
+    public boolean isConnected(String email) { return socialAccountDao.findSubject("google", email) != null; }
     public void link(String email, Identity identity) {
-        if (isConnected(email) || accounts.findMemberEmail("google", identity.subject()) != null) throw new DuplicateKeyException("Already linked");
-        accounts.insert("google", identity.subject(), email);
+        if (isConnected(email) || socialAccountDao.findMemberEmail("google", identity.subject()) != null) throw new DuplicateKeyException("Already linked");
+        socialAccountDao.insert("google", identity.subject(), email);
     }
-    public void unlink(String email) { accounts.delete("google", email); }
+    public void unlink(String email) { socialAccountDao.delete("google", email); }
 
     @Transactional
     public Member signup(Identity identity, GoogleSignupRequest request) {
-        if (accounts.findMemberEmail("google", identity.subject()) != null || emailExists(identity)) {
+        if (socialAccountDao.findMemberEmail("google", identity.subject()) != null || emailExists(identity)) {
             throw new DuplicateKeyException("Account already exists");
         }
         Member member = new Member();
@@ -88,7 +88,7 @@ public class GoogleOAuthService {
         // A random secret prevents password login until the member explicitly sets a password.
         member.setPassword(UUID.randomUUID().toString() + "A1");
         memberService.signup(member);
-        accounts.insert("google", identity.subject(), identity.email());
+        socialAccountDao.insert("google", identity.subject(), identity.email());
         return member;
     }
 }

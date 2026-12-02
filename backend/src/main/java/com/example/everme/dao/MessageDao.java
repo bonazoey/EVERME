@@ -28,12 +28,21 @@ public interface MessageDao {
   // 지정한 대화 원문 한 건의 처리 상태를 변경한다.
   void updateMessageStatus(@Param("id") Long id, @Param("status") String status);
 
+  // 분석되지 않은 원문과 재생성 답변을 이전 값 확인 후 함께 갱신한다.
+  int updateOwnerMessageReply(@Param("ownerEmail") String ownerEmail, @Param("sessionId") Long sessionId, @Param("id") Long id, @Param("userText") String userText, @Param("assistantText") String assistantText, @Param("previousUserText") String previousUserText, @Param("previousAssistantText") String previousAssistantText, @Param("metadata") String metadata, @Param("embedding") String embedding);
+
+  int deactivateOwnerMessage(@Param("ownerEmail") String ownerEmail,
+      @Param("sessionId") Long sessionId, @Param("id") Long id);
+
   // ------------------------------------------------------------------------------------------------------------------
   // select
   // ------------------------------------------------------------------------------------------------------------------
 
   // 로그인 회원의 사용자 대화에서 공백이 아닌 사용자 메시지 수를 조회한다.
   long selectUserMessageCount(@Param("ownerEmail") String ownerEmail);
+
+  Map<String, Object> selectOwnerMessage(@Param("ownerEmail") String ownerEmail,
+      @Param("sessionId") Long sessionId, @Param("id") Long id);
 
   // ------------------------------------------------------------------------------------------------------------------
   // selectAll

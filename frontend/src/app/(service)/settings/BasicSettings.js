@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useContext, useRef, useState } from "react";
-import { updateMemberProfile } from "@/app/apis/memberApi";
+import { useContext, useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import { getMemberProfileImage, updateMemberProfile, uploadMemberProfileImage } from "@/app/apis/memberApi";
 import { AuthContext } from "@/app/context/AuthContext";
 import Card from "@/components/Card";
 import Button from "@/components/Button";
@@ -16,6 +17,38 @@ const ProfileForm = ({ user, setUser, onSaved, onChange }) => {
   const previousPhoneRef = useRef(form.phone);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [imageUrl, setImageUrl] = useState("");
+  const { profileImageVersion, refreshProfileImage } = useContext(AuthContext);
+  const [imageBusy, setImageBusy] = useState(false);
+  useEffect(() => {
+    if (!user.profileImageUrl) return;
+    let cancelled = false;
+    let objectUrl = "";
+    getMemberProfileImage().then(({ data }) => {
+      if (cancelled) return;
+      objectUrl = URL.createObjectURL(data);
+      setImageUrl(objectUrl);
+    }).catch(() => {});
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [user.profileImageUrl, profileImageVersion]);
+  const uploadImage = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!["image/png", "image/jpeg"].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      setMessage("2MB 이하의 PNG 또는 JPEG 이미지를 선택해 주세요.");
+      return;
+    }
+    setImageBusy(true); setMessage("");
+    try {
+      await uploadMemberProfileImage(file);
+      setUser((current) => ({ ...current, profileImageUrl: "/api/me/profile-image" }));
+      refreshProfileImage();
+      onSaved();
+    } catch {
+      setMessage("프로필 이미지를 저장하지 못했습니다. 다시 시도해 주세요.");
+    } finally { setImageBusy(false); }
+  };
   const change = (event) => {
     setForm(current => ({ ...current, [event.target.name]: event.target.value }));
     setMessage("");
@@ -45,6 +78,14 @@ const ProfileForm = ({ user, setUser, onSaved, onChange }) => {
     } finally { setBusy(false); }
   };
   return <div>
+    <div className="mb-6 flex items-center gap-4">
+      {imageUrl ? <Image src={imageUrl} alt="프로필 이미지" width={64} height={64} unoptimized className="size-16 rounded-full object-cover" />
+        : <span aria-hidden="true" className="flex size-16 items-center justify-center rounded-full bg-green-light text-green">{user.name?.[0] ?? "?"}</span>}
+      <label className="cursor-pointer text-sm font-medium text-green underline underline-offset-4">
+        {imageBusy ? "업로드 중…" : "프로필 이미지 변경"}
+        <input type="file" accept="image/png,image/jpeg" onChange={uploadImage} disabled={imageBusy} className="sr-only" />
+      </label>
+    </div>
     <Field label="이름" name="name" value={form.name} onChange={change} maxLength={100} required />
     <Field label="이메일" type="email" value={user.email ?? ""} disabled className="disabled:cursor-not-allowed disabled:bg-surface disabled:text-muted" />
     <div className="grid grid-cols-2 gap-x-6 [@media(max-width:_760px)]:grid-cols-1">

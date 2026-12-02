@@ -7,6 +7,7 @@ import lombok.AllArgsConstructor;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * 서비스가 의존하는 LLM 기능 인터페이스. 구현은 OpenAiClient, 테스트는 가짜 구현을 쓴다.
@@ -68,6 +69,11 @@ public interface Ai {
 
   Result structured(
       String stage, String instructions, Map<String, Object> input, Map<String, Object> schema);
+
+  default Result streamStructured(String stage, String instructions, Map<String, Object> input,
+      Map<String, Object> schema, Consumer<String> onChunk) {
+    throw new UnsupportedOperationException("Streaming is unavailable");
+  }
 
   Map<String, Object> respond(
       String instructions,

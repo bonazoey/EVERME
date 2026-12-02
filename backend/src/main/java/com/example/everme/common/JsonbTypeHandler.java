@@ -1,5 +1,7 @@
 package com.example.everme.common;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.sql.CallableStatement;
 import java.sql.PreparedStatement;
@@ -30,7 +32,7 @@ public class JsonbTypeHandler extends BaseTypeHandler<Object> {
     validate(value);
     try {
       statement.setObject(index, JSON.writeValueAsString(value), Types.OTHER);
-    } catch (com.fasterxml.jackson.core.JsonProcessingException failure) {
+    } catch (JsonProcessingException failure) {
       throw new SQLException("JSONB 값을 저장할 수 없습니다.", failure);
     }
   }
@@ -47,7 +49,7 @@ public class JsonbTypeHandler extends BaseTypeHandler<Object> {
       Object result = JSON.readValue(value, type);
       validate(result);
       return result;
-    } catch (com.fasterxml.jackson.core.JsonProcessingException failure) {
+    } catch (JsonProcessingException failure) {
       throw new SQLException("JSONB 형식이 올바르지 않습니다.", failure);
     }
   }

@@ -1,5 +1,7 @@
 package com.example.everme.ai;
 
+import com.fasterxml.jackson.core.JsonParser;
+
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -8,6 +10,7 @@ import java.util.List;
 import java.util.Map.Entry;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor;
@@ -201,7 +204,7 @@ public class OpenAiClient implements Ai {
         throw ApiException.invalid("모델 응답이 완료되지 않았습니다.");
       }
       Object parsed = json.readerFor(Object.class)
-          .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+          .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
           .readValue(response.getResult().getOutput().getText());
       if (!JsonUtils.isMap(parsed)) {
         throw ApiException.invalid("모델 JSON 결과가 없습니다.");
@@ -218,6 +221,66 @@ public class OpenAiClient implements Ai {
           usage.getCompletionTokens(),
           (System.nanoTime() - start) / 1_000_000,
           cached,
+          transport.retries());
+    } catch (ApiException failure) {
+      throw failure;
+    } catch (Exception failure) {
+      throw providerFailure(failure);
+    } finally {
+      transport.end();
+    }
+  }
+
+  @Override
+  public Result streamStructured(String stage, String instructions, Map<String, Object> input,
+      Map<String, Object> schema, Consumer<String> onChunk) {
+    transport.begin();
+    long start = System.nanoTime();
+    try {
+      String variable = JsonUtils.write(json, input);
+      String effort = efforts.getOrDefault(stage, "");
+      ResponseFormat format = ResponseFormat.builder()
+          .type(ResponseFormat.Type.JSON_SCHEMA)
+          .jsonSchema(ResponseFormat.JsonSchema.builder().name("clone_lab").strict(true)
+              .schema(JsonUtils.write(json, schema)).build())
+          .build();
+      OpenAiChatOptions options = OpenAiChatOptions.builder().model(models.get(stage)).store(false)
+          .responseFormat(format).reasoningEffort(effort.isBlank() ? null : effort).build();
+      StringBuilder raw = new StringBuilder();
+      final ChatResponse[] last = {null};
+      final Usage[] observedUsage = {null};
+      chatClient.prompt().system(instructions).user(variable).options(options)
+          .advisors(advisor -> advisor.param("labStage", stage)
+              .param("fixedCharacters", instructions.length())
+              .param("variableCharacters", variable.length()))
+          .stream().chatResponse().doOnNext(chunk -> {
+            last[0] = chunk;
+            if (chunk.getMetadata() != null && chunk.getMetadata().getUsage() != null) {
+              observedUsage[0] = chunk.getMetadata().getUsage();
+            }
+            if (chunk.getResult() != null && chunk.getResult().getOutput().getText() != null) {
+              String text = chunk.getResult().getOutput().getText();
+              raw.append(text);
+              onChunk.accept(text);
+            }
+          }).blockLast();
+      Object parsed = json.readerFor(Object.class)
+          .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+          .readValue(raw.toString());
+      if (!JsonUtils.isMap(parsed)) throw ApiException.invalid("모델 JSON 결과가 없습니다.");
+      if (last[0] == null) throw ApiException.invalid("모델 응답이 없습니다.");
+      String finishReason = last[0].getResult() == null ? null
+          : last[0].getResult().getMetadata().getFinishReason();
+      if (finishReason != null && !"STOP".equalsIgnoreCase(finishReason)) {
+        throw ApiException.invalid("모델 응답이 완료되지 않았습니다.");
+      }
+      Usage usage = observedUsage[0];
+      Object nativeUsage = usage == null ? null : JsonUtils.convert(json, usage.getNativeUsage());
+      return new Result(JsonUtils.map(parsed), models.get(stage),
+          usage == null ? 0 : usage.getPromptTokens(),
+          usage == null ? 0 : usage.getCompletionTokens(),
+          (System.nanoTime() - start) / 1_000_000,
+          JsonUtils.longValue(JsonUtils.path(nativeUsage, "prompt_tokens_details", "cached_tokens")),
           transport.retries());
     } catch (ApiException failure) {
       throw failure;

@@ -12,11 +12,27 @@ import Field from "@/components/Field";
 import Button from "@/components/Button";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
 import { AuthContext } from "@/app/context/AuthContext";
+import { deleteOwnerConversation, renameOwnerConversation } from "@/app/apis/conversationApi";
+import { getMemberProfileImage } from "@/app/apis/memberApi";
 const historyItemClasses =
   "h-[32px] flex items-center justify-between relative gap-1 rounded-md px-[5px] text-[14px] text-green-light [&.ui-appsidebar-selected]:bg-sidebar-selected [&.ui-appsidebar-selected]:font-bold [&_>_a]:overflow-hidden [&_>_a]:text-ellipsis [&_>_a]:whitespace-nowrap [&_.ui-history-menu-trigger]:opacity-0 [&:hover_.ui-history-menu-trigger]:opacity-100 [&:focus-within_.ui-history-menu-trigger]:opacity-100 [&_.ui-history-menu-trigger[aria-expanded=true]]:opacity-100 [@media(hover:_none)]:[&_.ui-history-menu-trigger]:opacity-100";
 
 export default function AppSidebar({ viewer, active, chat }) {
-  const { logout, user } = useContext(AuthContext);
+  const { logout, user, jwt, profileImageVersion } = useContext(AuthContext);
+  const [profileImage, setProfileImage] = useState(null);
+  const profileImageUrl = profileImage?.email === user?.email && jwt && user?.profileImageUrl
+    ? profileImage.url : "";
+  useEffect(() => {
+    if (!jwt || !user?.profileImageUrl) return;
+    let cancelled = false;
+    let objectUrl = "";
+    getMemberProfileImage().then(({ data }) => {
+      if (cancelled) return;
+      objectUrl = URL.createObjectURL(data);
+      setProfileImage({ email: user.email, url: objectUrl });
+    }).catch(() => {});
+    return () => { cancelled = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [jwt, user?.email, user?.profileImageUrl, profileImageVersion]);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -34,6 +50,8 @@ export default function AppSidebar({ viewer, active, chat }) {
   const mode = viewer ? "viewer" : "user";
   const [conversationAction, setConversationAction] = useState(null);
   const [conversationTitle, setConversationTitle] = useState("");
+  const [conversationError, setConversationError] = useState("");
+  const [savingConversation, setSavingConversation] = useState(false);
   const [historyMenu, setHistoryMenu] = useState(null);
   const historyMenuRef = useRef(null);
   const historyTriggerRef = useRef(null);
@@ -101,19 +119,46 @@ export default function AppSidebar({ viewer, active, chat }) {
     setHistoryMenu(null);
     historyTriggerRef.current?.focus({ preventScroll: true });
     setConversationTitle(conversation.title);
+    setConversationError("");
     setConversationAction({ action, conversation });
   }
-  function confirmConversationAction(event) {
+  async function confirmConversationAction(event) {
     event.preventDefault();
+    if (savingConversation || !conversationAction) return;
     const { action, conversation } = conversationAction;
     if (action === "edit") {
       if (!conversationTitle.trim()) return;
-      renameConversation(mode, conversation.id, conversationTitle);
+      if (!viewer) {
+        setSavingConversation(true);
+        setConversationError("");
+        try {
+          await renameOwnerConversation(jwt, conversation.id, conversationTitle.trim());
+        } catch (failure) {
+          setConversationError(failure.response?.data?.message ?? "대화 제목을 변경하지 못했습니다.");
+          setSavingConversation(false);
+          return;
+        }
+        setSavingConversation(false);
+      }
+      renameConversation(mode, conversation.id, conversationTitle.trim());
     } else {
+      if (!viewer) {
+        setSavingConversation(true);
+        setConversationError("");
+        try {
+          await deleteOwnerConversation(jwt, conversation.id);
+        } catch (failure) {
+          setConversationError(failure.response?.data?.message ?? "대화방을 삭제하지 못했습니다.");
+          setSavingConversation(false);
+          return;
+        }
+        setSavingConversation(false);
+      }
       deleteConversation(mode, conversation.id);
-      if (selectedConversation === conversation.id) {
-        const draftId = startConversation();
-        router.push(newConversationPath(viewer ? "/viewer/chat" : "/owner/chat", draftId));
+      if (selectedConversation === String(conversation.id)) {
+        router.replace(viewer
+          ? newConversationPath("/viewer/chat", startConversation())
+          : "/owner/chat");
       }
     }
     closeConversationModal();
@@ -411,7 +456,8 @@ export default function AppSidebar({ viewer, active, chat }) {
               onClick={() => setProfileOpen(!profileOpen)}
             >
               <span className="ui-avatar w-10 h-10 bg-green-light text-green rounded-full inline-flex items-center justify-center shrink-0 font-semibold [&.ui-common-large]:w-16 [&.ui-common-large]:h-16 [&.ui-common-large]:text-[22px]">
-                <Image src="/mascots/everme-01-sprout.svg" alt="" width={40} height={40} className="h-full w-full rounded-full object-contain" />
+                <Image src={profileImageUrl || "/mascots/everme-01-sprout.svg"} alt="" width={40} height={40}
+                  unoptimized={Boolean(profileImageUrl)} className={`h-full w-full rounded-full ${profileImageUrl ? "object-cover" : "object-contain"}`} />
               </span>
               <div className="min-w-0 flex-1 [&_strong]:block [&_strong]:truncate [&_small]:truncate">
                 <strong>{user?.name ?? "사용자"}</strong>
@@ -502,12 +548,14 @@ export default function AppSidebar({ viewer, active, chat }) {
             ) : (
               <p className="text-muted">삭제한 대화는 다시 확인할 수 없어요.</p>
             )}
+            {conversationError && <p role="alert" className="text-red-700">{conversationError}</p>}
             <div className="flex gap-3 mt-9 [&_.ui-button]:flex-1">
               <Button variant="secondary" onClick={closeConversationModal}>
                 취소
               </Button>
               <Button
                 type="submit"
+                disabled={savingConversation}
                 variant={
                   conversationAction.action === "delete" ? "danger" : "primary"
                 }

@@ -157,7 +157,7 @@ const SignupPage = () => {
       const resp = await memberSignUp({ ...member, email: member.email.trim(), verificationToken });
       const token = resp.data.token;
 
-      login(token);
+      await login(token);
       router.push("/owner/chat");
     } catch (error) {
       if (error.response?.status === 400 && error.response?.data?.code === "INVALID_REQUEST") {

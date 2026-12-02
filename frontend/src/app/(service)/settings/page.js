@@ -3,8 +3,9 @@
 import { useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AuthContext } from "@/app/context/AuthContext";
-import { withdrawMember, getGoogleConnection, startGoogleConnection, disconnectGoogle, getConversationSettings, updateConversationSettings } from "@/app/apis/memberApi";
-import Badge from "@/components/Badge";
+import { withdrawMember, getGoogleConnection, startGoogleConnection, disconnectGoogle, getConversationSettings, getMyDataExport, updateConversationSettings } from "@/app/apis/memberApi";
+import { refreshOwnerTopics } from "@/app/apis/conversationApi";
+import SecuritySettings from "./SecuritySettings";
 import Button from "@/components/Button";
 import Modal from "@/components/Modal";
 import BasicSettings from "./BasicSettings";
@@ -21,6 +22,28 @@ export default function Page() {
   const [settingsBusy, setSettingsBusy] = useState(true);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [settingsError, setSettingsError] = useState("");
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const downloadData = async () => {
+    if (exportBusy) return;
+    setExportBusy(true);
+    setExportError("");
+    try {
+      const { data } = await getMyDataExport();
+      const url = URL.createObjectURL(data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `everme-data-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setExportError("내 데이터를 내려받지 못했습니다. 다시 시도해 주세요.");
+    } finally {
+      setExportBusy(false);
+    }
+  };
   useEffect(() => {
     if (!jwt) return;
     let cancelled = false;
@@ -42,13 +65,12 @@ export default function Page() {
     setSettingsBusy(true); setSettingsError(""); setSaved(false);
     try {
       await updateConversationSettings(type === "voice" ? { voice } : { personalityPrompt: selected.prompt });
+      if (type === "personality") void refreshOwnerTopics(jwt).catch(() => {});
       setSaved(true);
     } catch {
       setSettingsError("설정을 저장하지 못했습니다. 다시 시도해 주세요.");
     } finally { setSettingsBusy(false); }
   };
-  const [otherDevice, setOtherDevice] = useState(true);
-  const [twoFactor, setTwoFactor] = useState(false);
   const [googleConnected, setGoogleConnected] = useState(false);
   const [connectionError, setConnectionError] = useState("");
   const [connectionBusy, setConnectionBusy] = useState(false);
@@ -130,91 +152,7 @@ export default function Page() {
           </button>
         </div>
       )}
-      {modal === "devices" && (
-        <Modal title="로그인 기기 관리" onClose={closeModal}>
-          <p className="text-[13px] text-muted">
-            예시 기기 목록입니다. 실제 로그인 세션과 연결되지 않습니다.
-          </p>
-          <div className="divide-y divide-line">
-            <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-              <div>
-                <strong>Windows · Chrome</strong>
-                <small className="block text-muted">
-                  현재 기기 · 대한민국 서울
-                </small>
-              </div>
-              <Badge>현재 기기</Badge>
-            </div>
-            {otherDevice && (
-              <div className="flex flex-wrap items-center justify-between gap-3 py-4">
-                <div>
-                  <strong>iPhone · Safari</strong>
-                  <small className="block text-muted">
-                    예시 기기 · 최근 접속
-                  </small>
-                </div>
-                <Button
-                  variant="secondary"
-                  onClick={() => setOtherDevice(false)}
-                >
-                  로그아웃
-                </Button>
-              </div>
-            )}
-          </div>
-        </Modal>
-      )}
-      {modal === "logout-all" && (
-        <Modal title="전체 기기 로그아웃" onClose={closeModal}>
-          <p className="text-muted">
-            모든 로그인 세션 종료 화면의 예시입니다. 실제 계정의 로그인 상태는
-            변경되지 않습니다.
-          </p>
-          <div className="mt-6 flex justify-end gap-3">
-            <Button variant="secondary" onClick={closeModal}>
-              취소
-            </Button>
-            <Button
-              onClick={() => {
-                setOtherDevice(false);
-                setModal("logout-preview");
-              }}
-            >
-              전체 기기 로그아웃
-            </Button>
-          </div>
-        </Modal>
-      )}
-      {modal === "logout-preview" && (
-        <Modal title="로그아웃 예시" onClose={closeModal}>
-          <p>
-            예시 기기 목록에서 다른 기기를 제거했습니다. 실제 세션 종료는 서버
-            연동 후 적용됩니다.
-          </p>
-          <div className="flex justify-end">
-            <Button onClick={closeModal}>확인</Button>
-          </div>
-        </Modal>
-      )}
-      {modal === "two-factor" && (
-        <Modal title="2단계 인증" onClose={closeModal}>
-          <p className="text-muted">
-            비밀번호 확인 후 추가 인증을 진행하는 기능입니다. 현재는 설정 화면
-            예시이며 실제 인증이 활성화되지는 않습니다.
-          </p>
-          <label className="my-6 flex items-center justify-between gap-4">
-            <span>2단계 인증 사용 · 예시</span>
-            <input
-              type="checkbox"
-              checked={twoFactor}
-              onChange={(event) => setTwoFactor(event.target.checked)}
-            />
-          </label>
-          <div className="flex justify-end">
-            <Button onClick={closeModal}>확인</Button>
-          </div>
-        </Modal>
-      )}
+      <SecuritySettings modal={modal} onClose={closeModal} />
       {modal === "connections" && (
         <Modal title="연결된 계정" onClose={closeModal}>
           <div className="my-6 flex items-center justify-between gap-4">
@@ -233,49 +171,12 @@ export default function Page() {
       {modal === "export" && (
         <Modal title="내 데이터 내려받기" onClose={closeModal}>
           <p className="text-muted">
-            대화와 기억을 JSON 파일로 내려받는 화면입니다. 현재는 실제 개인
-            기록이 포함되지 않은 예시 파일만 제공합니다.
+            내 대화와 저장된 기억을 JSON 파일로 내려받습니다.
           </p>
+          {exportError && <p role="alert" className="mt-4 text-red-600">{exportError}</p>}
           <div className="mt-6 flex justify-end">
-            <Button
-              onClick={() => {
-                const file = new Blob(
-                  [
-                    JSON.stringify(
-                      {
-                        example: true,
-                        conversations: [
-                          {
-                            title: "가족과 함께한 저녁",
-                            messages: [
-                              {
-                                role: "user",
-                                content: "가족과 함께 저녁을 먹었어.",
-                              },
-                            ],
-                          },
-                        ],
-                        memories: [
-                          { content: "가족과의 식사 시간을 소중히 여김" },
-                        ],
-                      },
-                      null,
-                      2,
-                    ),
-                  ],
-                  { type: "application/json;charset=utf-8" },
-                );
-                const url = URL.createObjectURL(file);
-                const link = document.createElement("a");
-                link.href = url;
-                link.download = "everme-data-example.json";
-                document.body.appendChild(link);
-                link.click();
-                link.remove();
-                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-              }}
-            >
-              예시 데이터 내려받기
+            <Button onClick={downloadData} disabled={exportBusy}>
+              {exportBusy ? "파일 준비 중…" : "내 데이터 내려받기"}
             </Button>
           </div>
         </Modal>

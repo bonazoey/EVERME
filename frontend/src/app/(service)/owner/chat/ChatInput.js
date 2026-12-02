@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/Icon";
-export default function ChatInput({ onSend, disabled = false }) {
+export default function ChatInput({ onSend, onStop, generating = false, disabled = false }) {
   const [message, setMessage] = useState("");
   const [recording, setRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
@@ -25,7 +25,7 @@ export default function ChatInput({ onSend, disabled = false }) {
     );
   }
   async function send() {
-    if (recording || disabled) return;
+    if (recording || disabled || generating) return;
     const text = message.trim();
     if (!text) return;
     const sent = await onSend(text);
@@ -81,7 +81,7 @@ export default function ChatInput({ onSend, disabled = false }) {
             <input
               autoComplete="off"
               ref={inputRef}
-              disabled={disabled}
+              disabled={disabled || generating}
               maxLength={8000}
               className="focus:outline-none focus:ring-0"
               type="text"
@@ -106,18 +106,20 @@ export default function ChatInput({ onSend, disabled = false }) {
                 type="button"
                 className="w-11 h-11 rounded-full flex items-center justify-center ml-auto bg-surface text-green"
                 onClick={startRecording}
+                disabled={disabled || generating}
                 aria-label="음성 입력 시작"
               >
                 <Icon name="mic" />
               </button>
               <button
                 type="button"
-                onClick={send}
-                disabled={disabled}
+                onClick={generating ? onStop : send}
+                disabled={generating ? !onStop : disabled}
                 className="w-11 h-11 rounded-full flex items-center justify-center bg-green text-white"
-                aria-label="메시지 보내기"
+                aria-label={generating ? "답변 중단" : "메시지 보내기"}
+                title={generating ? "답변 중단" : "메시지 보내기"}
               >
-                <Icon name="send" />
+                {generating ? <span aria-hidden="true" className="size-3.5 rounded-[2px] bg-current" /> : <Icon name="send" />}
               </button>
             </div>
           </>

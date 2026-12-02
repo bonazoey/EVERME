@@ -12,7 +12,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 
 ## 기능 분리
 
-- OwnerConversation: /api/owner/conversations. 본인 원문 기록·정정·삭제·AI 대화·추천 주제. 세션 생성 요청 본문 없음.
+- OwnerConversation: /owner. 본인 원문 기록·정정·삭제·AI 대화·추천 주제. 세션 생성 요청 본문 없음.
 - ViewerConversation: /api/viewer/conversations. cloneId로 세션 생성·질문·답변·근거. 대변인 대화는 사용자 정보 추출 대상에서 제외. 발언 정정은 사용자 대화에만 제공한다.
 - 공통 테이블은 conversation_sessions/messages/message_revisions다. API owner/viewer를 DB kind=personal/spokesperson으로 서버가 결정한다. 참여자는 인증 주체이며 요청에 ownerId·consumerId·대화 mode를 받지 않는다.
 - Analysis는 본인 분석 목록·상세, Clone은 클론 현황·이용 가능한 클론, Access는 정보이용자·그룹·권한·접근 이력, Invitation은 초대 발송·목록·수락/거절을 담당한다.
@@ -51,20 +51,20 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | InvitationController | PATCH | `/api/viewer/invitations/{invitationId}` | InvitationResponseRequest | FR-073: 초대 수락 또는 거절. |
 | AnalysisController | GET | `/api/me/analysis` | 경로/쿼리 | FR-030~043: 분석 정보 목록. |
 | AnalysisController | GET | `/api/me/analysis/{informationId}` | 경로/쿼리 | FR-039,042,043: 분석 정보 상세·출처·변경 이력. |
-| OwnerConversationController | GET | `/api/owner/conversations` | 경로/쿼리 | FR-023: 본인 사용자 대화 조회. |
-| OwnerConversationController | POST | `/api/owner/conversations` | 없음 | FR-022: 본인 대화 생성. 서버가 kind=personal과 인증 참여자를 결정한다. |
-| OwnerConversationController | GET | `/api/owner/conversations/{conversationId}` | 경로/쿼리 | FR-023: 본인 사용자 대화 조회. |
-| OwnerConversationController | PATCH | `/api/owner/conversations/{conversationId}` | TitleRequest | FR-022; 화면: 대화 제목 변경. |
-| OwnerConversationController | DELETE | `/api/owner/conversations/{conversationId}` | 경로/쿼리 | FR-027; NFR-013: 세션 논리 비활성화. |
-| OwnerConversationController | POST | `/api/owner/conversations/{conversationId}/messages` | MessageRequest | FR-009,014~016,021: 사용자 메시지 저장·AI 대화. 정보 추출·ETL 예약은 후속 서비스 내부 작업. |
-| OwnerConversationController | GET | `/api/owner/conversations/{conversationId}/messages/{messageId}/events` | 경로/쿼리 | FR-013: 응답 스트림 구독 (향후 SSE). |
-| OwnerConversationController | POST | `/api/owner/conversations/{conversationId}/messages/{messageId}/stop` | 경로/쿼리 | FR-018: 응답 생성·음성 출력 중단. |
-| OwnerConversationController | PATCH | `/api/owner/conversations/{conversationId}/messages/{messageId}` | MessageRequest | FR-026: 자신의 원문 발언 정정. |
-| OwnerConversationController | DELETE | `/api/owner/conversations/{conversationId}/messages/{messageId}` | 경로/쿼리 | FR-027; NFR-013: 메시지 논리 비활성화. |
-| OwnerConversationController | GET | `/api/owner/conversations/{conversationId}/summary` | 경로/쿼리 | FR-029: 세션 요약. |
-| OwnerConversationController | POST | `/api/owner/conversations/{conversationId}/speech-recognitions` | multipart file | FR-010,012,020: 사용자 음성 인식 요청. |
-| OwnerConversationController | GET | `/api/owner/conversations/{conversationId}/messages/{messageId}/audio` | 경로/쿼리 | FR-011: 사용자 대화 AI 응답 음성 조회. |
-| OwnerConversationController | GET | `/api/owner/conversations/topics` | 없음 | FR-017: 대화 주제 추천. |
+| OwnerConversationController | GET | `/owner` | 경로/쿼리 | FR-023: 본인 사용자 대화 조회. |
+| OwnerConversationController | POST | `/owner` | 없음 | FR-022: 본인 대화 생성. 서버가 kind=personal과 인증 참여자를 결정한다. |
+| OwnerConversationController | GET | `/owner/{conversationId}` | 경로/쿼리 | FR-023: 본인 사용자 대화 조회. |
+| OwnerConversationController | PATCH | `/owner/{conversationId}` | TitleRequest | FR-022; 화면: 대화 제목 변경. |
+| OwnerConversationController | DELETE | `/owner/{conversationId}` | 경로/쿼리 | FR-027; NFR-013: 세션 논리 비활성화. |
+| OwnerConversationController | POST | `/owner/{conversationId}/messages` | MessageRequest | FR-009,014~016,021: 사용자 메시지 저장·AI 대화. 정보 추출·ETL 예약은 후속 서비스 내부 작업. |
+| OwnerConversationController | GET | `/owner/{conversationId}/messages/{messageId}/events` | 경로/쿼리 | FR-013: 응답 스트림 구독 (향후 SSE). |
+| OwnerConversationController | POST | `/owner/{conversationId}/messages/{messageId}/stop` | 경로/쿼리 | FR-018: 응답 생성·음성 출력 중단. |
+| OwnerConversationController | PATCH | `/owner/{conversationId}/messages/{messageId}` | MessageRequest | FR-026: 미분석 발언 정정과 AI 답변 재생성. 성공 시 갱신된 대화 상세 반환(200). |
+| OwnerConversationController | POST | `/owner/{conversationId}/messages/{messageId}/regenerate` | 없음 | 본인 미분석 발언을 유지하고 AI 답변만 재생성. 갱신된 대화 상세 반환(200). |
+| OwnerConversationController | DELETE | `/owner/{conversationId}/messages/{messageId}` | 경로/쿼리 | 메시지 논리 비활성화. 마지막 메시지 삭제 시 대화방도 `sessions.is_active=false`로 변경. 200 응답의 `conversationDeleted`로 대화방 삭제 여부 반환. |
+| OwnerConversationController | POST | `/owner/{conversationId}/speech-recognitions` | multipart file | FR-010,012,020: 사용자 음성 인식 요청. |
+| OwnerConversationController | GET | `/owner/{conversationId}/messages/{messageId}/audio` | 경로/쿼리 | FR-011: 사용자 대화 AI 응답 음성 조회. |
+| OwnerConversationController | GET | `/owner/topics` | 없음 | FR-017: 대화 주제 추천. |
 | ViewerConversationController | GET | `/api/viewer/conversations` | 경로/쿼리 | FR-070: 본인 대변인 대화 조회. 현재 클론 권한도 재검증 예정. |
 | ViewerConversationController | POST | `/api/viewer/conversations` | ViewerConversationRequest | FR-058,070: 대상 cloneId로 대변인 세션 생성. 현재 권한 검사 후 kind=spokesperson 저장 예정. |
 | ViewerConversationController | GET | `/api/viewer/conversations/{conversationId}` | 경로/쿼리 | FR-070: 본인 대변인 대화 조회. 현재 클론 권한도 재검증 예정. |
@@ -102,7 +102,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 
 ## 경로 변경
 
-/api/conversations는 제거하고 /api/owner/conversations와 /api/viewer/conversations로 분리했다. /api/conversation-topics는 /api/owner/conversations/topics로 이동했다. 분석·접근 이력·초대 발송은 경로를 유지하고 담당 컨트롤러만 변경했다. ConversationRequest와 EndpointStatus는 제거했다.
+/api/conversations는 제거하고 /owner와 /api/viewer/conversations로 분리했다. /api/conversation-topics는 /owner/topics로 이동했다. 분석·접근 이력·초대 발송은 경로를 유지하고 담당 컨트롤러만 변경했다. ConversationRequest와 EndpointStatus는 제거했다.
 
 ## 전체 요구사항 추적
 
@@ -118,27 +118,27 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | [FR-006 프로필 관리](https://app.notion.com/0981a5bdc52082b0942d011b31ccec37) | 확정 | `GET /api/me`<br>`PATCH /api/me`<br>`POST /api/me/profile-image` |
 | [FR-007 회원탈퇴](https://app.notion.com/5fe1a5bdc5208313a8fd01834e6b6b1e) | 확정 | `DELETE /api/me` |
 | [FR-008 약관 및 동의 관리](https://app.notion.com/8071a5bdc52082ffab00014440d14a09) | 확정 | 프론트에 약관 하드코딩; `POST /api/auth/signup`에서 agreedToTerms 수신; 동의 테이블 없음 |
-| [FR-009 텍스트 대화](https://app.notion.com/a851a5bdc52082c791d8011f1b7dacfe) | 확정 | `POST /api/owner/conversations/{conversationId}/messages`<br>`POST /api/viewer/conversations/{conversationId}/messages` |
-| [FR-010 실시간 음성 인식](https://app.notion.com/6bb1a5bdc5208282bd050131fda8dcbf) | 확정 | `POST /api/owner/conversations/{conversationId}/speech-recognitions`<br>`POST /api/viewer/conversations/{conversationId}/speech-recognitions` |
-| [FR-011 실시간 음성 출력](https://app.notion.com/a391a5bdc520831f9f0b81b533056688) | 확정 | `GET /api/owner/conversations/{conversationId}/messages/{messageId}/audio`<br>`GET /api/viewer/conversations/{conversationId}/messages/{messageId}/audio` |
+| [FR-009 텍스트 대화](https://app.notion.com/a851a5bdc52082c791d8011f1b7dacfe) | 확정 | `POST /owner/{conversationId}/messages`<br>`POST /api/viewer/conversations/{conversationId}/messages` |
+| [FR-010 실시간 음성 인식](https://app.notion.com/6bb1a5bdc5208282bd050131fda8dcbf) | 확정 | `POST /owner/{conversationId}/speech-recognitions`<br>`POST /api/viewer/conversations/{conversationId}/speech-recognitions` |
+| [FR-011 실시간 음성 출력](https://app.notion.com/a391a5bdc520831f9f0b81b533056688) | 확정 | `GET /owner/{conversationId}/messages/{messageId}/audio`<br>`GET /api/viewer/conversations/{conversationId}/messages/{messageId}/audio` |
 | [FR-012 음성 대화 모드](https://app.notion.com/c4b1a5bdc520828e97ab010de3a5900a) | 확정 | 프론트엔드 모드 전환 및 음성 입출력 API |
-| [FR-013 스트리밍 응답](https://app.notion.com/46b1a5bdc52082deb61681b17873af27) | 확정 | `GET /api/owner/conversations/{conversationId}/messages/{messageId}/events`<br>`GET /api/viewer/conversations/{conversationId}/messages/{messageId}/events` |
+| [FR-013 스트리밍 응답](https://app.notion.com/46b1a5bdc52082deb61681b17873af27) | 확정 | `GET /owner/{conversationId}/messages/{messageId}/events`<br>`GET /api/viewer/conversations/{conversationId}/messages/{messageId}/events` |
 | [FR-014 대화 맥락 유지](https://app.notion.com/dc31a5bdc52082e885e4810a4894b497) | 확정 | 후속 내부/UI/운영; 메시지 응답 생성에 통합 |
 | [FR-015 개인화 대화](https://app.notion.com/1eb1a5bdc52083cbb7640179ff5549ee) | 확정 | 후속 내부/UI/운영; 메시지 응답 생성에 통합 |
 | [FR-016 능동적 질문](https://app.notion.com/2171a5bdc52083c1923781314cd1b6dd) | 확정 | 후속 내부/UI/운영; 메시지 응답 생성에 통합 |
-| [FR-017 대화 주제 추천](https://app.notion.com/bf71a5bdc52083df814f01d2c5febc55) | 확정 | `GET /api/owner/conversations/topics` |
-| [FR-018 대화 중단](https://app.notion.com/60a1a5bdc520838fb51501a58a8bdd44) | 확정 | `POST /api/owner/conversations/{conversationId}/messages/{messageId}/stop`<br>`POST /api/viewer/conversations/{conversationId}/messages/{messageId}/stop` |
+| [FR-017 대화 주제 추천](https://app.notion.com/bf71a5bdc52083df814f01d2c5febc55) | 확정 | `GET /owner/topics` |
+| [FR-018 대화 중단](https://app.notion.com/60a1a5bdc520838fb51501a58a8bdd44) | 확정 | `POST /owner/{conversationId}/messages/{messageId}/stop`<br>`POST /api/viewer/conversations/{conversationId}/messages/{messageId}/stop` |
 | [FR-019 음성 설정](https://app.notion.com/11c1a5bdc52083b1af280199df44f1a3) | 확정 | `GET /api/me/conversation-settings`<br>`PATCH /api/me/conversation-settings` |
 | [FR-020 대화 모드 전환](https://app.notion.com/9d01a5bdc520823c90ca812e6ac1461f) | 확정 | 후속 내부/UI/운영 |
 | [FR-021 대화 기록 저장](https://app.notion.com/d131a5bdc52083e6b3fb811717c2364e) | 확정 | 후속 내부/UI/운영 |
-| [FR-022 대화 세션 관리](https://app.notion.com/2121a5bdc52082f3a9ec01f23d2ed1db) | 확정 | `GET /api/owner/conversations`<br>`GET /api/viewer/conversations`<br>`POST /api/owner/conversations`<br>`POST /api/viewer/conversations`<br>`PATCH /api/owner/conversations/{conversationId}`<br>`PATCH /api/viewer/conversations/{conversationId}` |
-| [FR-023 대화 기록 조회](https://app.notion.com/9b21a5bdc520832bb470011055702a38) | 확정 | `GET /api/owner/conversations/{conversationId}`<br>`GET /api/viewer/conversations/{conversationId}` |
+| [FR-022 대화 세션 관리](https://app.notion.com/2121a5bdc52082f3a9ec01f23d2ed1db) | 확정 | `GET /owner`<br>`GET /api/viewer/conversations`<br>`POST /owner`<br>`POST /api/viewer/conversations`<br>`PATCH /owner/{conversationId}`<br>`PATCH /api/viewer/conversations/{conversationId}` |
+| [FR-023 대화 기록 조회](https://app.notion.com/9b21a5bdc520832bb470011055702a38) | 확정 | `GET /owner/{conversationId}`<br>`GET /api/viewer/conversations/{conversationId}` |
 | [FR-024 대화 기록 검색](https://app.notion.com/6dd1a5bdc52083d8ac22817ce998b2fd) | X | 제외 |
 | [FR-025 기간별 기록 조회](https://app.notion.com/0b61a5bdc520835eadc781daf2ec9a48) | X | 제외 |
-| [FR-026 대화 기록 수정](https://app.notion.com/b4b1a5bdc52082b1b8c3811f1afefd9c) | 확정 | `PATCH /api/owner/conversations/{conversationId}/messages/{messageId}` |
-| [FR-027 대화 기록 삭제](https://app.notion.com/8641a5bdc520834b82dd810c12ef5cb0) | 확정 | `DELETE /api/owner/conversations/{conversationId}`<br>`DELETE /api/viewer/conversations/{conversationId}`<br>`DELETE /api/owner/conversations/{conversationId}/messages/{messageId}`<br>`DELETE /api/viewer/conversations/{conversationId}/messages/{messageId}` |
+| [FR-026 대화 기록 수정](https://app.notion.com/b4b1a5bdc52082b1b8c3811f1afefd9c) | 확정 | `PATCH /owner/{conversationId}/messages/{messageId}` |
+| [FR-027 대화 기록 삭제](https://app.notion.com/8641a5bdc520834b82dd810c12ef5cb0) | 확정 | `DELETE /owner/{conversationId}`<br>`DELETE /api/viewer/conversations/{conversationId}`<br>`DELETE /owner/{conversationId}/messages/{messageId}`<br>`DELETE /api/viewer/conversations/{conversationId}/messages/{messageId}` |
 | [FR-028 대화 분석 제외](https://app.notion.com/4501a5bdc52082c29e5a8173e7dca68a) | X | 제외 |
-| [FR-029 대화 요약](https://app.notion.com/a681a5bdc52082f892f0819fb1aeabfa) | 확정 | `GET /api/owner/conversations/{conversationId}/summary`<br>`GET /api/viewer/conversations/{conversationId}/summary` |
+| [FR-029 대화 요약](https://app.notion.com/a681a5bdc52082f892f0819fb1aeabfa) | 확정 | 대화 문맥 요약은 자동 생성하여 `context_summaries`에 저장. 정보이용자 요약: `GET /api/viewer/conversations/{conversationId}/summary` |
 | [FR-030 사용자 정보 추출](https://app.notion.com/9231a5bdc52082148306811422dd58de) | 확정 | 후속 내부/UI/운영; 분석 조회 API와 내부 분석 파이프라인 |
 | [FR-031 사실 정보 분석](https://app.notion.com/8d11a5bdc520828680360130ffea417b) | 확정 | 후속 내부/UI/운영; 분석 조회 API와 내부 분석 파이프라인 |
 | [FR-032 경험 및 기억 분석](https://app.notion.com/1451a5bdc52083a8a43e01fdca3097ed) | 확정 | 후속 내부/UI/운영; 분석 조회 API와 내부 분석 파이프라인 |
@@ -217,7 +217,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | [NFR-010 통신 암호화](https://app.notion.com/9391a5bdc520830d810981f9642a28cd) | 확정 | 후속 내부/UI/운영 |
 | [NFR-011 인증 및 인가](https://app.notion.com/e491a5bdc52083849938816b4e9491df) | 확정 | 후속 내부/UI/운영 |
 | [NFR-012 사용자 데이터 격리](https://app.notion.com/4351a5bdc520820389188141c21ee7f0) | 확정 | 후속 내부/UI/운영 |
-| [NFR-013 개인정보 논리적 비활성화](https://app.notion.com/80b1a5bdc52083f09a3a81785359e17a) | 확정 | `DELETE /api/me`<br>`DELETE /api/owner/conversations/{conversationId}`<br>`DELETE /api/viewer/conversations/{conversationId}`<br>`DELETE /api/owner/conversations/{conversationId}/messages/{messageId}`<br>`DELETE /api/viewer/conversations/{conversationId}/messages/{messageId}` |
+| [NFR-013 개인정보 논리적 비활성화](https://app.notion.com/80b1a5bdc52083f09a3a81785359e17a) | 확정 | `DELETE /api/me`<br>`DELETE /owner/{conversationId}`<br>`DELETE /api/viewer/conversations/{conversationId}`<br>`DELETE /owner/{conversationId}/messages/{messageId}`<br>`DELETE /api/viewer/conversations/{conversationId}/messages/{messageId}` |
 | [NFR-014 접근 감사](https://app.notion.com/aa11a5bdc52082098b6f01e8ad614eb7) | 확정 | 후속 내부/UI/운영 |
 | [NFR-015 프롬프트 인젝션 방어](https://app.notion.com/e631a5bdc520827a813c018e85b26215) | 확정 | 후속 내부/UI/운영 |
 | [NFR-016 관리자 접근 제한](https://app.notion.com/a241a5bdc52083e9ac6d81c64b318f9a) | 구현 범위 밖 | 제외 |
@@ -258,9 +258,9 @@ Lab 코드는 유지하고 일반 컨트롤러의 대응 메소드만 연결했�
 
 | 메소드·경로 | 현재 연결 |
 | --- | --- |
-| GET `/api/owner/conversations` | 인증 회원의 사용자 대화 목록, page/size 적용 |
-| GET `/api/owner/conversations/{conversationId}` | 인증 회원 소유의 대화 상세 |
-| POST `/api/owner/conversations/{conversationId}/messages` | `{content}`를 Entity로 변환해 실제 대화 전송 |
+| GET `/owner` | 인증 회원의 사용자 대화 목록, page/size 적용 |
+| GET `/owner/{conversationId}` | 인증 회원 소유의 대화 상세 |
+| POST `/owner/{conversationId}/messages` | `{content}`를 Entity로 변환해 실제 대화 전송 |
 | POST `/api/viewer/conversations` | `{ownerEmail}`로 대변인 대화 시작. 이용자는 JWT 이메일 |
 | GET `/api/viewer/conversations/current?ownerEmail=...` | 해당 소유자와 인증 이용자의 현재 대화 |
 | GET `/api/viewer/conversations/{conversationId}` | 참여자 확인 후 현재 대화 조회. 이전 대화는 501 |
