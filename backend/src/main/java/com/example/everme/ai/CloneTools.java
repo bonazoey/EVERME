@@ -12,8 +12,8 @@ import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.method.MethodToolCallback;
 
-import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
+import com.example.everme.exception.ApiException;
 import com.example.everme.support.Catalog;
 import com.example.everme.service.MemoryService;
 import com.example.everme.service.ProfileService;

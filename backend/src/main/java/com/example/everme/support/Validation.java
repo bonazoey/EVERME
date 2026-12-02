@@ -1,7 +1,8 @@
 package com.example.everme.support;
 
-import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
+import com.example.everme.exception.ApiException;
+
 import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;

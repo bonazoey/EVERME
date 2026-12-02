@@ -1,15 +1,15 @@
 import api from "./axios";
 
 export function getOwnerConversations(jwt, signal) {
-  return api.get("/api/owner/conversations?size=100", {
+  return api.get("/owner?size=100", {
     headers: { Authorization: `Bearer ${jwt}` }, signal,
   });
 }
 
 export function sendOwnerMessage(jwt, conversationId, content) {
   const path = conversationId
-    ? `/api/owner/conversations/${conversationId}/messages`
-    : "/api/owner/conversations";
+    ? `/owner/${conversationId}/messages`
+    : "/owner";
   return api.post(path, { content }, {
     headers: { Authorization: `Bearer ${jwt}` },
     timeout: 120000,
@@ -17,7 +17,7 @@ export function sendOwnerMessage(jwt, conversationId, content) {
 }
 
 export function getOwnerConversation(jwt, conversationId, signal) {
-  return api.get(`/api/owner/conversations/${conversationId}`, {
+  return api.get(`/owner/${conversationId}`, {
     headers: { Authorization: `Bearer ${jwt}` }, signal,
   });
 }

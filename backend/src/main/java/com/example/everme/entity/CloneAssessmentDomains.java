@@ -14,8 +14,7 @@ import lombok.NoArgsConstructor;
 public class CloneAssessmentDomains {
   private Long id;
   private Long assessmentId;
-  // DB enum 값
-  private String domain;
+  private String domain; // DB enum 값
   private BigDecimal score;
   private Integer coveredElementCount;
   private Map<String, Object> criterionResults;

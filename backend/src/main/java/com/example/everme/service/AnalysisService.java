@@ -5,10 +5,10 @@ import com.example.everme.support.Validation;
 
 import com.example.everme.ai.Ai;
 import com.example.everme.ai.AiSchemas;
-import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.dao.MemberDao;
 import com.example.everme.dao.SessionDao;
+import com.example.everme.exception.ApiException;
 import com.example.everme.dao.MessageDao;
 import com.example.everme.prompt.Prompts;
 import com.fasterxml.jackson.databind.ObjectMapper;

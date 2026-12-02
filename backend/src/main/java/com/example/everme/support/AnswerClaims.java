@@ -6,8 +6,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
+import com.example.everme.exception.ApiException;
 
 // 대변인 답변의 문장별 사실·추론 표시와 불확실성을 서버 기준으로 검증·보정한다.
 // 모델이 낸 claims로 answer·evidenceIds·inferred를 계산해 기존 단계 검증(AnswerEvidence)에 넘긴다.

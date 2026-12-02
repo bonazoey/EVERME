@@ -1,6 +1,5 @@
 package com.example.everme.exception;
 
-import com.example.everme.common.ApiException;
 import com.example.everme.controller.OwnerConversationController;
 import com.example.everme.controller.InvitationController;
 import com.example.everme.controller.CloneController;

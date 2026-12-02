@@ -16,6 +16,7 @@ import org.springframework.retry.support.RetryTemplate;
 import com.example.everme.ai.AiTransport;
 import com.example.everme.ai.OpenAiClient;
 import com.example.everme.ai.ResponsesChatModel;
+import com.example.everme.common.LogFormatter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 일반 백엔드 AI 통신과 단계별 모델을 구성한다. Lab 설정은 별도 프로필로 유지한다.
@@ -29,7 +30,8 @@ public class AiConfiguration {
       AiTransport transport,
       @Qualifier("chatModel") OpenAiChatModel chatModel,
       @Qualifier("responsesChatModel") ResponsesChatModel responsesChatModel,
-      @Qualifier("embeddingModel") OpenAiEmbeddingModel embeddingModel) {
+      @Qualifier("embeddingModel") OpenAiEmbeddingModel embeddingModel,
+      LogFormatter logFormatter) {
     return new OpenAiClient(
         json,
         environment.getRequiredProperty("spring.ai.openai.api-key"),
@@ -41,7 +43,7 @@ public class AiConfiguration {
         environment.getRequiredProperty("ai.analysis-reasoning-effort"),
         environment.getRequiredProperty("ai.summary-reasoning-effort"),
         environment.getRequiredProperty("ai.answer-reasoning-effort"),
-        transport, chatModel, responsesChatModel, embeddingModel);
+        transport, chatModel, responsesChatModel, embeddingModel, logFormatter);
   }
   // 재시도와 오류 원인 기록을 담당하는 HTTP 전송기를 등록한다.
   @Bean

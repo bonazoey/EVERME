@@ -2,12 +2,12 @@ package com.example.everme.service;
 
 import com.example.everme.ai.Ai;
 import com.example.everme.ai.AiSchemas;
-import com.example.everme.common.ApiException;
 import com.example.everme.common.AiUsage;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.ProfileDao;
 import com.example.everme.entity.CloneAssessments;
+import com.example.everme.exception.ApiException;
 import com.example.everme.entity.CloneAssessmentDomains;
 import com.example.everme.prompt.Prompts;
 import com.example.everme.support.Catalog;

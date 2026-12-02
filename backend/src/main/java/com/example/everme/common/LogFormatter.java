@@ -1,4 +1,4 @@
-package com.example.everme.ai;
+package com.example.everme.common;
 
 import java.util.Map;
 
@@ -7,22 +7,24 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.stereotype.Component;
 
-import com.example.everme.common.JsonUtils;
+import com.example.everme.ai.ResponsesOptions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-// 모델에 전달하는 원문을 변경하지 않고 요청·응답 로그를 읽기 쉽게 표시한다.
-final class AiLogFormatter {
+// AI 요청·응답과 일반 객체를 로그에서 읽기 쉽게 표시한다.
+@Component
+public final class LogFormatter {
   // 필드
   private final ObjectMapper json;
 
   // 생성자
-  AiLogFormatter(ObjectMapper json) {
+  public LogFormatter(ObjectMapper json) {
     this.json = json;
   }
 
   // 모델 요청을 처리하는 메소드
-  String request(ChatClientRequest request) {
+  public String request(ChatClientRequest request) {
     StringBuilder text = new StringBuilder("\n=== LLM REQUEST ===\n");
     section(text, "CONTEXT", pretty(request.context()));
     for (Message message : request.prompt().getInstructions()) {
@@ -44,7 +46,7 @@ final class AiLogFormatter {
   }
 
   // 모델 응답을 처리하는 메소드
-  String response(ChatResponse response) {
+  public String response(ChatResponse response) {
     StringBuilder text = new StringBuilder("\n=== LLM RESPONSE ===\n");
     if (response == null) {
       return text.append("(empty)\n=== END LLM RESPONSE ===").toString();
@@ -57,6 +59,15 @@ final class AiLogFormatter {
     }
     section(text, "METADATA", pretty(response.getMetadata()));
     return text.append("=== END LLM RESPONSE ===").toString();
+  }
+
+  // 객체를 로그용 JSON으로 들여쓰기하고, 변환 실패 시 안내 문구를 반환한다.
+  public String pretty(Object value) {
+    try {
+      return json.writerWithDefaultPrettyPrinter().writeValueAsString(value).replace("\r\n", "\n");
+    } catch (Exception ignored) {
+      return "(unable to format log value)";
+    }
   }
 
   private void section(StringBuilder text, String title, String value) {
@@ -81,11 +92,4 @@ final class AiLogFormatter {
     return value;
   }
 
-  private String pretty(Object value) {
-    try {
-      return json.writerWithDefaultPrettyPrinter().writeValueAsString(value).replace("\r\n", "\n");
-    } catch (Exception ignored) {
-      return "(unable to format log value)";
-    }
-  }
 }

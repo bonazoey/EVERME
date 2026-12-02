@@ -1,7 +1,7 @@
 import api from "./axios";
 
 export function getMyProfileDomain(jwt, domain, signal) {
-  return api.get(`/profile/domains/${encodeURIComponent(domain)}`, {
+  return api.get(`/profile/traits/${encodeURIComponent(domain)}`, {
     headers: { Authorization: `Bearer ${jwt}` }, signal,
   });
 }

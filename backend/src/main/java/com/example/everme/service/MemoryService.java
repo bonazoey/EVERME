@@ -1,25 +1,24 @@
 package com.example.everme.service;
 
-import com.example.everme.support.MessageWriter;
-
-import com.example.everme.ai.Ai;
-import com.example.everme.common.ApiException;
-import com.example.everme.common.Vectors;
-import com.example.everme.dao.SessionDao;
-import com.example.everme.dao.MessageDao;
-import com.example.everme.dao.MemoryDao;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
+
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
 import org.springframework.beans.factory.annotation.Qualifier;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import com.example.everme.ai.Ai;
+import com.example.everme.common.Vectors;
+import com.example.everme.dao.MemoryDao;
+import com.example.everme.dao.MessageDao;
+import com.example.everme.dao.SessionDao;
+import com.example.everme.exception.ApiException;
+import com.example.everme.support.MessageWriter;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 장기기억 보관과 소유자·정보이용자 범위별 벡터 검색을 담당한다.
 @Service

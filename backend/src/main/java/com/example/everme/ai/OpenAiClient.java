@@ -20,9 +20,10 @@ import org.springframework.ai.openai.api.ResponseFormat;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 
-import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
+import com.example.everme.common.LogFormatter;
 import com.example.everme.conf.AiConfiguration;
+import com.example.everme.exception.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 구조화 분석·대변인 답변·임베딩을 Spring AI 모델에 위임한다.
@@ -54,14 +55,14 @@ public class OpenAiClient implements Ai {
       AiTransport transport,
       @Qualifier("chatModel") ChatModel model,
       @Qualifier("responsesChatModel") ChatModel responseModel,
-      @Qualifier("embeddingModel") EmbeddingModel embeddingModel) {
+      @Qualifier("embeddingModel") EmbeddingModel embeddingModel,
+      LogFormatter formatter) {
     configureEfforts(generationEffort, analysisEffort, summaryEffort, answerEffort);
     this.json = json;
     this.key = key;
     this.embedding = embedding;
     this.transport = transport;
     this.embeddingModel = embeddingModel;
-    AiLogFormatter formatter = new AiLogFormatter(json);
     SimpleLoggerAdvisor logger =
         SimpleLoggerAdvisor.builder()
             .requestToString(formatter::request)
@@ -99,7 +100,8 @@ public class OpenAiClient implements Ai {
         transport,
         AiConfiguration.createChatModel(AiConfiguration.api(transport, key, base)),
         new ResponsesChatModel(json, transport),
-        AiConfiguration.createEmbeddingModel(AiConfiguration.api(transport, key, base), embedding));
+        AiConfiguration.createEmbeddingModel(AiConfiguration.api(transport, key, base), embedding),
+        new LogFormatter(json));
   }
 
   // 단계별 reasoning effort를 검증해 설정하는 메소드

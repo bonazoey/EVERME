@@ -1,9 +1,9 @@
 package com.example.everme.support;
 
-import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.common.Vectors;
 import com.example.everme.dao.SessionDao;
+import com.example.everme.exception.ApiException;
 import com.example.everme.dao.MessageDao;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
