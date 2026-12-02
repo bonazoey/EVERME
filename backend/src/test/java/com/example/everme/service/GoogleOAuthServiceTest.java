@@ -5,7 +5,7 @@ import static org.mockito.Mockito.*;
 import java.time.LocalDate;
 import com.example.everme.dao.MemberDao;
 import com.example.everme.dao.SocialAccountDao;
-import com.example.everme.dto.GoogleSignupRequest;
+import com.example.everme.dto.member.GoogleSignupRequest;
 import com.example.everme.entity.Member;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;

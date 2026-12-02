@@ -7,6 +7,7 @@ import com.example.everme.entity.Sessions;
 import com.example.everme.service.OwnerDialogueService;
 import com.example.everme.service.OwnerConversationService;
 import com.example.everme.service.OwnerAudioService;
+import com.example.everme.service.OwnerRealtimeService;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -39,17 +40,19 @@ class OwnerConversationApiTests {
   private OwnerConversationService service;
   private OwnerDialogueService dialogue;
   private OwnerAudioService audio;
+  private ApiMemberContext members;
 
   @BeforeEach
   @SuppressWarnings("unchecked")
   void setup() {
-    ApiMemberContext members = mock(ApiMemberContext.class);
+    members = mock(ApiMemberContext.class);
     service = mock(OwnerConversationService.class);
     dialogue = mock(OwnerDialogueService.class);
     audio = mock(OwnerAudioService.class);
     ObjectProvider<OwnerConversationService> provider = mock(ObjectProvider.class);
     ObjectProvider<OwnerDialogueService> dialogueProvider = mock(ObjectProvider.class);
     ObjectProvider<OwnerAudioService> audioProvider = mock(ObjectProvider.class);
+    ObjectProvider<OwnerRealtimeService> realtimeProvider = mock(ObjectProvider.class);
     when(provider.getIfAvailable()).thenReturn(service);
     when(dialogueProvider.getIfAvailable()).thenReturn(dialogue);
     when(audioProvider.getIfAvailable()).thenReturn(audio);
@@ -58,7 +61,7 @@ class OwnerConversationApiTests {
         isNull(), isNull(), any()))
         .thenReturn(Map.of("id", 42L, "topic", "", "turns", List.of(
             Map.of("id", 1L, "user_text", "hello", "assistant_text", "reply"))));
-    mvc = MockMvcBuilders.standaloneSetup(new OwnerConversationController(members, provider, dialogueProvider, audioProvider)).build();
+    mvc = MockMvcBuilders.standaloneSetup(new OwnerConversationController(members, provider, dialogueProvider, audioProvider, realtimeProvider)).build();
   }
 
   @Test
@@ -179,6 +182,19 @@ class OwnerConversationApiTests {
         .andExpect(content().string(containsString("event:done"))).andReturn();
     org.junit.jupiter.api.Assertions.assertTrue(new String(result.getResponse().getContentAsByteArray(),
         java.nio.charset.StandardCharsets.UTF_8).contains("저장된 답변"));
+  }
+
+  @Test
+  void transcribesBeforeFirstMessageAfterAuthenticationWithoutCreatingConversation() throws Exception {
+    MockMultipartFile file = new MockMultipartFile("file", "recording.webm", "audio/webm", new byte[] {1, 2});
+    when(audio.recognize(file)).thenReturn("첫 음성 입력");
+    mvc.perform(multipart("/api/owner/conversations/speech-recognitions")
+        .file(file).header("Authorization", "Bearer test"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.text").value("첫 음성 입력"));
+    var order = inOrder(members, audio);
+    order.verify(members).email("Bearer test");
+    order.verify(audio).recognize(file);
+    verifyNoInteractions(service, dialogue);
   }
 
   @Test

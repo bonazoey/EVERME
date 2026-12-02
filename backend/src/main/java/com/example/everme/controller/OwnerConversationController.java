@@ -9,9 +9,11 @@ import com.example.everme.common.ApiMemberContext;
 import com.example.everme.service.OwnerDialogueService;
 import com.example.everme.service.OwnerConversationService;
 import com.example.everme.service.OwnerAudioService;
+import com.example.everme.service.OwnerRealtimeService;
 import com.example.everme.dto.QueryResponse;
 import com.example.everme.entity.Sessions;
 import com.example.everme.entity.SessionMessages;
+import com.example.everme.support.ActiveConversationStream;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
@@ -33,22 +35,17 @@ public class OwnerConversationController {
     private final ObjectProvider<OwnerConversationService> conversationProvider;
     private final ObjectProvider<OwnerDialogueService> dialogueProvider;
     private final ObjectProvider<OwnerAudioService> audioProvider;
-    private final ConcurrentHashMap<UUID, ActiveStream> activeStreams = new ConcurrentHashMap<>();
-
-    private record ActiveStream(String email, AtomicBoolean cancelled, Thread worker) {
-        void cancel() {
-            cancelled.set(true);
-            worker.interrupt();
-        }
-    }
+    private final ObjectProvider<OwnerRealtimeService> realtimeProvider;
+    private final ConcurrentHashMap<UUID, ActiveConversationStream> activeStreams = new ConcurrentHashMap<>();
 
     public OwnerConversationController(ApiMemberContext members, ObjectProvider<OwnerConversationService> conversationProvider,
             ObjectProvider<OwnerDialogueService> dialogueProvider,
-            ObjectProvider<OwnerAudioService> audioProvider) {
+            ObjectProvider<OwnerAudioService> audioProvider, ObjectProvider<OwnerRealtimeService> realtimeProvider) {
         this.members = members;
         this.conversationProvider = conversationProvider;
         this.dialogueProvider = dialogueProvider;
         this.audioProvider = audioProvider;
+        this.realtimeProvider = realtimeProvider;
     }
 
     private OwnerConversationService conversationService() {
@@ -67,6 +64,29 @@ public class OwnerConversationController {
         OwnerAudioService service = audioProvider.getIfAvailable();
         if (service == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "음성 서비스를 사용할 수 없습니다.");
         return service;
+    }
+
+    private OwnerRealtimeService realtimeService() {
+        OwnerRealtimeService service = realtimeProvider.getIfAvailable();
+        if (service == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "음성 서비스를 사용할 수 없습니다.");
+        return service;
+    }
+
+    // 인증된 사용자의 실시간 음성 입력 연결을 생성한다.
+    @PostMapping(value = "/realtime", consumes = "application/sdp")
+    public ResponseEntity<Map<String, String>> connectRealtime(
+            @RequestHeader(value = "Authorization", required = false) String authorization, @RequestBody String sdp) {
+        String email = members.email(authorization);
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(realtimeService().connect(email, sdp));
+    }
+
+    // 발급받은 사용자 본인의 실시간 음성 연결을 종료한다.
+    @DeleteMapping("/realtime/{id}")
+    public ResponseEntity<Void> disconnectRealtime(
+            @RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("id") UUID id) {
+        String email = members.email(authorization);
+        realtimeService().disconnect(email, id);
+        return ResponseEntity.noContent().build();
     }
 
 
@@ -110,8 +130,8 @@ public class OwnerConversationController {
     public ResponseEntity<Void> stopStream(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable UUID requestId) {
         String email = members.email(authorization);
-        ActiveStream active = activeStreams.get(requestId);
-        if (active == null || !active.email().equals(email)) return ResponseEntity.notFound().build();
+        ActiveConversationStream active = activeStreams.get(requestId);
+        if (active == null || !active.getEmail().equals(email)) return ResponseEntity.notFound().build();
         active.cancel();
         return ResponseEntity.noContent().build();
     }
@@ -158,7 +178,7 @@ public class OwnerConversationController {
                 activeStreams.remove(requestId);
             }
         });
-        ActiveStream active = new ActiveStream(email, cancelled, worker);
+        ActiveConversationStream active = new ActiveConversationStream(email, cancelled, worker);
         if (activeStreams.putIfAbsent(requestId, active) != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 진행 중인 요청입니다.");
         }
@@ -258,6 +278,15 @@ public class OwnerConversationController {
             @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
         boolean deleted = conversationService().deactivateMessage(members.email(authorization), conversationId, messageId);
         return ResponseEntity.ok(Map.of("conversationDeleted", deleted));
+    }
+
+    /** 첫 메시지 작성 전 인증된 사용자의 음성을 인식한다. 대화는 생성하지 않는다. */
+    @PostMapping(value = "/speech-recognitions", consumes = "multipart/form-data")
+    public ResponseEntity<Map<String, String>> recognizeBeforeConversation(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestParam("file") MultipartFile file) {
+        members.email(authorization);
+        return ResponseEntity.ok(Map.of("text", audioService().recognize(file)));
     }
 
     /** FR-010,012,020: 사용자 음성 인식 요청. */

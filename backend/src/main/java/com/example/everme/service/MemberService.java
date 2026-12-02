@@ -3,7 +3,7 @@ package com.example.everme.service;
 import java.io.ByteArrayInputStream;
 import java.util.Locale;
 
-import com.example.everme.dto.ProfileRequest;
+import com.example.everme.dto.member.ProfileRequest;
 import java.security.NoSuchAlgorithmException;
 import java.io.IOException;
 import javax.imageio.ImageIO;

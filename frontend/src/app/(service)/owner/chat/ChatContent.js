@@ -196,6 +196,7 @@ export default function ChatContent({
   const router = useRouter();
   const { jwt } = useContext(AuthContext);
   const [sending, setSending] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
   const [loading, setLoading] = useState(!viewer && /^\d+$/.test(conversationId ?? ""));
   const [error, setError] = useState("");
   const requestRef = useRef(false);
@@ -425,7 +426,7 @@ export default function ChatContent({
     return () => controller.abort();
   }, [viewer, serverConversation, jwt, topicsRetry]);
 
-  async function send(text) {
+  async function send(text, { voice = false } = {}) {
     if (viewer) {
       sendViewer(text);
       return true;
@@ -447,7 +448,7 @@ export default function ChatContent({
         setMessage(text);
         setSentTurns((previous) => [...previous, { user: text, assistant: "" }]);
         const data = await streamOwnerMessage(jwt, sessionIdRef.current ?? (serverConversation ? conversationId : null), text,
-          selectedQuestion, requestId, controller.signal,
+          voice ? null : selectedQuestion, requestId, controller.signal,
           (delta) => {
             if (controller.signal.aborted) return;
             setSentTurns((previous) => previous.map((turn, index) =>
@@ -467,11 +468,12 @@ export default function ChatContent({
         setSelectedQuestion(null);
         void refreshOwnerTopics(jwt).catch(() => {});
         completeConversation(mode, text, String(data.id), base, data.topic);
-        if (!serverConversation) {
+        if (!serverConversation && !voice) {
           const id = String(data.id);
           router.replace(base + "?conversation=" + encodeURIComponent(id));
         }
-        return true;
+        const lastTurn = data.turns.at(-1);
+        return voice ? { text: lastTurn?.assistant_text, conversationId: data.id, messageId: lastTurn?.id } : true;
       } catch (failure) {
         setSentTurns((previous) => previous.slice(0, -1));
         setMessage("");
@@ -733,7 +735,7 @@ export default function ChatContent({
                             }}
                             aria-label="발언 정정"
                             title="발언 정정"
-                            disabled={editing || sending}
+                            disabled={editing || sending || voiceActive}
                           >
                             <Icon name="edit" size={17} />
                           </button>
@@ -765,7 +767,7 @@ export default function ChatContent({
                       {viewer ? (
                         turn.pending ? (
                           <p role="status" className="text-muted">
-                            답변을 준비하고 있어요...
+                            답변을 준비하고 있어요
                           </p>
                         ) : turn.error || !turn.response ? (
                           <p role="alert" className="text-muted">
@@ -796,12 +798,16 @@ export default function ChatContent({
                           </>
                         )
                       ) : (
+                        !turn.assistant && sending && index === turns.length - 1 ? (
+                          <p role="status" className="text-muted">답변을 준비하고 있어요</p>
+                        ) : (
                         <>
                           <p>
                             {turn.assistant ??
                               "가족과 함께한 따뜻한 시간이었겠어요. 오늘 저녁에서 가장 기억에 남는 순간은 무엇인가요?"}
                           </p>
                         </>
+                        )
                       )}
                     </div>
                     <div className="-mt-2 flex items-center gap-1 text-muted opacity-0 pointer-events-none group-hover/message:opacity-100 group-hover/message:pointer-events-auto group-focus-within/message:opacity-100 group-focus-within/message:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto">
@@ -809,6 +815,7 @@ export default function ChatContent({
                         className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green"
                         aria-label={audioMessageId === turn.id ? "음성 중단" : "답변 음성 재생"}
                         title={audioMessageId === turn.id ? "음성 중단" : "답변 음성 재생"}
+                        disabled={voiceActive}
                         onClick={() => playAudio(turn.id)}>
                         <Icon name={audioMessageId === turn.id ? "stop" : "speaker"} size={17} />
                       </button>}
@@ -847,7 +854,7 @@ export default function ChatContent({
                         aria-label="답변 새로고침"
                         title="답변 새로고침"
                         aria-busy={regeneratingTurn === turn.id}
-                        disabled={editing || sending}
+                        disabled={editing || sending || voiceActive}
                         onClick={() => regenerateTurn(index)}
                       >
                         <Icon name="refresh" size={17} />
@@ -882,7 +889,11 @@ export default function ChatContent({
             이야기 소재: {selectedQuestion}
             <button type="button" className="ml-2 underline" onClick={() => setSelectedQuestion(null)}>선택 해제</button>
           </p>}
-          {!viewerBlocked && <ChatInput onSend={send} onStop={stopResponse} generating={sending && !viewer} disabled={sending || loading || editing} />}
+          {!viewerBlocked && <ChatInput key={`${jwt}:${viewer}:${conversationId ?? "new"}`} jwt={jwt} onSend={send} onStop={stopResponse}
+            onVoiceTurn={viewer ? undefined : (text) => send(text, { voice: true })}
+            onVoiceStart={() => { stopAudio(); setVoiceActive(true); }}
+            onVoiceEnd={() => { setVoiceActive(false); }}
+            generating={sending && !viewer} disabled={sending || loading || editing} />}
           <small className="ui-muted text-muted">
             {viewer
               ? "AI 답변은 참고용이며, 본인의 의사결정이나 동의를 대신하지 않습니다."

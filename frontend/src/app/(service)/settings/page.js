@@ -14,7 +14,7 @@ import PrivacySettings from "./PrivacySettings";
 
 export default function Page() {
   const router = useRouter();
-  const { logout, jwt } = useContext(AuthContext);
+  const { clearAuth, jwt } = useContext(AuthContext);
   const [modal, setModal] = useState(null);
   const [saved, setSaved] = useState(false);
   const [personality, setPersonality] = useState("warm");
@@ -109,7 +109,7 @@ export default function Page() {
     setWithdrawError("");
     try {
       await withdrawMember();
-      logout();
+      clearAuth();
       router.replace("/");
     } catch (error) {
       setWithdrawError(error.response?.status === 401 ? "로그인이 만료되었거나 이미 탈퇴한 계정입니다. 다시 로그인해 주세요." : "회원탈퇴를 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.");

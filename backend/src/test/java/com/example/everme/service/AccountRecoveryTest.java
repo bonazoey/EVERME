@@ -12,7 +12,7 @@ import static org.mockito.Mockito.*;
 import com.example.everme.dao.MemberDao;
 import com.example.everme.entity.Member;
 import com.example.everme.controller.MemberController;
-import com.example.everme.dto.PasswordResetRequest;
+import com.example.everme.dto.member.PasswordResetRequest;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.mail.SimpleMailMessage;
@@ -23,7 +23,7 @@ class AccountRecoveryTest {
     @Test
     void recoveryRequestReportsWhenAccountIsNotWithdrawn() {
         MemberService service = mock(MemberService.class);
-        MemberController controller = new MemberController(service, mock(JwtService.class), mock(EmailVerificationService.class), mock(TwoFactorService.class));
+        MemberController controller = new MemberController(service, mock(JwtService.class), mock(EmailVerificationService.class), mock(TwoFactorService.class), mock(GoogleOAuthService.class), mock(com.example.everme.common.ApiMemberContext.class), "http://localhost:3000");
         PasswordResetRequest request = new PasswordResetRequest();
         request.setEmail("active@example.com");
         var response = controller.requestAccountRecovery(request);

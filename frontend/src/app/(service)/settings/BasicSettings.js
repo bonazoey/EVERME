@@ -42,7 +42,7 @@ const ProfileForm = ({ user, setUser, onSaved, onChange }) => {
     setImageBusy(true); setMessage("");
     try {
       await uploadMemberProfileImage(file);
-      setUser((current) => ({ ...current, profileImageUrl: "/api/me/profile-image" }));
+      setUser((current) => ({ ...current, profileImageUrl: "/api/member/profile-image" }));
       refreshProfileImage();
       onSaved();
     } catch {

@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 import com.example.everme.dao.MemberDao;
 import com.example.everme.dao.SocialAccountDao;
-import com.example.everme.dto.GoogleSignupRequest;
+import com.example.everme.dto.member.GoogleSignupRequest;
 import com.example.everme.entity.Member;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;

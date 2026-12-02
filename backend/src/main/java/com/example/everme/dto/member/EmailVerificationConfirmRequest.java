@@ -1,4 +1,4 @@
-package com.example.everme.dto;
+package com.example.everme.dto.member;
 
 import lombok.ToString;
 
