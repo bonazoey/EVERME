@@ -6,14 +6,28 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.springframework.context.annotation.Profile;
 
-// 초대 수락으로 부여된 클론 이용 권한(access_grants)을 조회한다.
+// 초대 수락으로 부여된 클론 이용 권한(access_grants)과 소유자의 정보이용자 그룹을 조회한다.
 @Mapper
 @Profile("!clone-lab")
 public interface AccessGrantDao {
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // select
+  // ------------------------------------------------------------------------------------------------------------------
 
   // 소유자·이용자 쌍의 활성 권한 등급을 조회한다. 권한이 없거나 철회됐으면 null이다.
   Integer selectActiveLevel(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail);
 
   // 이용자가 현재 이용할 수 있는 클론(활성 권한·활성 소유자)을 최근 부여순으로 조회한다.
   List<Map<String, Object>> selectAvailableClones(@Param("viewerEmail") String viewerEmail);
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // selectAll
+  // ------------------------------------------------------------------------------------------------------------------
+
+  // 소유자의 정보이용자를 이메일당 한 행으로 조회한다. 활성 권한을 우선하고, 없으면 철회 권한·초대 중 최근 것을 보여준다.
+  List<Map<String, Object>> selectAllMembersForOwner(@Param("ownerEmail") String ownerEmail);
+
+  // 소유자가 만든 정보이용자 그룹 중 삭제되지 않은 것을 생성순으로 조회한다.
+  List<Map<String, Object>> selectAllGroupsForOwner(@Param("ownerEmail") String ownerEmail);
 }

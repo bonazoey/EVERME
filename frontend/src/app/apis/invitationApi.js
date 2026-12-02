@@ -31,6 +31,20 @@ export function sendInvitation(email, maxAccessLevel, groupId) {
     .then(requireBody((data) => data.id != null));
 }
 
+// 소유자의 정보이용자 목록을 조회한다. status: active·revoked·pending·rejected·expired
+export function getMembers() {
+  return api
+    .get("/api/me/members", { params: { size: 100 } })
+    .then(requireBody((data) => Array.isArray(data.items)));
+}
+
+// 소유자가 만든 정보이용자 그룹 목록을 조회한다.
+export function getGroups() {
+  return api
+    .get("/api/me/groups", { params: { size: 100 } })
+    .then(requireBody((data) => Array.isArray(data.items)));
+}
+
 // 로그인 회원이 받은 초대 목록을 조회한다.
 export function getReceivedInvitations() {
   return api

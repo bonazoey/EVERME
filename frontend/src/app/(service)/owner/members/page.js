@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import Button from "@/components/Button";
 import Badge from "@/components/Badge";
 import Card from "@/components/Card";
@@ -9,53 +9,45 @@ import Modal from "@/components/Modal";
 import Field from "@/components/Field";
 import Icon from "@/components/Icon";
 import {
+  getGroups,
+  getMembers,
   invitationErrorMessage,
   sendInvitation,
 } from "@/app/apis/invitationApi";
-const people = [
-  {
-    name: "김민수",
-    email: "minsu@email.com",
-    group: "가족",
-    status: "정상",
-    level: 2,
-  },
-  {
-    name: "이수진",
-    email: "sujin@email.com",
-    group: "가족",
-    status: "초대 중",
-    level: 2,
-  },
-  {
-    name: "박지은",
-    email: "jieun@email.com",
-    group: "친구",
-    status: "정상",
+// 서버 상태값을 화면 표기로 바꾼다.
+const memberStatusLabels = {
+  active: "정상",
+  pending: "초대 중",
+  rejected: "초대 거절",
+  expired: "초대 만료",
+  revoked: "삭제",
+};
+// 이용 중이 아니어서 접근 범위를 바꿀 수 없는 상태
+const inactiveStatuses = ["삭제", "초대 거절", "초대 만료"];
+// 정보이용자·그룹 목록을 함께 불러와 화면에서 쓰는 형태(그룹은 이름으로 연결)로 바꾼다.
+async function fetchMembers() {
+  const [memberResponse, groupResponse] = await Promise.all([
+    getMembers(),
+    getGroups(),
+  ]);
+  // 그룹별 등급 설정은 아직 DB에 없어, 구성원이 없는 그룹은 L1로 표시한다.
+  const groups = groupResponse.data.items.map((group) => ({
+    id: group.id,
+    name: group.name,
     level: 1,
-  },
-  {
-    name: "최서연",
-    email: "seoyeon@email.com",
-    group: null,
-    status: "정상",
-    level: 1,
-  },
-  {
-    name: "정우진",
-    email: "woojin@email.com",
-    group: null,
-    status: "초대 거절",
-    level: 1,
-  },
-  {
-    name: "한도윤",
-    email: "doyun@email.com",
-    group: null,
-    status: "삭제",
-    level: 2,
-  },
-];
+  }));
+  const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+  const members = memberResponse.data.items.map((item) => ({
+    id: item.id,
+    kind: item.kind,
+    name: item.name || item.email.split("@")[0],
+    email: item.email,
+    group: groupNames.get(item.groupId) ?? null,
+    status: memberStatusLabels[item.status] ?? item.status,
+    level: item.maxAccessLevel,
+  }));
+  return { members, groups };
+}
 const accessLevels = [
   "취미 · 관심사",
   "가족관계 · 개인적인 경험",
@@ -110,7 +102,9 @@ function AccessSlider({
   );
 }
 export default function MembersPage() {
-  const [members, setMembers] = useState(people);
+  const [members, setMembers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [inviteLevel, setInviteLevel] = useState(1);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteError, setInviteError] = useState("");
@@ -127,17 +121,8 @@ export default function MembersPage() {
     setInviteError("");
     try {
       const { data } = await sendInvitation(email, inviteLevel);
-      // 정보이용자 목록 API 연결 전까지는 화면 목록에 초대 중 상태로 추가한다.
-      setMembers((current) => [
-        ...current.filter((person) => person.email !== data.inviteeEmail),
-        {
-          name: data.inviteeEmail.split("@")[0],
-          email: data.inviteeEmail,
-          group: null,
-          status: "초대 중",
-          level: data.maxAccessLevel,
-        },
-      ]);
+      // 보낸 초대가 목록에 '초대 중'으로 보이도록 서버 목록을 다시 불러온다.
+      reloadMembers();
       setInviteNotice(
         data.inviteeRegistered === false
           ? {
@@ -158,13 +143,44 @@ export default function MembersPage() {
       setInviting(false);
     }
   }
-  const [groups, setGroups] = useState([
-    { name: "가족", level: 2 },
-    { name: "친구", level: 1 },
-  ]);
+  const [groups, setGroups] = useState([]);
   const [modal, setModal] = useState(null);
-  const [expandedGroups, setExpandedGroups] = useState(["가족", "친구"]);
-  const [selectedGroup, setSelectedGroup] = useState("가족");
+  const [expandedGroups, setExpandedGroups] = useState([]);
+  const [selectedGroup, setSelectedGroup] = useState("");
+  // 불러온 목록을 화면 상태에 반영한다. 그룹은 처음에 모두 펼친다.
+  function applyMembers(loaded) {
+    setMembers(loaded.members);
+    setGroups(loaded.groups);
+    setExpandedGroups(loaded.groups.map((group) => group.name));
+  }
+  useEffect(() => {
+    let cancelled = false;
+    fetchMembers()
+      .then((loaded) => {
+        if (cancelled) return;
+        setMembers(loaded.members);
+        setGroups(loaded.groups);
+        setExpandedGroups(loaded.groups.map((group) => group.name));
+      })
+      .catch((error) => {
+        if (!cancelled) setLoadError(invitationErrorMessage(error));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  // 초대를 보낸 뒤처럼 목록이 바뀌었을 때 다시 불러온다. 실패하면 기존 목록을 유지하고 안내만 보여준다.
+  function reloadMembers() {
+    fetchMembers()
+      .then((loaded) => {
+        applyMembers(loaded);
+        setLoadError("");
+      })
+      .catch((error) => setLoadError(invitationErrorMessage(error)));
+  }
   const [groupName, setGroupName] = useState("");
   const [selectedEmail, setSelectedEmail] = useState(null);
   const [destination, setDestination] = useState("");
@@ -270,6 +286,19 @@ export default function MembersPage() {
               ＋ 그룹 만들기
             </Button>
           </div>
+          {(loading || loadError) && (
+            <p
+              role={loadError ? "alert" : "status"}
+              className="m-[0_0_16px] text-center text-muted"
+            >
+              {loadError || "정보이용자를 불러오는 중이에요..."}
+            </p>
+          )}
+          {!loading && !loadError && members.length === 0 && (
+            <p className="m-[0_0_16px] text-center text-muted">
+              아직 초대한 정보이용자가 없어요. 정보이용자 초대로 시작해 보세요.
+            </p>
+          )}
           <div className="overflow-auto">
             <table className="min-w-190 [&_td]:py-2 [&_th]:py-3">
               <thead className="[&_th]:bg-green [&_th]:text-green-light">
@@ -374,10 +403,9 @@ export default function MembersPage() {
                               <AccessSlider
                                 label={person.name}
                                 value={person.level}
-                                disabled={
-                                  person.status === "삭제" ||
-                                  person.status === "초대 거절"
-                                }
+                                disabled={inactiveStatuses.includes(
+                                  person.status,
+                                )}
                                 onChange={(level) =>
                                   setMembers((current) =>
                                     current.map((member) =>

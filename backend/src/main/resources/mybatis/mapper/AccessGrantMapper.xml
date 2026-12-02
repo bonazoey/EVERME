@@ -1,19 +1,55 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.dao.AccessGrantDao">
+  <!-- select -->
+
   <!-- 철회(revoked)된 권한과 비활성 소유자의 클론은 이용할 수 없다. -->
   <select id="selectActiveLevel" resultType="java.lang.Integer"><![CDATA[
     SELECT g.max_access_level
     FROM public.access_grants g JOIN public.member m ON m.email=g.owner_email
     WHERE g.owner_email=#{ownerEmail} AND lower(g.viewer_email)=lower(#{viewerEmail})
-      AND g.status='active' AND m.active=true
+      AND g.status='active' AND m.is_active=true
   ]]></select>
 
   <select id="selectAvailableClones" resultType="map"><![CDATA[
     SELECT g.owner_email, m.name AS owner_name, g.max_access_level, g.group_id,
            to_char(g.granted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS granted_at
     FROM public.access_grants g JOIN public.member m ON m.email=g.owner_email
-    WHERE lower(g.viewer_email)=lower(#{viewerEmail}) AND g.status='active' AND m.active=true
+    WHERE lower(g.viewer_email)=lower(#{viewerEmail}) AND g.status='active' AND m.is_active=true
     ORDER BY g.granted_at DESC, g.id DESC
+  ]]></select>
+
+  <!-- selectAll -->
+
+  <!-- 권한과 초대를 합친 뒤 이메일마다 한 행만 남긴다. 수락된 초대는 권한 행으로 대신하고 취소된 초대는 제외한다.
+       기한이 지난 대기 초대는 DB를 바꾸지 않고 expired로 보여준다. -->
+  <select id="selectAllMembersForOwner" resultType="map"><![CDATA[
+    SELECT latest.kind, latest.id, latest.email, m.name, latest.group_id, latest.max_access_level, latest.status,
+           to_char(latest.changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS changed_at
+    FROM (
+      SELECT DISTINCT ON (lower(rows.email)) rows.*
+      FROM (
+        SELECT 'grant' AS kind, g.id, g.viewer_email AS email, g.group_id, g.max_access_level,
+               g.status::text AS status, COALESCE(g.revoked_at, g.granted_at) AS changed_at
+        FROM public.access_grants g
+        WHERE g.owner_email=#{ownerEmail}
+        UNION ALL
+        SELECT 'invitation', i.id, i.invitee_email, i.group_id, i.max_access_level,
+               CASE WHEN i.status='pending' AND i.expires_at<=now() THEN 'expired' ELSE i.status::text END,
+               i.created_at
+        FROM public.invitations i
+        WHERE i.owner_email=#{ownerEmail} AND i.status IN ('pending','rejected','expired')
+      ) rows
+      ORDER BY lower(rows.email), (rows.status='active') DESC, rows.changed_at DESC
+    ) latest
+    LEFT JOIN public.member m ON lower(m.email)=lower(latest.email)
+    ORDER BY latest.changed_at DESC, latest.email
+  ]]></select>
+
+  <select id="selectAllGroupsForOwner" resultType="map"><![CDATA[
+    SELECT id, name, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+    FROM public.viewer_groups
+    WHERE owner_email=#{ownerEmail} AND deleted_at IS NULL
+    ORDER BY created_at, id
   ]]></select>
 </mapper>
