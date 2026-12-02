@@ -61,6 +61,9 @@ Enum public.memory_kind {
 
 Table public.member {
   email varchar(254) [pk, not null]
+  profile_image bytea [note: '최대 2MB의 PNG 또는 JPEG 이미지']
+  profile_image_content_type varchar(20) [note: 'image/png 또는 image/jpeg']
+  two_factor_enabled boolean [not null, default: false]
   password text
   birth_date date
   nationality text
@@ -84,6 +87,17 @@ Table public.member {
 }
 
 // 추가 설계: 회원이 자신과 대화하는 AI의 목소리·응대 스타일을 선택한다.
+Table public.auth_sessions {
+  id uuid [pk]
+  member_email varchar(254) [not null, ref: > public.member.email]
+  device_id uuid [note: '브라우저 쿠키 식별자. 회원·브라우저별 종료되지 않은 세션은 최대 1개. 기존 세션은 NULL 허용']
+  user_agent varchar(500) [not null, default: '']
+  ip_address varchar(45) [not null, default: '']
+  created_at timestamptz [not null, default: `now()`]
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+}
+
 Table public.everme_settings {
   id bigint [pk, increment]
   member_email varchar(254) [not null, unique, ref: > public.member.email]
@@ -243,12 +257,12 @@ Table public.social_identities {
   id bigint [pk, increment]
   member_email varchar(254) [not null, ref: > public.member.email]
   provider varchar(40) [not null, note: '예: google / kakao / naver']
-  provider_subject varchar(255) [not null, note: '제공자가 발급한 안정적인 사용자 식별자. 제공자 이메일로 대체하지 않음']
+  provider_user_id varchar(255) [not null, note: '제공자가 발급한 안정적인 사용자 식별자. 제공자 이메일로 대체하지 않음']
   created_at timestamptz [not null, default: `now()`]
   last_login_at timestamptz
 
   indexes {
-    (provider, provider_subject) [unique]
+    (provider, provider_user_id) [unique]
     (member_email, provider)
   }
   Note: '''
@@ -432,6 +446,7 @@ Table public.sessions {
   topic text [not null, default: '', note: '미입력 시 첫 10쌍으로 확정']
   analysis jsonb [not null, default: '{}', note: '고정 분석 구간·session_messages ID·분석 초안·저장 결과·중복 반영 방지 기록. context.id는 영구 근거로 사용하지 않음']
   created_at timestamptz [not null, default: `now()`]
+  is_active boolean [not null, default: true, note: '대화방 활성 여부. 삭제 시 false']
 
   indexes {
     (owner_email, viewer_email, conversation_type)
@@ -881,3 +896,9 @@ TableGroup analysis_profiles {
   public.profile_relations
   public.profile_expression
 }
+
+
+Ref: context.source_message_id <>? context.is_active
+
+
+Ref: context.id <? context.is_active

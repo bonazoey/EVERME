@@ -2,127 +2,203 @@
 
 import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/Icon";
-export default function ChatInput({ onSend, disabled = false }) {
+import { connectOwnerRealtime, disconnectOwnerRealtime, getOwnerMessageAudio, stopOwnerMessageAudio } from "@/app/apis/conversationApi";
+import { createOwnerVoiceSession } from "./ownerVoiceSession.mjs";
+
+const voiceLabels = {
+  connecting: "음성 연결 중…", listening: "듣고 있어요", speaking: "말씀을 듣고 있어요",
+  thinking: "답변을 준비하고 있어요", replying: "답변하고 있어요", muted: "마이크가 꺼져 있어요",
+};
+
+export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceStart, onVoiceEnd,
+  generating = false, disabled = false }) {
   const [message, setMessage] = useState("");
-  const [recording, setRecording] = useState(false);
+  const [voiceState, setVoiceState] = useState(null);
+  const [muted, setMuted] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  const [error, setError] = useState("");
+  const [micStream, setMicStream] = useState(null);
   const inputRef = useRef(null);
   const finishRef = useRef(null);
+  const voiceRef = useRef(null);
+  const voiceActive = voiceState !== null;
+  useEffect(() => () => {
+    voiceRef.current?.close();
+    voiceRef.current = null;
+  }, []);
   useEffect(() => {
-    if (!recording) return;
+    if (!voiceActive) return;
     finishRef.current?.focus({ preventScroll: true });
     const timer = setInterval(() => setSeconds((value) => value + 1), 1000);
-    return () => clearInterval(timer);
-  }, [recording]);
-  function startRecording() {
-    setSeconds(0);
-    setRecording(true);
+    const leave = () => voiceRef.current?.close();
+    window.addEventListener("pagehide", leave);
+    return () => { clearInterval(timer); window.removeEventListener("pagehide", leave); };
+  }, [voiceActive]);
+
+  function finishVoice() {
+    voiceRef.current?.close();
+    voiceRef.current = null;
+    setVoiceState(null);
+    setMicStream(null);
+    setMuted(false);
+    onVoiceEnd?.();
+    requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   }
-  function finishRecording() {
-    setRecording(false);
-    requestAnimationFrame(() =>
-      inputRef.current?.focus({ preventScroll: true }),
-    );
+  function startVoice() {
+    if (voiceRef.current || disabled || generating || !onVoiceTurn) return;
+    setError("");
+    if (!jwt) { setError("로그인 후 음성 대화를 시작해 주세요."); return; }
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      setError("마이크는 HTTPS 또는 localhost에서 사용할 수 있습니다."); return;
+    }
+    if (typeof RTCPeerConnection === "undefined") {
+      setError("이 브라우저는 실시간 음성 대화를 지원하지 않습니다."); return;
+    }
+    onVoiceStart?.();
+    setSeconds(0);
+    setMuted(false);
+    const session = createOwnerVoiceSession({
+      connect: async (sdp) => (await connectOwnerRealtime(jwt, sdp)).data,
+      disconnect: (id) => disconnectOwnerRealtime(jwt, id),
+      onAudio: async (answer, signal) => {
+        try {
+          return (await getOwnerMessageAudio(jwt, answer.conversationId, answer.messageId, signal)).data;
+        } catch (failure) {
+          const body = failure.response?.data;
+          if (body instanceof Blob) {
+            const detail = await body.text().then((text) => JSON.parse(text)).catch(() => ({}));
+            throw new Error(detail.message ?? "답변 음성을 확인하지 못했습니다.");
+          }
+          throw failure;
+        }
+      },
+      onAudioStop: (answer) => stopOwnerMessageAudio(jwt, answer.conversationId, answer.messageId),
+      onTurn: onVoiceTurn, onInterrupt: () => onStop?.(), onState: setVoiceState,
+      onStream: setMicStream,
+      onError: (text) => { setError(text); finishVoice(); },
+    });
+    voiceRef.current = session;
+    void session.start();
   }
   async function send() {
-    if (recording || disabled) return;
+    if (voiceRef.current || disabled || generating) return;
     const text = message.trim();
     if (!text) return;
     const sent = await onSend(text);
     if (sent !== false) setMessage("");
   }
-  return (
-    <>
-      <div
-        className="w-full max-w-200 mx-auto h-19 flex items-center gap-3 bg-white shadow-[0_7px_22px_#17212b14] border border-line rounded-[38px] p-3 mb-3.5 has-[input:focus]:border-green has-[input:focus]:ring-2 has-[input:focus]:ring-green-light [&_input]:flex-1 [&_input]:min-w-0 [&_input]:min-h-12.5 [&_input]:rounded-[25px] [&_input]:border-0 [&_input]:p-[4px_8px] [&_input]:bg-transparent [&_input]:text-ink"
-        onKeyDown={(event) => {
-          if (recording && event.key === "Escape") {
-            event.preventDefault();
-            finishRecording();
-          }
-        }}
-      >
-        {recording ? (
-          <>
-            <div
-              className="flex min-w-0 flex-1 items-center justify-center gap-1 overflow-hidden"
-              aria-hidden="true"
-            >
-              {[12, 20, 30, 18, 36, 24, 14, 28, 38, 22, 16, 32, 20, 12, 26].map(
-                (height, index) => (
-                  <span
-                    key={index}
-                    className="w-[3px] shrink-0 rounded-full bg-green motion-safe:animate-pulse"
-                    style={{ height, animationDelay: `${index * 80}ms` }}
-                  />
-                ),
-              )}
-            </div>
-            <span
-              className="shrink-0 text-[12px] tabular-nums text-green"
-              aria-label="음성 입력 경과 시간"
-            >
-              {String(Math.floor(seconds / 60)).padStart(2, "0")}:
-              {String(seconds % 60).padStart(2, "0")}
-            </span>
-            <button
-              ref={finishRef}
-              type="button"
-              className="size-11 shrink-0 rounded-full flex items-center justify-center bg-green text-white text-[24px]"
-              onClick={() => finishRecording()}
-              aria-label="음성 입력 닫기"
-              title="닫기"
-            >
-              ×
-            </button>
-          </>
-        ) : (
-          <>
-            <input
-              autoComplete="off"
-              ref={inputRef}
-              disabled={disabled}
-              maxLength={8000}
-              className="focus:outline-none focus:ring-0"
-              type="text"
-              name="message"
-              value={message}
-              onChange={(event) => setMessage(event.target.value)}
-              onKeyDown={(event) => {
-                if (
-                  event.key === "Enter" &&
-                  !event.nativeEvent.isComposing &&
-                  event.keyCode !== 229
-                ) {
-                  event.preventDefault();
-                  send();
-                }
-              }}
-              aria-label="대화 입력"
-              placeholder="편하게 이야기해 주세요"
-            />
-            <div className="shrink-0 flex items-center gap-3">
-              <button
-                type="button"
-                className="w-11 h-11 rounded-full flex items-center justify-center ml-auto bg-surface text-green"
-                onClick={startRecording}
-                aria-label="음성 입력 시작"
-              >
-                <Icon name="mic" />
-              </button>
-              <button
-                type="button"
-                onClick={send}
-                disabled={disabled}
-                className="w-11 h-11 rounded-full flex items-center justify-center bg-green text-white"
-                aria-label="메시지 보내기"
-              >
-                <Icon name="send" />
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-    </>
-  );
+  return <>
+    <div
+      className="w-full max-w-200 mx-auto h-19 flex items-center gap-3 bg-white shadow-[0_7px_22px_#17212b14] border border-line rounded-[38px] p-3 mb-3.5 has-[input:focus]:border-green has-[input:focus]:ring-2 has-[input:focus]:ring-green-light [&_input]:flex-1 [&_input]:min-w-0 [&_input]:min-h-12.5 [&_input]:rounded-[25px] [&_input]:border-0 [&_input]:p-[4px_8px] [&_input]:bg-transparent [&_input]:text-ink"
+      onKeyDown={(event) => {
+        if (voiceActive && event.key === "Escape") { event.preventDefault(); finishVoice(); }
+      }}>
+      {voiceActive ? <>
+        <div className="min-w-0 flex-1 text-green">
+          <VoiceWaveform stream={micStream} muted={muted} />
+          <span role="status" aria-live="polite" className="sr-only">{voiceLabels[muted ? "muted" : voiceState]}</span>
+          {!["listening", "speaking"].includes(voiceState) && <span aria-hidden="true" className="block truncate text-[10px] leading-3">
+            {voiceLabels[muted ? "muted" : voiceState]}
+          </span>}
+        </div>
+        <span className="shrink-0 text-xs tabular-nums text-green" aria-label="음성 대화 경과 시간">
+          {String(Math.floor(seconds / 60)).padStart(2, "0")}:{String(seconds % 60).padStart(2, "0")}
+        </span>
+        <button type="button" disabled={voiceState === "connecting"} aria-pressed={muted}
+          aria-label={muted ? "마이크 켜기" : "마이크 끄기"} title={muted ? "마이크 켜기" : "마이크 끄기"}
+          className="size-11 shrink-0 rounded-full flex items-center justify-center bg-surface text-green disabled:opacity-50"
+          onClick={() => { voiceRef.current?.mute(!muted); setMuted(!muted); }}>
+          {muted ? <Icon name="stop" /> : <Icon name="mic" />}
+        </button>
+        <button ref={finishRef} type="button" onClick={finishVoice} aria-label="음성 대화 종료" title="음성 대화 종료"
+          className="size-11 shrink-0 rounded-full flex items-center justify-center bg-green text-white text-2xl">×</button>
+      </> : <>
+        <input autoComplete="off" ref={inputRef} disabled={disabled || generating} maxLength={8000}
+          className="min-w-0 focus:outline-none focus:ring-0" type="text" name="message" value={message}
+          onChange={(event) => setMessage(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              event.preventDefault(); void send();
+            }
+          }} aria-label="대화 입력" placeholder="편하게 이야기해 주세요" />
+        <div className="shrink-0 flex items-center gap-3">
+          <button type="button" onClick={startVoice} disabled={disabled || generating || !onVoiceTurn}
+            className="size-11 rounded-full flex items-center justify-center bg-surface text-green disabled:opacity-50"
+            title={onVoiceTurn ? "실시간 음성 대화 시작" : "이 대화에서는 음성 대화를 아직 지원하지 않습니다"}
+            aria-label="실시간 음성 대화 시작"><Icon name="mic" /></button>
+          <button type="button" onClick={generating ? onStop : send} disabled={generating ? !onStop : disabled}
+            className="size-11 rounded-full flex items-center justify-center bg-green text-white"
+            aria-label={generating ? "답변 중단" : "메시지 보내기"} title={generating ? "답변 중단" : "메시지 보내기"}>
+            {generating ? <Icon name="stop" size={16} /> : <Icon name="send" />}
+          </button>
+        </div>
+      </>}
+    </div>
+    {error && <p role="alert" className="text-center text-sm text-ink">{error}</p>}
+  </>;
+}
+
+function VoiceWaveform({ stream, muted }) {
+  const canvasRef = useRef(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (!context) return;
+    let audioContext, source, analyser, frame;
+    const samples = new Uint8Array(512);
+    const levels = new Float32Array(28);
+    const color = getComputedStyle(canvas).color;
+    try {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (stream && !muted && AudioContextClass) {
+        audioContext = new AudioContextClass();
+        source = audioContext.createMediaStreamSource(stream);
+        analyser = audioContext.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        void audioContext.resume().catch(() => {});
+      }
+    } catch { /* Keep a quiet baseline if browser audio analysis is unavailable. */ }
+    function draw() {
+      const width = canvas.clientWidth;
+      const height = canvas.clientHeight;
+      const ratio = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+        canvas.width = Math.round(width * ratio);
+        canvas.height = Math.round(height * ratio);
+      }
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      context.clearRect(0, 0, width, height);
+      if (analyser) analyser.getByteTimeDomainData(samples);
+      const count = Math.min(28, Math.max(8, Math.floor(width / 7)));
+      const step = width / count;
+      context.strokeStyle = color;
+      context.lineWidth = 3;
+      context.lineCap = "round";
+      context.globalAlpha = muted ? 0.35 : 1;
+      for (let bar = 0; bar < count; bar++) {
+        let sum = 0;
+        const from = Math.floor(bar * samples.length / count);
+        const to = Math.floor((bar + 1) * samples.length / count);
+        for (let i = from; i < to; i++) sum += ((samples[i] - 128) / 128) ** 2;
+        const target = analyser ? Math.min(1, Math.sqrt(sum / (to - from)) * 5) : 0;
+        levels[bar] += (target - levels[bar]) * 0.35;
+        const amplitude = Math.max(1, levels[bar] * (height / 2 - 3));
+        const x = step * (bar + 0.5);
+        context.beginPath();
+        context.moveTo(x, height / 2 - amplitude);
+        context.lineTo(x, height / 2 + amplitude);
+        context.stroke();
+      }
+      frame = requestAnimationFrame(draw);
+    }
+    draw();
+    return () => {
+      cancelAnimationFrame(frame);
+      source?.disconnect();
+      analyser?.disconnect();
+      if (audioContext) void audioContext.close().catch(() => {});
+    };
+  }, [stream, muted]);
+  return <canvas ref={canvasRef} aria-hidden="true" className="block h-8 w-full" />;
 }

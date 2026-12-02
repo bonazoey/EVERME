@@ -1,7 +1,14 @@
 package com.example.everme.service;
 
-import com.example.everme.dto.ProfileRequest;
+import java.io.ByteArrayInputStream;
+import java.util.Locale;
+
+import com.example.everme.dto.member.ProfileRequest;
 import java.security.NoSuchAlgorithmException;
+import java.io.IOException;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -13,15 +20,22 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.lang.Nullable;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.example.everme.dao.MemberDao;
+import com.example.everme.dao.MemoryDao;
+import com.example.everme.dao.MessageDao;
+import com.example.everme.dao.SessionDao;
 import com.example.everme.entity.Member;
 
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +45,9 @@ import lombok.extern.slf4j.Slf4j;
 public class MemberService {
 
     private final MemberDao memberDao;
+    private final SessionDao sessionDao;
+    private final MessageDao messageDao;
+    private final MemoryDao memoryDao;
     private record Reset(String email, Instant expiresAt, Instant sentAt) {}
     private final Map<String, Reset> resetTokens = new HashMap<>();
     private final Map<String, Reset> recoveryTokens = new HashMap<>();
@@ -39,13 +56,45 @@ public class MemberService {
     private final String sender;
     private final String baseUrl;
 
-    public MemberService(MemberDao memberDao, JavaMailSender mail,
+    public MemberService(MemberDao memberDao, @Nullable SessionDao sessionDao, @Nullable MessageDao messageDao,
+            @Nullable MemoryDao memoryDao, JavaMailSender mail,
             @Value("${spring.mail.username:}") String sender,
             @Value("${app.frontend-url:http://localhost:3000}") String baseUrl) {
         this.memberDao = memberDao;
+        this.sessionDao = sessionDao;
+        this.messageDao = messageDao;
+        this.memoryDao = memoryDao;
         this.mail = mail;
         this.sender = sender;
         this.baseUrl = baseUrl.replaceAll("/+$", "");
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> exportData(String email) {
+        if (sessionDao == null || messageDao == null || memoryDao == null) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "내보내기 서비스를 사용할 수 없습니다.");
+        }
+        List<Map<String, Object>> conversations = sessionDao.selectAllOwnerSessions(email).stream()
+                .map(session -> {
+                    Long id = ((Number) session.get("id")).longValue();
+                    List<Map<String, Object>> turns = messageDao.selectAllSessionMessages(id).stream()
+                            .map(message -> {
+                                Map<String, Object> turn = new LinkedHashMap<>();
+                                turn.put("id", message.get("id"));
+                                turn.put("createdAt", message.get("created_at"));
+                                turn.put("user", message.get("user_text"));
+                                turn.put("assistant", message.get("assistant_text"));
+                                return turn;
+                            }).toList();
+                    Map<String, Object> conversation = new LinkedHashMap<>();
+                    conversation.put("id", id);
+                    conversation.put("title", session.get("topic"));
+                    conversation.put("createdAt", session.get("created_at"));
+                    conversation.put("messages", turns);
+                    return conversation;
+                }).toList();
+        return Map.of("formatVersion", 1, "exportedAt", Instant.now(), "conversations", conversations,
+                "memories", memoryDao.selectExportMemories(email));
     }
 
     @Transactional
@@ -79,6 +128,67 @@ public class MemberService {
         member.setGender(request.getGender());
         return memberDao.updateProfile(member) == 1;
     }
+
+    public boolean hasProfileImage(String email) {
+        return memberDao.hasProfileImage(email);
+    }
+
+    public boolean twoFactorEnabled(String email) {
+        return memberDao.isTwoFactorEnabled(email);
+    }
+
+    public boolean updateTwoFactor(String email, boolean enabled) {
+        if (enabled && sender.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "이메일 발송 설정이 필요합니다.");
+        }
+        return memberDao.updateTwoFactorEnabled(email, enabled) == 1;
+    }
+
+    public Map<String, Object> profileImage(String email) {
+        Map<String, Object> image = memberDao.selectProfileImage(email);
+        if (image == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "프로필 이미지가 없습니다.");
+        return image;
+    }
+
+    public void saveProfileImage(String email, MultipartFile file) {
+        if (file == null || file.isEmpty() || file.getSize() > 2 * 1024 * 1024) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "2MB 이하의 이미지를 선택해 주세요.");
+        }
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "이미지를 읽을 수 없습니다.", exception);
+        }
+        String format = null;
+        if (bytes.length >= 8 && (bytes[0] & 0xff) == 0x89 && bytes[1] == 'P'
+                && bytes[2] == 'N' && bytes[3] == 'G') format = "png";
+        else if (bytes.length >= 3 && (bytes[0] & 0xff) == 0xff
+                && (bytes[1] & 0xff) == 0xd8 && (bytes[2] & 0xff) == 0xff) format = "jpeg";
+        if (format == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "PNG 또는 JPEG 이미지만 업로드할 수 있습니다.");
+        try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+            if (input == null) throw new IOException("Invalid image");
+            var readers = ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) throw new IOException("Invalid image");
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(input);
+                if (!format.equals(reader.getFormatName().toLowerCase(Locale.ROOT))
+                        || reader.getWidth(0) > 4096 || reader.getHeight(0) > 4096
+                        || reader.getWidth(0) < 1 || reader.getHeight(0) < 1) {
+                    throw new IOException("Unsupported image dimensions or format");
+                }
+                reader.read(0);
+            } finally {
+                reader.dispose();
+            }
+        } catch (IOException | RuntimeException exception) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "올바른 이미지 파일을 선택해 주세요.", exception);
+        }
+        if (memberDao.updateProfileImage(email, format.equals("png") ? "image/png" : "image/jpeg", bytes) != 1) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다.");
+        }
+    }
     @Transactional
     public int signup(Member member) {
         if (memberDao.selectById(member.getEmail()) != null) {
@@ -102,7 +212,7 @@ public class MemberService {
         Instant now = Instant.now();
         recoveryTokens.entrySet().removeIf(entry -> !entry.getValue().expiresAt().isAfter(now));
         Member member = memberDao.selectForLogin(email);
-        if (member == null || member.isActive()) return false;
+        if (member == null || member.getIsActive()) return false;
         final String target = email;
         if (recoveryTokens.values().stream().anyMatch(entry -> entry.email().equals(target) && entry.sentAt().plusSeconds(60).isAfter(now))) return true;
         if (recoveryTokens.size() >= 10000 || sender.isBlank()) {
@@ -185,7 +295,7 @@ public class MemberService {
         if(!result){
             return "wrongPassword";
         }
-        if (!db.isActive()) return "withdrawn";
+        if (!db.getIsActive()) return "withdrawn";
         return "success";
     }
 

@@ -32,4 +32,7 @@ public class Sessions {
   private String analysis;
 
   private OffsetDateTime createdAt;
+
+  // 논리 삭제된 대화방은 false
+  private Boolean isActive = true;
 }

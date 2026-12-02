@@ -115,4 +115,3 @@ public interface ProfileDao {
   // 선택한 충분성 평가의 분류별 결과를 Entity 목록으로 조회한다.
   List<CloneAssessmentDomains> selectAllCloneAssessmentDomains(@Param("assessmentId") Long assessmentId);
 }
-

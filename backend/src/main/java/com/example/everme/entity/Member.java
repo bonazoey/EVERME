@@ -30,7 +30,7 @@ public class Member {
     // 성별
     private String gender;
     // 계정 활성 상태
-    private boolean active = true;
+    private Boolean isActive = true;
     // 가입일자
     private LocalDateTime createdAt;
 

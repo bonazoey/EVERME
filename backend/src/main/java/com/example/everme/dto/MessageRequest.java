@@ -1,10 +1,15 @@
 package com.example.everme.dto;
 
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
 import lombok.Data;
 
 @Data
 public class MessageRequest {
-    @jakarta.validation.constraints.NotBlank
-    @jakarta.validation.constraints.Size(max = 8000)
+    @NotBlank
+    @Size(max = 8000)
     private String content;
+    @Size(max = 500)
+    private String selectedQuestion;
 }

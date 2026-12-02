@@ -71,6 +71,21 @@ class DashboardAssessmentTests {
     return Map.of("level", level, "explanation", "평가 단계의 근거 설명");
   }
 
+  @Test
+  void suggestedQuestionsUsesOnlyMissingInformationQuestions() {
+    CloneAssessments assessment = new CloneAssessments();
+    assessment.setId(7L);
+    CloneAssessmentDomains domain = new CloneAssessmentDomains();
+    domain.setMissingInformation(List.of(
+        Map.of("type", "missingInformation", "text", "경험이 부족함"),
+        Map.of("type", "suggestedQuestion", "text", " 어떤 경험이 있었나요? "),
+        Map.of("type", "suggestedQuestion", "text", "어떤 경험이 있었나요?")));
+    when(dao.selectLatestCloneAssessment("owner")).thenReturn(assessment);
+    when(dao.selectAllCloneAssessmentDomains(7L)).thenReturn(List.of(domain));
+
+    assertEquals(List.of("어떤 경험이 있었나요?"), service.suggestedQuestions("owner"));
+  }
+
   @SuppressWarnings("unchecked")
   private List<Map<String, Object>> fixedCases() throws Exception {
     try (InputStream input = getClass().getResourceAsStream("/dashboard-assessment-cases.json")) {

@@ -68,6 +68,24 @@ public class DashboardAssessmentService {
     }
   }
 
+  // 최신 평가에서 근거가 부족해 추가 확인이 필요한 질문만 대화에 전달한다.
+  public List<String> suggestedQuestions(String email) {
+    CloneAssessments assessment = profileDao.selectLatestCloneAssessment(email);
+    if (assessment == null) return List.of();
+    List<String> questions = new ArrayList<>();
+    for (CloneAssessmentDomains domain : profileDao.selectAllCloneAssessmentDomains(assessment.getId())) {
+      if (domain.getMissingInformation() == null) continue;
+      for (Object item : domain.getMissingInformation()) {
+        if (!(item instanceof Map<?, ?> entry) || !"suggestedQuestion".equals(entry.get("type"))
+            || !(entry.get("text") instanceof String text)) continue;
+        String question = text.strip();
+        if (!question.isEmpty() && !questions.contains(question)) questions.add(question);
+        if (questions.size() == 3) return questions;
+      }
+    }
+    return questions;
+  }
+
   private void assess(String email) {
     Map<String, Object> snapshot = profiles.snapshot(email);
     long version = JsonUtils.longValue(snapshot.get("version"));
