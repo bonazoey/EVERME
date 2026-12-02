@@ -82,7 +82,7 @@ public class AiConfiguration {
   public static OpenAiChatModel createChatModel(OpenAiApi api) {
     return OpenAiChatModel.builder()
         .openAiApi(api)
-        .defaultOptions(OpenAiChatOptions.builder().temperature(null).store(false).build())
+        .defaultOptions(OpenAiChatOptions.builder().temperature(null).reasoningEffort("low").store(false).build())
         .retryTemplate(RetryTemplate.builder().maxAttempts(1).build())
         .build();
   }

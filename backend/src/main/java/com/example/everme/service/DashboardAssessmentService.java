@@ -120,7 +120,10 @@ public class DashboardAssessmentService {
     input.put("sources", sourceInput);
     input.put("allowedEvidence", allowedEvidence);
     input.put("policy", Map.of("version", POLICY, "weights", WEIGHTS, "levels", LEVELS,
-        "prompt", Prompts.DASHBOARD_ASSESSMENT, "modelConfig", ai.models()));
+        "modelConfig", ai.models()));
+    // 프롬프트는 시스템 지침으로만 전달하고, 감사용 스냅샷에는 별도로 보존한다.
+    Map<String, Object> inputSnapshot = JsonUtils.copy(input);
+    JsonUtils.child(inputSnapshot, "policy").put("prompt", Prompts.DASHBOARD_ASSESSMENT);
     Ai.Result result = ai.structured("analysis", Prompts.DASHBOARD_ASSESSMENT, input, schemas.dashboardAssessment(catalog, allowedEvidence));
     Validation.text(JsonUtils.text(JsonUtils.path(result.data(), "summaryProfile", "title")), 200, "요약 프로필 제목");
     Validation.text(JsonUtils.text(JsonUtils.path(result.data(), "summaryProfile", "description")), 4000, "요약 프로필");
@@ -139,7 +142,7 @@ public class DashboardAssessmentService {
     assessment.setMemberEmail(email);
     assessment.setSourceProfileVersion(version);
     assessment.setPolicyVersion(POLICY);
-    assessment.setInputSnapshot(input);
+    assessment.setInputSnapshot(inputSnapshot);
     // 미평가 분류는 0점으로 포함하므로 분모는 항상 전체 7개 분류다.
     assessment.setOverallReadinessScore(total.divide(BigDecimal.valueOf(7), 2, RoundingMode.HALF_UP));
     Map<String, Object> metrics = new LinkedHashMap<>(AiUsage.metrics(result));

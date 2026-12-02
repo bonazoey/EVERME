@@ -41,6 +41,7 @@ public class OpenAiClient implements Ai {
   private final ChatClient chatClient;
   private final ChatClient cloneChatClient;
   private final EmbeddingModel embeddingModel;
+  private final LogFormatter formatter;
 
   // 생성자
   // Spring이 쓰는 유일한 생성자. 단계별 reasoning effort도 여기서 받아 configureEfforts로 검증한다.
@@ -66,6 +67,7 @@ public class OpenAiClient implements Ai {
     this.embedding = embedding;
     this.transport = transport;
     this.embeddingModel = embeddingModel;
+    this.formatter = formatter;
     SimpleLoggerAdvisor logger =
         SimpleLoggerAdvisor.builder()
             .requestToString(formatter::request)
@@ -156,7 +158,7 @@ public class OpenAiClient implements Ai {
       String stage, String instructions, Map<String, Object> input, Map<String, Object> schema) {
     transport.begin();
     long start = System.nanoTime();
-    try {
+    try (LogFormatter.LlmTiming timing = formatter.llmTiming(stage, models.get(stage), "structured")) {
       Map<String, Object> dynamic = JsonUtils.copy(input);
       String fixed = instructions;
       if (dynamic.containsKey("catalog")) {
@@ -184,6 +186,8 @@ public class OpenAiClient implements Ai {
               .responseFormat(format)
               .reasoningEffort(effort.isBlank() ? null : effort)
               .build();
+      timing.mark("prepared");
+      timing.input(fixed, variable, schema, List.of(), effort);
       ChatResponse response =
           chatClient
               .prompt()
@@ -198,6 +202,8 @@ public class OpenAiClient implements Ai {
                           .param("variableCharacters", variable.length()))
               .call()
               .chatResponse();
+      timing.mark("complete");
+      timing.usage(response == null ? null : response.getMetadata().getUsage());
       if (response == null
           || response.getResult() == null
           || !"STOP".equalsIgnoreCase(response.getResult().getMetadata().getFinishReason())) {
@@ -210,10 +216,12 @@ public class OpenAiClient implements Ai {
         throw ApiException.invalid("모델 JSON 결과가 없습니다.");
       }
       Map<String, Object> data = JsonUtils.map(parsed);
+      timing.mark("parsed");
       Usage usage = response.getMetadata().getUsage();
       Object nativeUsage = JsonUtils.convert(json, usage.getNativeUsage());
       long cached =
           JsonUtils.longValue(JsonUtils.path(nativeUsage, "prompt_tokens_details", "cached_tokens"));
+      timing.success();
       return new Result(
           data,
           models.get(stage),
@@ -236,7 +244,7 @@ public class OpenAiClient implements Ai {
       Map<String, Object> schema, Consumer<String> onChunk) {
     transport.begin();
     long start = System.nanoTime();
-    try {
+    try (LogFormatter.LlmTiming timing = formatter.llmTiming(stage, models.get(stage), "stream")) {
       String variable = JsonUtils.write(json, input);
       String effort = efforts.getOrDefault(stage, "");
       ResponseFormat format = ResponseFormat.builder()
@@ -249,6 +257,8 @@ public class OpenAiClient implements Ai {
       StringBuilder raw = new StringBuilder();
       final ChatResponse[] last = {null};
       final Usage[] observedUsage = {null};
+      timing.mark("prepared");
+      timing.input(instructions, variable, schema, List.of(), effort);
       chatClient.prompt().system(instructions).user(variable).options(options)
           .advisors(advisor -> advisor.param("labStage", stage)
               .param("fixedCharacters", instructions.length())
@@ -260,10 +270,13 @@ public class OpenAiClient implements Ai {
             }
             if (chunk.getResult() != null && chunk.getResult().getOutput().getText() != null) {
               String text = chunk.getResult().getOutput().getText();
+              if (!text.isEmpty()) timing.firstChunk();
               raw.append(text);
               onChunk.accept(text);
             }
           }).blockLast();
+      timing.mark("complete");
+      timing.usage(observedUsage[0]);
       Object parsed = json.readerFor(Object.class)
           .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
           .readValue(raw.toString());
@@ -274,8 +287,10 @@ public class OpenAiClient implements Ai {
       if (finishReason != null && !"STOP".equalsIgnoreCase(finishReason)) {
         throw ApiException.invalid("모델 응답이 완료되지 않았습니다.");
       }
+      timing.mark("parsed");
       Usage usage = observedUsage[0];
       Object nativeUsage = usage == null ? null : JsonUtils.convert(json, usage.getNativeUsage());
+      timing.success();
       return new Result(JsonUtils.map(parsed), models.get(stage),
           usage == null ? 0 : usage.getPromptTokens(),
           usage == null ? 0 : usage.getCompletionTokens(),
@@ -299,10 +314,12 @@ public class OpenAiClient implements Ai {
       Map<String, Object> schema,
       List<Map<String, Object>> tools) {
     transport.begin();
-    try {
+    try (LogFormatter.LlmTiming timing = formatter.llmTiming("answer", models.get("answer"), "tools")) {
       ResponsesOptions options =
           new ResponsesOptions(
               models.get("answer"), efforts.getOrDefault("answer", ""), input, schema, tools);
+      timing.mark("prepared");
+      timing.input(instructions, JsonUtils.write(json, input), schema, tools, efforts.getOrDefault("answer", ""));
       ChatResponse response =
           cloneChatClient
               .prompt()
@@ -311,11 +328,16 @@ public class OpenAiClient implements Ai {
               .advisors(advisor -> advisor.param("labStage", "answer"))
               .call()
               .chatResponse();
+      timing.mark("complete");
+      timing.usage(response == null ? null : response.getMetadata().getUsage());
       if (response == null) {
         throw ApiException.invalid("클론 응답이 없습니다.");
       }
       Object raw = response.getMetadata().get(ResponsesChatModel.RAW_RESPONSE);
-      return JsonUtils.map(raw);
+      Map<String, Object> result = JsonUtils.map(raw);
+      timing.mark("parsed");
+      timing.success();
+      return result;
     } catch (ApiException failure) {
       throw failure;
     } catch (Exception failure) {
@@ -332,8 +354,9 @@ public class OpenAiClient implements Ai {
       return List.of();
     }
     transport.begin();
-    try {
+    try (LogFormatter.LlmTiming timing = formatter.llmTiming("embedding", embedding, "embedding")) {
       List<float[]> vectors = embeddingModel.embed(texts);
+      timing.mark("complete");
       if (vectors.size() != texts.size()) {
         throw ApiException.invalid("임베딩 개수가 맞지 않습니다.");
       }
@@ -347,6 +370,8 @@ public class OpenAiClient implements Ai {
           }
         }
       }
+      timing.mark("validated");
+      timing.success();
       return vectors;
     } catch (ApiException failure) {
       throw failure;

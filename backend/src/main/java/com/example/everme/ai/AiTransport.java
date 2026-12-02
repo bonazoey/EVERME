@@ -165,11 +165,9 @@ public final class AiTransport {
       // JSON이 아닌 오류 응답은 본문 대신 상태 코드와 요청 ID로 추적한다.
     }
     log.warn(
-        "lab_http_error requestId={} runId={} segment={} route={} status={} attempt={}"
+        "http_error requestId={} route={} status={} attempt={}"
             + " providerRequestId={} errorCode={} errorType={} errorMessage={}",
-        MDC.get("labRequestId"),
-        MDC.get("labRunId"),
-        MDC.get("labSegment"),
+        MDC.get("requestId"),
         request.getURI().getPath(),
         response.status.value(),
         attempt,
@@ -232,9 +230,8 @@ public final class AiTransport {
     long wait =
         specified > 0 ? specified : (1000L << attempt) + ThreadLocalRandom.current().nextLong(251);
     log.info(
-        "lab_retry runId={} segment={} route={} attempt={} waitMs={}",
-        MDC.get("labRunId"),
-        MDC.get("labSegment"),
+        "http_retry requestId={} route={} attempt={} waitMs={}",
+        MDC.get("requestId"),
         route,
         attempt + 1,
         wait);

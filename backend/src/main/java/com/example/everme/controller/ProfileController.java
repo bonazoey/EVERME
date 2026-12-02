@@ -23,7 +23,6 @@ import com.example.everme.service.ProfileService;
 
 import lombok.extern.slf4j.Slf4j;
 
-// 회원 기본정보와 구분해 로그인 회원의 누적 성향 점수를 조회한다.
 @RestController
 @RequestMapping("/profile")
 @Slf4j
@@ -109,7 +108,7 @@ public class ProfileController {
         response.put("statistics", result.get("statistics")); // 요약 카드 담기 (누적 대화 수, 누적 평가 수)
 
         if (log.isDebugEnabled())
-            log.debug("대시보드 데이터:\n{}", logFormatter.pretty(response));
+            log.debug("대시보드 데이터: {}", logFormatter.pretty(response));
         return ResponseEntity.ok(response);
     }
 

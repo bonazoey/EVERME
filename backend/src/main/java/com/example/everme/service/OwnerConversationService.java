@@ -1,29 +1,5 @@
 package com.example.everme.service;
 
-import java.util.concurrent.CancellationException;
-
-import com.example.everme.support.MessageWriter;
-import com.example.everme.support.Catalog;
-import com.example.everme.support.Validation;
-
-import com.example.everme.ai.Ai;
-import com.example.everme.ai.Ai.Result;
-import com.example.everme.ai.AiSchemas;
-import com.example.everme.common.JsonUtils;
-import com.example.everme.common.Timing;
-import com.example.everme.common.AiUsage;
-import com.example.everme.common.Vectors;
-import com.example.everme.dao.SessionDao;
-import com.example.everme.dao.MessageDao;
-import com.example.everme.dao.ProfileDao;
-import com.example.everme.entity.CloneAssessments;
-import com.example.everme.entity.CloneAssessmentDomains;
-import com.example.everme.dto.QueryResponse;
-import com.example.everme.entity.SessionMessages;
-import com.example.everme.entity.Sessions;
-import com.example.everme.exception.ApiException;
-import com.example.everme.prompt.Prompts;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -31,11 +7,35 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Consumer;
+import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+
+import com.example.everme.ai.Ai;
+import com.example.everme.ai.Ai.Result;
+import com.example.everme.ai.AiSchemas;
+import com.example.everme.common.AiUsage;
+import com.example.everme.common.JsonUtils;
+import com.example.everme.common.Timing;
+import com.example.everme.common.Vectors;
+import com.example.everme.dao.MessageDao;
+import com.example.everme.dao.ProfileDao;
+import com.example.everme.dao.SessionDao;
+import com.example.everme.dto.QueryResponse;
+import com.example.everme.entity.CloneAssessmentDomains;
+import com.example.everme.entity.CloneAssessments;
+import com.example.everme.entity.SessionMessages;
+import com.example.everme.entity.Sessions;
+import com.example.everme.exception.ApiException;
+import com.example.everme.prompt.Prompts;
+import com.example.everme.support.Catalog;
+import com.example.everme.support.MessageWriter;
+import com.example.everme.support.Validation;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 사용자 대화 생성·입력·원문 저장·주제와 이력을 관리한다.
 @Service
@@ -217,8 +217,7 @@ public class OwnerConversationService {
       throw ApiException.invalid("사용자 메시지의 공개 등급 판정이 올바르지 않습니다.");
     String reason = JsonUtils.text(classification.get("reason"));
     Validation.text(reason, 1000, "공개 등급 판정 이유");
-    return Map.of("level", level, "reason", reason,
-        "policyVersion", Prompts.MESSAGE_CLASSIFICATION_POLICY_VERSION, "source", "model");
+    return Map.of("level", level, "reason", reason, "source", "model");
   }
 
   public boolean deactivateMessage(String email, Long sessionId, Long messageId) {

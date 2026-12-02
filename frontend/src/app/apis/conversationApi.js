@@ -87,7 +87,7 @@ async function readOwnerMessageStream(jwt, conversationId, content, selectedQues
   const path = conversationId
     ? `/owner/${encodeURIComponent(conversationId)}/messages/stream`
     : "/owner/stream";
-  const response = await fetch(`http://localhost:8080${path}?requestId=${encodeURIComponent(requestId)}`, {
+  const response = await fetch(`${api.defaults.baseURL}${path}?requestId=${encodeURIComponent(requestId)}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify({ content, selectedQuestion }),

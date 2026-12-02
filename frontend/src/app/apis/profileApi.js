@@ -9,7 +9,7 @@ export function getMyProfileDomain(jwt, domain, signal) {
 export function refreshMyAnalysis(jwt) {
   return api.post("/profile/refresh", null, {
     headers: { Authorization: `Bearer ${jwt}` },
-    timeout: 300000,
+    timeout: 600000,
   });
 }
 
