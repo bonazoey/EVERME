@@ -6,13 +6,11 @@ import org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryReposito
 import org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryRepositoryDialect;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 
 // 일반 백엔드의 최근 20쌍을 JDBC ChatMemory로 관리하고 영구 이력은 별도로 보존한다.
 @Configuration(proxyBeanMethods = false)
-@Profile("!clone-lab")
 public class ChatMemoryConfiguration {
   // 기존 context 테이블과 논리 삭제 규칙을 JDBC 저장소에 연결한다.
   @Bean

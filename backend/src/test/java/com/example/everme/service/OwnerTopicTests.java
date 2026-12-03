@@ -3,7 +3,6 @@ package com.example.everme.service;
 import com.example.everme.ai.Ai;
 import com.example.everme.ai.AiSchemas;
 import com.example.everme.dao.MessageDao;
-import com.example.everme.dao.RunDao;
 import com.example.everme.dao.SessionDao;
 import com.example.everme.support.Catalog;
 import com.example.everme.support.MessageWriter;
@@ -53,7 +52,7 @@ class OwnerTopicTests {
       ((Consumer<TransactionStatus>) call.getArgument(0)).accept(mock(TransactionStatus.class));
       return null;
     }).when(tx).executeWithoutResult(any());
-    OwnerConversationService service = new OwnerConversationService(sessions, messages, mock(RunDao.class),
+    OwnerConversationService service = new OwnerConversationService(sessions, messages,
         records, json, tx, Catalog.load(json), new AiSchemas(), ai, mock(MessageWriter.class), contexts,
         mock(MemoryService.class), mock(com.example.everme.dao.ProfileDao.class));
 

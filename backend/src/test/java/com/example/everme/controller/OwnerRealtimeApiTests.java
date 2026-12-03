@@ -28,20 +28,20 @@ class OwnerRealtimeApiTests {
     String sdp = "v=0\nm=audio";
     UUID id = UUID.randomUUID();
     when(service.connect("owner@example.com", sdp)).thenReturn(Map.of("id", id.toString(), "sdp", "v=0"));
-    mvc.perform(post("/api/owner/conversations/realtime").contentType("application/sdp").content(sdp))
+    mvc.perform(post("/owner/realtime").contentType("application/sdp").content(sdp))
         .andExpect(status().isUnauthorized());
     verifyNoInteractions(service);
-    mvc.perform(post("/api/owner/conversations/realtime").header("Authorization", "Bearer test")
+    mvc.perform(post("/owner/realtime").header("Authorization", "Bearer test")
         .contentType("application/sdp").content(sdp))
         .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
         .andExpect(jsonPath("$.id").value(id.toString()));
     var order = inOrder(members, service);
     order.verify(members).email("Bearer test");
     order.verify(service).connect("owner@example.com", sdp);
-    mvc.perform(delete("/api/owner/conversations/realtime/" + id))
+    mvc.perform(delete("/owner/realtime/" + id))
         .andExpect(status().isUnauthorized());
     verify(service, never()).disconnect(anyString(), any());
-    mvc.perform(delete("/api/owner/conversations/realtime/" + id).header("Authorization", "Bearer test"))
+    mvc.perform(delete("/owner/realtime/" + id).header("Authorization", "Bearer test"))
         .andExpect(status().isNoContent());
     verify(service).disconnect("owner@example.com", id);
   }

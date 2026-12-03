@@ -11,14 +11,12 @@ import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import com.example.everme.ai.Ai;
 
 // 세션 원문과 장기기억의 VectorStore를 구성한다. DB 스키마는 자동 변경하지 않는다.
 @Configuration(proxyBeanMethods = false)
-@Profile("!clone-lab")
 public class VectorConfiguration {
   // 최근 세션 원문 검색용 저장소를 등록한다.
   @Bean("sessionMessageStore")

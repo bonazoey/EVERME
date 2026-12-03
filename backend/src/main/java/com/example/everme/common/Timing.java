@@ -21,25 +21,21 @@ public final class Timing implements AutoCloseable {
   // 생성자
   public Timing(String operation) {
     this.operation = operation;
-    previousId = MDC.get("labRequestId");
+    previousId = MDC.get("requestId");
     requestId = previousId == null ? UUID.randomUUID().toString() : previousId;
-    MDC.put("labRequestId", requestId);
+    MDC.put("requestId", requestId);
     log.info(
-        "lab_timing requestId={} runId={} segment={} operation={} event=start",
-        requestId,
-        MDC.get("labRunId"),
-        MDC.get("labSegment"),
-        operation);
+        "timing event=start operation={} requestId={}",
+        operation,
+        requestId);
   }
 
   public void mark(String phase) {
     long now = System.nanoTime();
     log.info(
-        "lab_timing requestId={} runId={} segment={} operation={} phase={} elapsedMs={} totalMs={}",
-        requestId,
-        MDC.get("labRunId"),
-        MDC.get("labSegment"),
+        "timing event=phase operation={} requestId={} phase={} elapsedMs={} totalMs={}",
         operation,
+        requestId,
         phase,
         (now - last) / 1_000_000,
         (now - start) / 1_000_000);
@@ -53,15 +49,15 @@ public final class Timing implements AutoCloseable {
   @Override
   public void close() {
     log.info(
-        "lab_timing requestId={} operation={} event=end outcome={} totalMs={}",
-        requestId,
+        "timing event=end operation={} requestId={} outcome={} totalMs={}",
         operation,
+        requestId,
         successful ? "success" : "failure",
         (System.nanoTime() - start) / 1_000_000);
     if (previousId == null) {
-      MDC.remove("labRequestId");
+      MDC.remove("requestId");
     } else {
-      MDC.put("labRequestId", previousId);
+      MDC.put("requestId", previousId);
     }
   }
 }

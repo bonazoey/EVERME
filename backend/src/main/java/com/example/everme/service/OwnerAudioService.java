@@ -2,7 +2,7 @@ package com.example.everme.service;
 
 import java.util.concurrent.CompletionStage;
 
-import com.example.everme.common.ApiException;
+import com.example.everme.exception.ApiException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;

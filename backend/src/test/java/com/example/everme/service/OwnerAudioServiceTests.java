@@ -1,6 +1,6 @@
 package com.example.everme.service;
 
-import com.example.everme.common.ApiException;
+import com.example.everme.exception.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;

@@ -1,4 +1,4 @@
-package com.example.everme.common;
+package com.example.everme.exception;
 
 public class ApiException extends RuntimeException {
   // 필드

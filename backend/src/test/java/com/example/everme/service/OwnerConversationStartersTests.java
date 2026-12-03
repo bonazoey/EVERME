@@ -5,7 +5,6 @@ import com.example.everme.ai.AiSchemas;
 import com.example.everme.dao.ProfileDao;
 import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.SessionDao;
-import com.example.everme.dao.RunDao;
 import com.example.everme.entity.CloneAssessments;
 import com.example.everme.entity.CloneAssessmentDomains;
 import com.example.everme.support.Catalog;
@@ -36,7 +35,7 @@ class OwnerConversationStartersTests {
     records = mock(MemberDataService.class);
     ai = mock(Ai.class);
     ObjectMapper json = new ObjectMapper();
-    service = new OwnerConversationService(mock(SessionDao.class), messages, mock(RunDao.class), records,
+    service = new OwnerConversationService(mock(SessionDao.class), messages,  records,
         json, mock(TransactionTemplate.class), Catalog.load(json), new AiSchemas(), ai,
         mock(MessageWriter.class), mock(ContextService.class), mock(MemoryService.class), dao);
   }
