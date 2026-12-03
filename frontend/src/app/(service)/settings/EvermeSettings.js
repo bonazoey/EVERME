@@ -2,6 +2,7 @@
 
 import Card from "@/components/Card";
 import Button from "@/components/Button";
+import Icon from "@/components/Icon";
 import { useEffect, useRef, useState } from "react";
 import api from "@/app/apis/axios";
 
@@ -103,9 +104,10 @@ export default function EvermeSettings({ voice, onVoiceChange, onSave, onSetting
                       </span>
                       </label>
                       <button type="button" onClick={() => preview(option.id)} disabled={Boolean(previewing)}
-                        aria-label={`${option.name} 목소리 미리듣기`}
-                        className="shrink-0 rounded-lg border border-line px-3 py-2 text-sm disabled:opacity-50">
-                        {previewing === option.id ? "재생 중…" : "미리듣기"}
+                        aria-label={`${option.name} 목소리 ${previewing === option.id ? "재생 중" : "미리듣기"}`}
+                        title={previewing === option.id ? "재생 중…" : "미리듣기"}
+                        className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line text-green disabled:opacity-50">
+                        <Icon name="speaker" />
                       </button>
                     </div>
                   ))}
