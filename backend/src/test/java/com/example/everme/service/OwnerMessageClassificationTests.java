@@ -92,7 +92,6 @@ class OwnerMessageClassificationTests {
     Ai ai = mock(Ai.class);
     Map<String, Object> member = Map.of("email", "owner");
     when(records.requireMember("owner")).thenReturn(member);
-    when(records.personalityPrompt("owner")).thenReturn("반말로 답해");
     when(records.lockMember("owner")).thenReturn(member);
     when(records.nextId("sessions", "session_id")).thenReturn(42L);
     when(records.nextId("session_messages", "id")).thenReturn(1L);
@@ -101,8 +100,8 @@ class OwnerMessageClassificationTests {
     doAnswer(call -> { ((Consumer<TransactionStatus>) call.getArgument(0)).accept(mock(TransactionStatus.class)); return null; })
         .when(tx).executeWithoutResult(any());
     when(ai.embed(anyList())).thenReturn(List.of(new float[]{0.1f}));
-    when(ai.structured(eq("answer"), contains("반말로 답해"), anyMap(), anyMap()))
-        .thenReturn(new Ai.Result(Map.of("assistant", "응답", "userMessageClassification",
+    when(ai.structured(eq("answer"), eq(com.example.everme.prompt.Prompts.OWNER_REPLY_WITH_CLASSIFICATION), anyMap(), anyMap()))
+        .thenReturn(new Ai.Result(Map.of("assistant", "응답", "requestedMemory", level == 1 ? "등산을 좋아한다" : "", "userMessageClassification",
             Map.of("level", "L" + level, "reason", "사용자 발언의 정보 유형에 따라 판정했습니다.")), "mock", 0, 0, 0));
     OwnerConversationService service = new OwnerConversationService(sessions, messages, records, json, tx,
         Catalog.load(json), new AiSchemas(), ai, new MessageWriter(sessions, messages, json),
@@ -115,6 +114,8 @@ class OwnerMessageClassificationTests {
     assertEquals(level, stored.get("access_level"));
     assertEquals("L" + level, JsonUtils.path(stored, "classification", "level"));
     assertEquals("사용자 발언", stored.get("user_text"));
+    if (level == 1) verify(records).updateRequestedMemory("owner", 1L, "등산을 좋아한다", "L1");
+    else verify(records, never()).updateRequestedMemory(anyString(), anyLong(), anyString(), anyString());
 
     if (level == 1) {
       when(ai.streamStructured(eq("answer"), anyString(), anyMap(), anyMap(), any()))

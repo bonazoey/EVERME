@@ -62,7 +62,6 @@ class OwnerConversationStartersTests {
 
   @Test
   void conversationStartersGenerateWithoutAssessment() {
-    when(records.personalityPrompt("owner")).thenReturn("차분하고 담백하게 대화하세요.");
     when(ai.structured(eq("generation"), anyString(), anyMap(), anyMap())).thenReturn(new Ai.Result(
         Map.of("questions", List.of("오늘 어땠나요?", "기억에 남은 순간은요?", "요즘 관심사는 무엇인가요?")),
         "mock", 0, 0, 0));
@@ -73,7 +72,7 @@ class OwnerConversationStartersTests {
     verify(ai).structured(eq("generation"), instructions.capture(), input.capture(), anyMap());
     assertEquals(List.of(), input.getValue().get("analysisGaps"));
     assertEquals(List.of(), input.getValue().get("recentUserMessages"));
-    assertTrue(instructions.getValue().contains("차분하고 담백하게 대화하세요."));
+    assertEquals(com.example.everme.prompt.Prompts.OWNER_CONVERSATION_STARTERS, instructions.getValue());
   }
 
 }

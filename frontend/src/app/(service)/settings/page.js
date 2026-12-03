@@ -4,12 +4,11 @@ import { useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AuthContext } from "@/app/context/AuthContext";
 import { withdrawMember, getGoogleConnection, startGoogleConnection, disconnectGoogle, getConversationSettings, getMyDataExport, updateConversationSettings } from "@/app/apis/memberApi";
-import { refreshOwnerTopics } from "@/app/apis/conversationApi";
 import SecuritySettings from "./SecuritySettings";
 import Button from "@/components/Button";
 import Modal from "@/components/Modal";
 import BasicSettings from "./BasicSettings";
-import EvermeSettings, { personalities } from "./EvermeSettings";
+import EvermeSettings from "./EvermeSettings";
 import PrivacySettings from "./PrivacySettings";
 
 export default function Page() {
@@ -17,7 +16,6 @@ export default function Page() {
   const { clearAuth, jwt } = useContext(AuthContext);
   const [modal, setModal] = useState(null);
   const [saved, setSaved] = useState(false);
-  const [personality, setPersonality] = useState("warm");
   const [voice, setVoice] = useState("marin");
   const [settingsBusy, setSettingsBusy] = useState(true);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -51,21 +49,15 @@ export default function Page() {
       if (cancelled) return;
       setSettingsLoaded(true);
       setVoice(data.voice);
-      const selected = personalities.find(item => item.prompt === data.personalityPrompt);
-      setPersonality(selected?.id ?? "");
-      if (!selected) setSettingsError("저장된 성격이 현재 선택지와 다릅니다. 새 성격을 선택해 주세요.");
     }).catch(() => { if (!cancelled) setSettingsError("설정을 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요."); })
       .finally(() => { if (!cancelled) setSettingsBusy(false); });
     return () => { cancelled = true; };
   }, [jwt]);
-  const saveSettings = async (type) => {
+  const saveSettings = async () => {
     if (settingsBusy) return;
-    const selected = personalities.find(item => item.id === personality);
-    if (type === "personality" && !selected) return;
     setSettingsBusy(true); setSettingsError(""); setSaved(false);
     try {
-      await updateConversationSettings(type === "voice" ? { voice } : { personalityPrompt: selected.prompt });
-      if (type === "personality") void refreshOwnerTopics(jwt).catch(() => {});
+      await updateConversationSettings({ voice });
       setSaved(true);
     } catch {
       setSettingsError("설정을 저장하지 못했습니다. 다시 시도해 주세요.");
@@ -126,9 +118,7 @@ export default function Page() {
         </p>
         <BasicSettings onOpenModal={(id) => { setWithdrawError(""); setModal(id); }} onSaved={() => setSaved(true)} onChange={() => setSaved(false)} />
         <EvermeSettings
-          personality={personality}
           voice={voice}
-          onPersonalityChange={setPersonality}
           onVoiceChange={setVoice}
           onSave={saveSettings}
           busy={settingsBusy || !settingsLoaded}

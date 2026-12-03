@@ -104,9 +104,9 @@ public class MemberService {
     }
 
     @Transactional
-    public void saveSettings(String email, String voice, String personalityPrompt) {
+    public void saveSettings(String email, String voice) {
         memberDao.ensureSettings(email);
-        memberDao.saveSettings(email, voice, personalityPrompt);
+        memberDao.saveSettings(email, voice);
     }
 
     public Member getMember(String email){
