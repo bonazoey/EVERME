@@ -104,11 +104,6 @@ public class OwnerConversationService {
     }
     try {
       String instructions = Prompts.OWNER_CONVERSATION_STARTERS;
-      String personalityPrompt = records.personalityPrompt(email);
-      if (personalityPrompt != null && !personalityPrompt.isBlank()) {
-        instructions += "\n계정 설정에서 선택한 AI 응답 스타일을 질문의 말투와 분위기에 적용한다:\n"
-            + personalityPrompt;
-      }
       Ai.Result result = ai.structured("generation", instructions,
           Map.of("analysisGaps", gaps, "recentUserMessages", recent),
           schemas.object(Map.of("questions", schemas.array(schemas.string(), 3, 3))));
@@ -171,7 +166,7 @@ public class OwnerConversationService {
     } catch (RuntimeException failure) {
       LoggerFactory.getLogger(OwnerConversationService.class).warn("owner_memory_search_failed", failure);
     }
-    String instructions = replyInstructions(email);
+    String instructions = Prompts.OWNER_REPLY_WITH_CLASSIFICATION;
     if (regenerate) {
       input.put("previousAnswer", JsonUtils.text(message.get("assistant_text")));
       instructions += "\n" + Prompts.OWNER_REGENERATE;
@@ -203,17 +198,15 @@ public class OwnerConversationService {
           JsonUtils.write(json, metadata), embedding) != 1)
         throw ApiException.conflict("메시지가 변경되었습니다. 다시 시도해 주세요.");
       contexts.correctMessage(messageId, content, reply);
+      records.updateRequestedMemory(email, messageId, requestedMemory(result), JsonUtils.text(classification.get("level")));
     });
     return batch(email, sessionId);
   }
 
-  private String replyInstructions(String email) {
-    String personalityPrompt = records.personalityPrompt(email);
-    String instructions = Prompts.OWNER_REPLY_WITH_CLASSIFICATION;
-    if (personalityPrompt != null && !personalityPrompt.isBlank()) {
-      instructions += "\n " + personalityPrompt;
-    }
-    return instructions;
+  private String requestedMemory(Result result) {
+    String value = JsonUtils.text(result.data().get("requestedMemory")).strip();
+    if (value.length() > 8000) throw ApiException.invalid("기억할 내용이 너무 깁니다.");
+    return value;
   }
 
   private Map<String, Object> replyClassification(Result result) {
@@ -238,6 +231,7 @@ public class OwnerConversationService {
       if (messageDao.deactivateOwnerMessage(email, sessionId, messageId) != 1)
         throw ApiException.conflict("메시지가 변경되었습니다. 다시 시도해 주세요.");
       contexts.deactivateMessage(messageId);
+      records.updateRequestedMemory(email, messageId, "", "");
       boolean deleted = sessionDao.deactivateEmptyOwnerSession(email, sessionId) == 1;
       if (deleted) contexts.deactivateSession(sessionId);
       return deleted;
@@ -406,7 +400,7 @@ public class OwnerConversationService {
         LoggerFactory.getLogger(OwnerConversationService.class).warn("owner_memory_search_failed", failure);
       }
       timing.mark("load_db_and_prepare_input");
-      String instructions = replyInstructions(user);
+      String instructions = Prompts.OWNER_REPLY_WITH_CLASSIFICATION;
       if (cancelled.getAsBoolean()) throw new CancellationException();
       Result result = onDelta == null
           ? ai.structured("answer", instructions, input,
@@ -423,6 +417,7 @@ public class OwnerConversationService {
       List<Object> turns = JsonUtils.array();
       Map<String, Object> turn = pair(content, reply);
       turn.put("classification", replyClassification(result));
+      turn.put("requestedMemory", requestedMemory(result));
       turns.add(turn);
       timing.mark("validate_turns");
       if (cancelled.getAsBoolean()) throw new CancellationException();
@@ -590,6 +585,11 @@ public class OwnerConversationService {
                   synthetic,
                   null,
                   JsonUtils.map(JsonUtils.path(turn, "classification")));
+              if (!automatic && !synthetic) {
+                String remembered = JsonUtils.text(JsonUtils.path(turn, "requestedMemory"));
+                if (!remembered.isBlank()) records.updateRequestedMemory(user, id, remembered,
+                    JsonUtils.text(JsonUtils.path(turn, "classification", "level")));
+              }
               createdIds.add(id.toString());
             }
             Map<String, Object> counted = JsonUtils.parseMap(json, records.requireBatch(user, batch).get("analysis"));

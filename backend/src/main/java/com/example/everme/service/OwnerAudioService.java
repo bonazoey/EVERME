@@ -122,13 +122,28 @@ public class OwnerAudioService {
 
   // Realtime 모델의 PCM 조각을 WAV로 묶어 반환한다.
   public byte[] audio(String email, Long conversationId, Long messageId, String answer) {
+    String voice = members.voiceCode(email);
+    if (voice == null || !VOICES.contains(voice)) voice = "marin";
+    return generateAudio(new AudioKey(email, conversationId, messageId), answer, voice);
+  }
+
+  // 저장된 설정을 변경하지 않고 선택한 목소리의 인사말을 생성한다.
+  public byte[] preview(String email, String voice) {
+    if (voice == null || !VOICES.contains(voice)) throw ApiException.bad("지원하지 않는 목소리입니다.");
+    String name = switch (voice) {
+      case "marin" -> "마린"; case "cedar" -> "시더"; case "alloy" -> "알로이";
+      case "ash" -> "애쉬"; case "ballad" -> "발라드"; case "coral" -> "코랄";
+      case "echo" -> "에코"; case "sage" -> "세이지"; case "shimmer" -> "쉬머";
+      case "verse" -> "버스"; default -> throw ApiException.bad("지원하지 않는 목소리입니다.");
+    };
+    return generateAudio(new AudioKey(email, null, null), "안녕하세요. " + name + "이에요.", voice);
+  }
+
+  private byte[] generateAudio(AudioKey key, String answer, String voice) {
     if (answer.length() > 4096) throw ApiException.bad("음성으로 읽을 답변이 너무 깁니다.");
-    AudioKey key = new AudioKey(email, conversationId, messageId);
     AudioJob job = new AudioJob();
     if (active.putIfAbsent(key, job) != null) throw ApiException.conflict("이미 음성을 생성 중입니다.");
     try {
-      String voice = members.voiceCode(email);
-      if (voice == null || !VOICES.contains(voice)) voice = "marin";
       URI endpoint = URI.create(apiBase.replaceFirst("^http", "ws") + "/realtime?model=" + realtimeModel);
       String selectedVoice = voice;
       http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10))

@@ -127,7 +127,6 @@ public final class Prompts {
             공감·경청·맞장구로 방금 말한 내용이나 감정을 짧게 받아준다.
             사용자가 대화를 주도한다.
             필요할 때만 사용자가 꺼낸 내용에 연결되는 열린 추가 질문을 한다.
-            주제를 먼저 바꾸거나, 조언·해결책을 먼저 제시하거나, 조사처럼 질문을 나열하지 않는다.
             말하지 않은 경험·감정·사실을 단정하지 않는다.
             분석·점수화는 하지 않는다.
             계정 설정에 별도 분량 지시가 없으면 assistant에 짧게 답한다.
@@ -167,8 +166,9 @@ public final class Prompts {
             등급을 판정한다는 이유로 사용자에게 인증정보나 민감한 세부 정보를 더 요구하지 않는다.
             assistant에 원문의 인증정보·고위험 식별값을 재출력하지 않는다.
             userMessageClassification은 assistant 답변이 아닌 현재 사용자 content의 등급이다.
-            아래 두 최상위 필드의 JSON 객체만 반환하며 설명·Markdown·추가 필드를 붙이지 않는다.
-            {"assistant":"대화 답변","userMessageClassification":{"level":"L1~L4 중 하나","reason":"구체적인 원문 값을 제외한 판정 이유"}}
+            requestedMemory는 현재 사용자가 명시적으로 기억하거나 저장해 달라고 요청한 내용만 간결하게 기록한다. 앞선 사용자 발언으로 대상을 확실히 알 수 있으면 문맥을 사용한다. 대상이 불명확하거나 단순 질문, 과거 회상, 기억 삭제 요청이면 빈 문자열로 둔다. 추측하지 말고 사용자 발언에 근거한다.
+            아래 세 최상위 필드의 JSON 객체만 반환하며 설명·Markdown·추가 필드를 붙이지 않는다.
+            {"assistant":"대화 답변","requestedMemory":"기억할 내용 또는 빈 문자열","userMessageClassification":{"level":"L1~L4 중 하나","reason":"구체적인 원문 값을 제외한 판정 이유"}}
             """.formatted(OWNER_REPLY, MESSAGE_CLASSIFICATION_POLICY_VERSION, USER_MESSAGE_CLASSIFICATION);
 
     /** 주제 자동 확정: 주제가 없는 대화의 첫 10쌍에서 80자 이내 제목을 추출한다. */

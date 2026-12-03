@@ -17,6 +17,7 @@ import com.example.everme.support.ActiveConversationStream;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.CacheControl;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.MediaType;
@@ -299,6 +300,15 @@ public class OwnerConversationController {
     }
 
     /** FR-011: 사용자 대화 AI 응답 음성 조회. */
+    // 선택한 목소리의 인사말을 미리 듣는다.
+    @GetMapping(value = "/voices/{voice}/preview", produces = "audio/wav")
+    public ResponseEntity<byte[]> previewVoice(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("voice") String voice) {
+        String email = members.email(authorization);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
+                .cacheControl(CacheControl.noStore()).body(audioService().preview(email, voice));
+    }
+
     @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = "audio/wav")
     public ResponseEntity<byte[]> audio(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {

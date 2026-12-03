@@ -66,7 +66,7 @@ public class AiSchemas {
   }
 
   public Map<String, Object> ownerReplyWithClassification() {
-    return object(Map.of("assistant", string(), "userMessageClassification",
+    return object(Map.of("assistant", string(), "requestedMemory", string(), "userMessageClassification",
         object(Map.of("level", enumeration(List.of("L1", "L2", "L3", "L4")), "reason", string()))));
   }
 
