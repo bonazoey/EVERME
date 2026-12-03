@@ -90,7 +90,21 @@
     </update>
     <update id="updateProfile">
         UPDATE public.member SET name = #{name}, birth_date = #{birthDate}, nationality = #{nationality},
-                          phone = #{phone}, gender = #{gender}
+                          phone = #{phone}, gender = #{gender},
+            information = COALESCE(information, '{}'::jsonb)
+                || jsonb_build_object(
+                    'basicFacts', COALESCE(information->'basicFacts', '{}'::jsonb)
+                        || jsonb_build_object('name', CAST(#{name} AS text),
+                            'birthDate', CAST(#{birthDate} AS date),
+                            'nationality', CAST(#{nationality} AS text),
+                            'gender', CAST(#{gender} AS text)),
+                    'updatedAt', CURRENT_TIMESTAMP)
+                || CASE WHEN information->>'overview' IS NULL OR information->>'overview' = name || '님'
+                    THEN jsonb_build_object('overview', CAST(#{name} AS text) || '님')
+                    WHEN name IS DISTINCT FROM CAST(#{name} AS text) AND NULLIF(name, '') IS NOT NULL
+                    THEN jsonb_build_object('overview',
+                        replace(information->>'overview', name, CAST(#{name} AS text)))
+                    ELSE '{}'::jsonb END
         WHERE email = #{email} AND is_active = true
     </update>
     <update id="updateProfileImage">
