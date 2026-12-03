@@ -459,9 +459,7 @@ public class MemberController {
     public ResponseEntity<Void> updateSettings(@RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody SettingsRequest request) {
         String email = apiMemberContext.email(authorization);
-        if (request.getVoice() == null && (request.getPersonalityPrompt() == null || request.getPersonalityPrompt().isBlank())) return ResponseEntity.badRequest().build();
-        if (request.getPersonalityPrompt() != null && request.getPersonalityPrompt().isBlank()) return ResponseEntity.badRequest().build();
-        memberService.saveSettings(email, request.getVoice(), request.getPersonalityPrompt());
+        memberService.saveSettings(email, request.getVoice());
         return ResponseEntity.noContent().build();
     }
 

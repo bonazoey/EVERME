@@ -1,5 +1,6 @@
 package com.example.everme.exception;
 
+import com.example.everme.controller.AccessController;
 import com.example.everme.controller.OwnerConversationController;
 import com.example.everme.controller.InvitationController;
 import com.example.everme.controller.CloneController;
@@ -19,7 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 // 지정된 대화·프로필·초대 API의 오류를 처리한다. 회원 인증 API는 기존 예외 처리를 사용한다.
 @RestControllerAdvice(assignableTypes = {OwnerConversationController.class,
     ViewerConversationController.class, AnalysisController.class,
-    InvitationController.class, CloneController.class})
+    InvitationController.class, AccessController.class, CloneController.class})
 public class ApiErrorHandler {
   // 일반 백엔드로 이관한 AI·공통 코드의 오류 상태를 그대로 응답한다.
   @ExceptionHandler(ApiException.class)

@@ -56,10 +56,16 @@ public interface SessionDao {
   // 지정한 소유자·정보이용자 조합의 최신 대변인 대화 세션을 조회한다.
   Map<String, Object> selectCurrentViewerSession(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail);
 
+  // 지정한 소유자·정보이용자 조합의 대변인 대화 세션 한 건을 조회한다. 다른 사람의 세션이면 결과가 없다.
+  Map<String, Object> selectViewerSession(@Param("sessionId") Long sessionId, @Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail);
+
   // ------------------------------------------------------------------------------------------------------------------
   // selectAll
   // ------------------------------------------------------------------------------------------------------------------
 
   // 소유자의 대화 세션 목록을 최신순으로 조회한다.
   List<Map<String, Object>> selectAllOwnerSessions(@Param("ownerEmail") String ownerEmail);
+
+  // 정보이용자의 대변인 대화 중 질문이 있고 지금 이용 권한이 있는 클론과의 대화를 마지막 질문 순으로 조회한다.
+  List<Map<String, Object>> selectAllViewerSessions(@Param("viewerEmail") String viewerEmail);
 }

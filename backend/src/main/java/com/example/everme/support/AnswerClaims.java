@@ -5,6 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import com.example.everme.common.JsonUtils;
 import com.example.everme.exception.ApiException;
@@ -25,7 +26,47 @@ public final class AnswerClaims {
           "PARTIAL_INFERENCE",
           "OUTDATED_RECORD");
 
+  // 음성으로 읽을 때 추론 문장 앞에 붙이는 표현. 화면의 '추론' 표시가 음성에서는 보이지 않아 말로 알린다.
+  private static final String INFERENCE_PREFIX = "제 추측으로는";
+  // 소리 내어 읽지 않는 기호. 음성 전사를 원문과 비교할 때 불필요하게 막히지 않도록 뺀다.
+  // 따옴표는 단어에 붙어 있으므로 그냥 지우고("수채화"를 → 수채화를), 괄호·마크다운 기호는 공백으로 바꾼다.
+  private static final Pattern QUOTES = Pattern.compile("[\"“”‘’]");
+  private static final Pattern UNSPOKEN = Pattern.compile("[\\[\\](){}「」『』<>*_`#]");
+
   private AnswerClaims() {}
+
+  // 저장된 답변으로 음성에서 읽을 문장을 만든다.
+  // 추론 문장 앞에는 "제 추측으로는"을 붙이고, 불확실성이 '확실'이 아니면 그 설명(없으면 기본 문장)을 마지막에 덧붙인다.
+  // 문장 목록이 없는 예전 답변은 답변 전체를 읽는다.
+  public static String speech(Map<String, Object> response) {
+    List<String> sentences = new ArrayList<>();
+    for (Object claim : JsonUtils.list(response.get("claims"))) {
+      String text = readable(JsonUtils.text(JsonUtils.path(claim, "text")));
+      if (text.isEmpty()) continue;
+      if ("INFERENCE".equals(JsonUtils.text(JsonUtils.path(claim, "type"))) && !text.startsWith(INFERENCE_PREFIX)) {
+        text = INFERENCE_PREFIX + " " + text;
+      }
+      sentences.add(text);
+    }
+    if (sentences.isEmpty()) {
+      String answer = readable(JsonUtils.text(response.get("answer")));
+      if (!answer.isEmpty()) sentences.add(answer);
+    }
+    Map<String, Object> uncertainty = JsonUtils.map(response.get("uncertainty"));
+    String level = JsonUtils.text(uncertainty.get("level"));
+    if (!sentences.isEmpty() && !level.isEmpty() && !"CERTAIN".equals(level)) {
+      String note = readable(JsonUtils.text(uncertainty.get("note")));
+      if (note.isEmpty()) note = "UNCERTAIN".equals(level) ? "확실하지 않은 내용이에요." : "일부는 확실하지 않아요.";
+      sentences.add(note);
+    }
+    return String.join(" ", sentences);
+  }
+
+  // 읽지 않는 기호를 빼고 연속 공백을 하나로 줄인다.
+  private static String readable(String text) {
+    String unquoted = QUOTES.matcher(text).replaceAll("");
+    return UNSPOKEN.matcher(unquoted).replaceAll(" ").replaceAll("\\s+", " ").trim();
+  }
 
   // 문장 목록과 불확실성을 검증·보정하고, 단계 검증에 필요한 파생 필드를 채운 답변을 반환한다.
   public static Map<String, Object> normalize(Map<String, Object> output, AnswerEvidence evidence) {

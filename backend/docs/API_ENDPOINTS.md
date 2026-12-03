@@ -46,7 +46,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | MemberController | POST | `/api/member/profile-image` | multipart file | FR-006: 프로필 이미지 업로드. |
 | MemberController | DELETE | `/api/member` | 없음 | FR-007; NFR-013: 회원탈퇴 및 논리 비활성화.  |
 | MemberController | GET | `/api/member/conversation-settings` | 없음 | FR-019: 대화 설정. |
-| MemberController | PATCH | `/api/member/conversation-settings` | SettingsRequest | FR-019: 음성 종류 변경. |
+| MemberController | PATCH | `/api/member/conversation-settings` | SettingsRequest: 필수 voice | FR-019: 음성 종류 변경. 성격 설정 필드는 제거됨. |
 | MemberController | GET | `/api/member/profile-image` | Authorization | 본인 프로필 이미지 조회. |
 | MemberController | GET | `/api/member/data-export` | Authorization | 회원 데이터 JSON 다운로드. |
 | MemberController | GET | `/api/member/login-sessions` | Authorization | 본인 로그인 세션 목록. |

@@ -15,9 +15,7 @@
                         'nationality', CAST(#{nationality} AS text),
                         'gender', CAST(#{gender} AS text)
                     ),
-                    'keyFacts', NULL,
-                    'keyMemories', NULL,
-                    'recurringTopics', NULL,
+                    'keyMemories', '[]'::jsonb,
                     'updatedAt', COALESCE(CAST(#{createdAt} AS timestamp), CURRENT_TIMESTAMP)
                 ))
     </insert>
@@ -27,7 +25,7 @@
     </insert>
 
     <select id="selectSettings" resultType="map">
-        SELECT voice_code AS "voice", personality_prompt AS "personalityPrompt"
+        SELECT voice_code AS "voice"
         FROM everme_settings WHERE member_email = #{email}
     </select>
     <insert id="ensureSettings">
@@ -35,10 +33,24 @@
     </insert>
     <update id="saveSettings">
         UPDATE everme_settings SET
-            voice_code = COALESCE(#{voice}, voice_code),
-            personality_prompt = COALESCE(#{personalityPrompt}, personality_prompt),
+            voice_code = #{voice},
             updated_at = CURRENT_TIMESTAMP
         WHERE member_email = #{email}
+    </update>
+
+    <update id="updateRequestedMemory">
+        UPDATE member
+        SET information = jsonb_set(
+            COALESCE(information, '{}'::jsonb) - 'keyFacts' - 'recurringTopics',
+            '{keyMemories}',
+            COALESCE((SELECT jsonb_agg(item) FROM jsonb_array_elements(
+                CASE WHEN jsonb_typeof(information-&gt;'keyMemories') = 'array'
+                     THEN information-&gt;'keyMemories' ELSE '[]'::jsonb END
+            ) AS item WHERE item-&gt;&gt;'sourceMessageId' IS DISTINCT FROM CAST(#{messageId} AS text)), '[]'::jsonb)
+            || CASE WHEN #{memory} = '' THEN '[]'::jsonb ELSE jsonb_build_array(jsonb_build_object(
+                'text', #{memory}, 'sourceMessageId', CAST(#{messageId} AS text), 'level', #{level}, 'createdAt', CURRENT_TIMESTAMP)) END,
+            true)
+        WHERE email = #{email} AND is_active = true
     </update>
 
     <update id="updatePassword">

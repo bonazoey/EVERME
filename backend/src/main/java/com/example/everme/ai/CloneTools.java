@@ -2,6 +2,8 @@ package com.example.everme.ai;
 
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -17,7 +19,9 @@ import org.springframework.ai.tool.method.MethodToolCallback;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.exception.ApiException;
 import com.example.everme.support.Catalog;
+import com.example.everme.service.KeywordSearchService;
 import com.example.everme.service.MemoryService;
+import com.example.everme.service.NeighborContextService;
 import com.example.everme.service.AnalysisService;
 
 import com.example.everme.support.Validation;
@@ -41,30 +45,45 @@ public class CloneTools {
   private static final Set<String> SENSITIVE_PROFILE_CODES =
       Set.of("values.health", "values.spirituality", "habits.health_checks");
 
+  // 기억 검색 도구가 최근 원문(최근 100쌍)에서 추가로 돌려주는 최대 건수. 관련 없는 근거가 늘지 않도록 작게 둔다.
+  private static final int RECENT_TOOL_LIMIT = 5;
+  // 기억 검색 도구가 받는 최대 키워드 수와 키워드 검색으로 돌려주는 최대 건수
+  private static final int MAX_TOOL_KEYWORDS = 5;
+  private static final int KEYWORD_TOOL_LIMIT = 5;
+
   private final AnalysisService analysis;
   private final Catalog catalog;
   private final AiSchemas schemas;
   private final MemoryService retrieval;
+  private final KeywordSearchService keywordSearch;
+  private final NeighborContextService neighborContext;
 
   // 생성자
   public CloneTools(
-      AnalysisService analysis, Catalog catalog, AiSchemas schemas, MemoryService retrieval) {
+      AnalysisService analysis, Catalog catalog, AiSchemas schemas, MemoryService retrieval,
+      KeywordSearchService keywordSearch, NeighborContextService neighborContext) {
     this.analysis = analysis;
     this.catalog = catalog;
     this.schemas = schemas;
     this.retrieval = retrieval;
+    this.keywordSearch = keywordSearch;
+    this.neighborContext = neighborContext;
   }
 
-  // 정보이용자 접근 등급 이하의 장기 기억만 검색하는 도구를 구성하는 메소드
-  public ToolCallback memory(String owner, int maxAccessLevel) {
+  // 정보이용자 접근 등급 이하의 최근 원문과 장기 기억을 검색하는 도구를 구성하는 메소드
+  // knownSourceIds는 답변 전 검색으로 이미 제공한 최근 원문 id이며, 도구 결과에서 다시 싣지 않는다.
+  public ToolCallback memory(String owner, int maxAccessLevel, Set<String> knownSourceIds) {
     return callback(
         owner,
         schemas.tool(
             "searchLongTermMemory",
-            "현재 컨텍스트의 근거가 부족할 때 소유자 장기 기억 검색",
-            Map.of("query", schemas.string())),
+            "현재 근거가 부족할 때 소유자의 최근 대화 원문과 장기 기억을 검색. "
+                + "query는 질문 대상의 구체적인 이름·동의어·관련어를 넣어 넓힌 벡터 검색어, "
+                + "keywords는 원문에 글자 그대로 들어 있을 만한 두 글자 이상 명사 1~5개(예: 수채화, 합창단, 고양이)",
+            Map.of("query", schemas.string(), "keywords", schemas.array(schemas.string(), 1, MAX_TOOL_KEYWORDS))),
+        Map.of("ownerEmail", owner, "maxAccessLevel", maxAccessLevel, "knownSourceIds", Set.copyOf(knownSourceIds)),
         String.class,
-        Map.of("ownerEmail", owner, "maxAccessLevel", maxAccessLevel));
+        List.class);
   }
 
   // 현재 정보이용자의 대화방 이력 검색 도구를 구성하는 메소드
@@ -75,8 +94,8 @@ public class CloneTools {
             "searchViewerHistory",
             "현재 대화 문맥과 요약에 없는 정보이용자 본인의 이전 대화를 현재 대화방에서 검색",
             Map.of("query", schemas.string())),
-        String.class,
-        Map.of("ownerEmail", owner, "viewerEmail", viewer, "sessionId", session));
+        Map.of("ownerEmail", owner, "viewerEmail", viewer, "sessionId", session),
+        String.class);
   }
 
   @Tool(description = "정보이용자 본인의 현재 대화방 이력을 검색합니다. 소유자 사실 근거가 아닙니다.")
@@ -104,17 +123,67 @@ public class CloneTools {
     return items;
   }
 
-  // 소유자의 장기 기억을 검색하는 도구 메소드
-  @Tool(description = "현재 컨텍스트의 근거가 부족할 때 소유자 장기 기억을 검색합니다.")
+  // 소유자의 최근 원문과 장기 기억을 모델이 만든 검색어로 검색하는 도구 메소드
+  // 답변 전 검색은 질문 문장 그대로 찾기 때문에, 질문과 표현이 다른 원문(예: "AI" 질문과 "클로드" 기록)을 놓칠 수 있다.
+  // 그래서 최근 원문도 넓힌 검색어로 다시 찾는다. 최근 원문은 route=SESSION_RAG, 장기 기억은 route=MEMORY로 구분한다.
+  // 벡터 검색이 놓친 원문(긴 원문 속 특정 단어)은 keywords로 글자 포함 여부를 검색해 보완한다(하이브리드 검색).
+  @Tool(description = "현재 근거가 부족할 때 소유자의 최근 대화 원문과 장기 기억을 검색합니다.")
   public List<Object> searchLongTermMemory(
-      @ToolParam(description = "질문과 관련된 기억 검색어") String query, ToolContext toolContext) {
+      @ToolParam(description = "질문 대상의 구체적인 이름·동의어를 넣어 넓힌 벡터 검색어") String query,
+      @ToolParam(description = "원문에 글자 그대로 들어 있을 만한 두 글자 이상 명사 1~5개") List<String> keywords,
+      ToolContext toolContext) {
     String owner = owner(toolContext);
     Validation.text(query, 1000, "검색어");
+    int maxAccessLevel = maxAccessLevel(toolContext);
+    // 답변 전 검색으로 이미 준 원문과 이번 도구 결과끼리 중복되지 않게 이미 실은 id를 모은다.
+    Set<String> seen = knownSourceIds(toolContext);
     List<Object> items = JsonUtils.array();
-    for (Document document : retrieval.memories(owner, query, maxAccessLevel(toolContext))) {
+    int recentCount = 0;
+    for (Document document : retrieval.context(owner, null, query, maxAccessLevel)) {
+      if (recentCount >= RECENT_TOOL_LIMIT) break;
+      if (!seen.add(document.getId())) continue;
+      Map<String, Object> item = JsonUtils.object();
+      item.put("id", document.getId());
+      item.put("route", "SESSION_RAG");
+      item.put("messageId", document.getId());
+      item.put("content", String.valueOf(document.getMetadata().get("user_text")));
+      item.put("sessionId", String.valueOf(document.getMetadata().get("session_id")));
+      item.put("scope", "OWNER_FACT");
+      if (document.getScore() != null) item.put("similarity", document.getScore());
+      items.add(item);
+      recentCount++;
+    }
+    // 이미 실은 원문을 건너뛰어도 5건을 채울 수 있게 DB에서는 두 배를 받아 온다.
+    int keywordCount = 0;
+    for (Map<String, Object> row : keywordSearch.search(owner, query, keywords, maxAccessLevel, KEYWORD_TOOL_LIMIT * 2)) {
+      if (keywordCount >= KEYWORD_TOOL_LIMIT) break;
+      String id = String.valueOf(row.get("id"));
+      if (!seen.add(id)) continue;
+      keywordCount++;
+      Map<String, Object> item = JsonUtils.object();
+      item.put("id", id);
+      item.put("route", "SESSION_RAG");
+      item.put("messageId", id);
+      item.put("content", JsonUtils.text(row.get("user_text")));
+      item.put("sessionId", String.valueOf(row.get("session_id")));
+      item.put("scope", "OWNER_FACT");
+      item.put("matchedKeywordCount", ((Number) row.get("matched")).intValue());
+      if (row.get("similarity") instanceof Number similarity) item.put("similarity", similarity.doubleValue());
+      items.add(item);
+    }
+    // 찾은 최근 원문마다 같은 대화방의 바로 앞뒤 원문을 context로 붙인다. 이미 실은 원문은 다시 싣지 않는다.
+    List<String> anchorIds = new ArrayList<String>();
+    for (Object item : items) anchorIds.add(JsonUtils.text(JsonUtils.path(item, "id")));
+    Map<String, List<Map<String, Object>>> neighbors = neighborContext.neighbors(owner, anchorIds, maxAccessLevel, seen);
+    for (Object item : items) {
+      List<Map<String, Object>> context = neighbors.get(JsonUtils.text(JsonUtils.path(item, "id")));
+      if (context != null) JsonUtils.map(item).put("context", context);
+    }
+    for (Document document : retrieval.memories(owner, query, maxAccessLevel)) {
       Map<String, Object> meta = JsonUtils.map(JsonUtils.convert(TOOL_JSON, document.getMetadata()));
       Map<String, Object> item = JsonUtils.object();
       item.put("id", "memory:" + document.getId());
+      item.put("route", "MEMORY");
       item.put("kind", JsonUtils.text(meta.get("kind")));
       item.put(
           "content",
@@ -143,8 +212,8 @@ public class CloneTools {
             "getAnalysisProfile",
             "기억으로 판단 불가능한 성향·선택을 추정할 때 관련 요소 조회",
             Map.of("codes", schemas.array(schemas.enumeration(codes), 1, 20))),
-        List.class,
-        Map.of("ownerEmail", owner, "maxAccessLevel", maxAccessLevel));
+        Map.of("ownerEmail", owner, "maxAccessLevel", maxAccessLevel),
+        List.class);
   }
 
   // 소유자의 분석 프로필을 조회하는 도구 메소드
@@ -189,9 +258,9 @@ public class CloneTools {
     }
   }
 
-  // 서버가 선택한 소유자·접근 범위와 도구 콜백을 연결하는 메소드
+  // 서버가 선택한 소유자·접근 범위와 도구 콜백을 연결하는 메소드 (argumentTypes는 ToolContext 앞의 도구 인자 타입 순서)
   private ToolCallback callback(
-      String owner, Map<String, Object> schema, Class<?> argumentType, Map<String, Object> scope) {
+      String owner, Map<String, Object> schema, Map<String, Object> scope, Class<?>... argumentTypes) {
     ToolDefinition definition =
         ToolDefinition.builder()
             .name(JsonUtils.text(schema.get("name")))
@@ -199,13 +268,16 @@ public class CloneTools {
             .inputSchema(JsonUtils.write(TOOL_JSON, schema.get("parameters")))
             .build();
     MethodToolCallback delegate;
+    Class<?>[] parameterTypes = new Class<?>[argumentTypes.length + 1];
+    for (int i = 0; i < argumentTypes.length; i++) parameterTypes[i] = argumentTypes[i];
+    parameterTypes[argumentTypes.length] = ToolContext.class;
     try {
       delegate =
           MethodToolCallback.builder()
               .toolDefinition(definition)
               .toolObject(this)
               .toolMethod(
-                  CloneTools.class.getMethod(definition.name(), argumentType, ToolContext.class))
+                  CloneTools.class.getMethod(definition.name(), parameterTypes))
               // 도구 결과(Map·List)는 JSON 문자열로 모델에 돌려준다. toString()은 JSON이 아니다.
               .toolCallResultConverter((result, type) -> JsonUtils.write(TOOL_JSON, result))
               .build();
@@ -238,8 +310,8 @@ public class CloneTools {
           return delegate.call(input, toolContext);
         } catch (RuntimeException failure) {
           for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof ApiException apiException) {
-              throw apiException;
+            if (cause instanceof ApiException labException) {
+              throw labException;
             }
           }
           ApiException wrapped = ApiException.invalid("도구 실행에 실패했습니다.");
@@ -262,6 +334,15 @@ public class CloneTools {
       throw ApiException.invalid("도구 실행에 접근 등급이 필요합니다.");
     }
     return level;
+  }
+
+  // 답변 전 검색으로 이미 제공한 최근 원문 id를 서버 도구 컨텍스트에서 읽는 메소드 (없으면 빈 집합)
+  private Set<String> knownSourceIds(ToolContext toolContext) {
+    Set<String> known = new HashSet<String>();
+    if (toolContext != null && toolContext.getContext().get("knownSourceIds") instanceof Set<?> ids) {
+      for (Object id : ids) known.add(String.valueOf(id));
+    }
+    return known;
   }
 
   // 서버 도구 컨텍스트의 소유자를 확인하는 메소드

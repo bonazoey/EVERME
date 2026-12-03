@@ -17,14 +17,16 @@ public interface MemberDao {
 
     int ensureSettings(@Param("email") String email);
 
-    int saveSettings(@Param("email") String email, @Param("voice") String voice,
-                     @Param("personalityPrompt") String personalityPrompt);
+    int saveSettings(@Param("email") String email, @Param("voice") String voice);
 
     int insertDefaultSettings(@Param("email") String email);
 
     public Member selectById(@Param ("email") String email);
 
     Member selectForLogin(@Param("email") String email);
+
+    // 원본 메시지에 연결된 명시적 기억을 교체하거나 삭제한다.
+    int updateRequestedMemory(@Param("email") String email, @Param("messageId") Long messageId, @Param("memory") String memory, @Param("level") String level);
 
     int updatePassword(@Param("email") String email, @Param("password") String password);
 

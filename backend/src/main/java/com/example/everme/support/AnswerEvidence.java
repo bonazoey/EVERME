@@ -62,7 +62,9 @@ public final class AnswerEvidence {
               types.contains("SESSION_RAG")
                   && !types.contains("MEMORY")
                   && !types.contains("PROFILE");
-          case "MEMORY" -> types.contains("MEMORY") && !types.contains("PROFILE");
+          // 기억 검색 도구는 최근 원문(SESSION_RAG)도 돌려준다. 도구 사용 여부는 CloneConversationService가 따로 확인한다.
+          case "MEMORY" ->
+              (types.contains("MEMORY") || types.contains("SESSION_RAG")) && !types.contains("PROFILE");
           case "PROFILE" -> types.contains("PROFILE") && JsonUtils.bool(answer.get("inferred"));
           case "INSUFFICIENT" -> true;
           default -> false;

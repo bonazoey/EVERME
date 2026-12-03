@@ -102,21 +102,19 @@ Table public.everme_settings {
   id bigint [pk, increment]
   member_email varchar(254) [not null, unique, ref: > public.member.email]
   voice_code varchar(80) [not null, default: 'male-calm', note: '화면의 목소리 선택 코드. TTS 제공자의 실제 음성 ID는 서버에서 매핑']
-  personality_code varchar(40) [not null, default: 'warm', note: '대화 상대 AI의 응대 스타일. 분석된 소유자 성향이나 합성 persona와 구분']
   updated_at timestamptz [not null, default: `now()`]
 
   checks {
     `voice_code IN ('male-calm','male-warm','male-bright','male-clear','female-calm','female-warm','female-bright')` [name: 'everme_settings_voice_code']
-    `personality_code IN ('warm','bright','calm','curious','clear')` [name: 'everme_settings_personality_code']
   }
   Note: '''
     회원당 설정 한 행을 유지한다. 기본값은 현재 계정 설정 화면의 초기 선택과 맞춘 설계 기본값이다.
     회원가입 시 초기 행을 생성하거나 최초 설정 저장 시 생성한다. 행이 없는 회원에게는 서버가 같은 기본값을 적용한다.
     updated_at의 DEFAULT는 INSERT에만 적용되므로 변경 시 서버 또는 후속 SQL 트리거에서 갱신한다.
-    선택 코드와 프롬프트·TTS 음성의 매핑은 서버가 관리하며 임의 프롬프트나 공급자 음성 ID를 요청에서 그대로 사용하지 않는다.
-    이 설정은 사용자와 대화하는 AI에만 적용한다. 정보이용자에게 답하는 클론의 profile_* 성향을 덮어쓰지 않는다.
+    목소리 선택 코드와 TTS 음성의 매핑은 서버가 관리한다. 이 테이블에는 음성 설정만 보관한다.
+    분석된 profile_* 성향과 클론 persona는 별도 데이터로 유지한다.
     선택지 추가 시 서버 허용 목록·화면·DB CHECK를 함께 변경한다. 관리자 편집이 필요해지면 템플릿 테이블 분리를 검토한다.
-    실제 제공자 음성 지원 여부와 API의 voice/personality 필드 연결은 후속 구현에서 확인한다.
+    실제 제공자 음성 지원 여부와 API의 voice 필드 연결은 후속 구현에서 확인한다.
   '''
 }
 
@@ -144,6 +142,7 @@ Table public.viewer_groups {
   id bigint [pk, increment]
   owner_email varchar(254) [not null, ref: > public.member.email]
   name varchar(80) [not null]
+  max_access_level int [not null, default: 1, note: '그룹 접근 범위. 그룹원의 개인 최대 접근 등급은 이 값을 넘을 수 없다']
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
   deleted_at timestamptz [note: '그룹 해제 시 기록. 구성원의 접근 권한 자체는 유지']
@@ -154,6 +153,7 @@ Table public.viewer_groups {
   }
   checks {
     `length(trim(name)) > 0` [name: 'viewer_groups_name_not_blank']
+    `max_access_level BETWEEN 1 AND 4` [name: 'viewer_groups_max_access_level_range']
   }
   Note: '''
     그룹 이동·해제는 access_grants.group_id 변경으로 처리하므로 별도 그룹 구성원 테이블은 두지 않는다.

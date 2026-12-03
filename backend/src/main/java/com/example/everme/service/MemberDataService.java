@@ -27,10 +27,9 @@ public class MemberDataService {
     return row;
   }
 
-  // 계정 설정에서 선택한 AI 응답 스타일을 조회한다.
-  public String personalityPrompt(String email) {
-    Map<String, Object> settings = memberDao.selectSettings(email);
-    return settings == null ? null : (String) settings.get("personalityPrompt");
+  // 명시적으로 기억하도록 요청한 내용을 원본 메시지와 함께 저장한다.
+  public void updateRequestedMemory(String email, Long messageId, String memory, String level) {
+    memberDao.updateRequestedMemory(email, messageId, memory, level);
   }
 
   // 음성 응답에 사용할 회원의 음성 코드를 조회한다.

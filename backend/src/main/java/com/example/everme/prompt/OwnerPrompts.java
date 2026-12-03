@@ -118,8 +118,9 @@ public final class OwnerPrompts {
             등급을 판정한다는 이유로 사용자에게 인증정보나 민감한 세부 정보를 더 요구하지 않는다.
             assistant에 원문의 인증정보·고위험 식별값을 재출력하지 않는다.
             userMessageClassification은 assistant 답변이 아닌 현재 사용자 content의 등급이다.
-            최상위 필드는 assistant와 userMessageClassification만 사용한다.
-            {"assistant":"대화 답변","userMessageClassification":{"level":"L1~L4 중 하나","reason":"구체적인 원문 값을 제외한 판정 이유"}}
+            requestedMemory는 현재 사용자가 명시적으로 기억하거나 저장해 달라고 요청한 내용만 간결하게 기록한다. 앞선 사용자 발언으로 대상을 확실히 알 수 있으면 문맥을 사용한다. 대상이 불명확하거나 단순 질문, 과거 회상, 기억 삭제 요청이면 빈 문자열로 둔다. 추측하지 말고 사용자 발언에 근거한다.
+            아래 세 최상위 필드의 JSON 객체만 반환하며 설명·Markdown·추가 필드를 붙이지 않는다.
+            {"assistant":"대화 답변","requestedMemory":"기억할 내용 또는 빈 문자열","userMessageClassification":{"level":"L1~L4 중 하나","reason":"구체적인 원문 값을 제외한 판정 이유"}}
             """.formatted(OWNER_REPLY, AnalysisPrompts.USER_MESSAGE_CLASSIFICATION);
 
     // 첫 대화 10쌍에서 공통 주제를 찾아 제목을 붙인다.
