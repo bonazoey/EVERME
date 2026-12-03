@@ -15,7 +15,6 @@ import com.example.everme.dao.SessionDao;
 import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.EvidenceDao;
 import com.example.everme.entity.SessionMessages;
-import com.example.everme.entity.Sessions;
 import com.example.everme.exception.ApiException;
 import com.example.everme.prompt.Prompts;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -66,12 +65,6 @@ public class CloneConversationService {
   }
 
   private static final Logger log = LoggerFactory.getLogger(CloneConversationService.class);
-
-  // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
-  public Map<String, Object> start(String ownerEmail, Sessions session, Long sourceSessionId) {
-    String viewerEmail = session.getViewerEmail() == null ? ownerEmail : session.getViewerEmail();
-    return start(ownerEmail, viewerEmail, sourceSessionId);
-  }
 
   // 현재 문맥과 검색 도구를 이용해 정보이용자 접근 등급 안에서 대변인 답변을 생성하고 원문을 보존한다.
   public Map<String, Object> answer(String ownerEmail, String viewerEmail, SessionMessages message, int maxAccessLevel) {

@@ -17,6 +17,7 @@ import {
   viewerErrorMessage,
 } from "@/app/apis/viewerApi";
 import ChatInput from "./ChatInput";
+import { playVerifiedAudio } from "./verifiedAudioPlayback.mjs";
 import EvermeMascot from "@/components/EvermeMascot";
 import Button from "@/components/Button";
 import Badge from "@/components/Badge";
@@ -208,6 +209,8 @@ export default function ChatContent({
     void stopOwnerMessage(jwt, active.requestId).catch(() => {});
   }, [jwt]);
   const audioRef = useRef(null);
+  const audioStoppingRef = useRef(Promise.resolve());
+  const warmingAudioRef = useRef(new Map());
   const [audioMessageId, setAudioMessageId] = useState(null);
   const sessionIdRef = useRef(null);
   useEffect(() => () => {
@@ -454,7 +457,7 @@ export default function ChatContent({
             if (controller.signal.aborted) return;
             setSentTurns((previous) => previous.map((turn, index) =>
               index === previous.length - 1 ? { ...turn, assistant: turn.assistant + delta } : turn));
-          });
+          }, voice);
         if (!data) {
           setSentTurns((previous) => previous.slice(0, -1));
           setMessage("");
@@ -473,7 +476,8 @@ export default function ChatContent({
           router.replace(base + "?conversation=" + encodeURIComponent(id));
         }
         const lastTurn = data.turns.at(-1);
-        return voice ? { text: lastTurn?.assistant_text, conversationId: data.id, messageId: lastTurn?.id } : true;
+        return voice ? { text: lastTurn?.assistant_text, conversationId: data.id, messageId: lastTurn?.id,
+          initialAudio: data.initialAudio } : true;
       } catch (failure) {
         setSentTurns((previous) => previous.slice(0, -1));
         setMessage("");
@@ -502,7 +506,23 @@ export default function ChatContent({
     active.player?.pause();
     if (active.url) URL.revokeObjectURL(active.url);
     setAudioMessageId(null);
-    if (!active.player) void stopOwnerMessageAudio(jwt, active.conversationId, active.messageId).catch(() => {});
+    audioStoppingRef.current = stopOwnerMessageAudio(jwt, active.conversationId, active.messageId).catch(() => {});
+  }
+  function warmAudio(messageId) {
+    const id = sessionIdRef.current ?? conversationId;
+    if (!jwt || !id || !messageId || voiceActive) return;
+    const cacheKey = `${id}:${messageId}`;
+    const now = Date.now();
+    const warmedAt = warmingAudioRef.current.get(cacheKey);
+    if (warmedAt && now - warmedAt < 110000) return;
+    warmingAudioRef.current.set(cacheKey, now);
+    if (warmingAudioRef.current.size > 32) {
+      warmingAudioRef.current.delete(warmingAudioRef.current.keys().next().value);
+    }
+    // 재생은 클릭할 때만 시작한다. 요청 결과는 서버의 짧은 검증 음성 캐시에 남긴다.
+    void getOwnerMessageAudio(jwt, id, messageId, undefined, 0).catch(() => {
+      if (warmingAudioRef.current.get(cacheKey) === now) warmingAudioRef.current.delete(cacheKey);
+    });
   }
   async function playAudio(messageId) {
     if (audioRef.current?.messageId === messageId) { stopAudio(); return; }
@@ -514,12 +534,23 @@ export default function ChatContent({
     setAudioMessageId(messageId);
     setError("");
     try {
-      const { data } = await getOwnerMessageAudio(jwt, id, messageId, active.controller.signal);
-      if (audioRef.current !== active) return;
-      active.url = URL.createObjectURL(data);
-      active.player = new Audio(active.url);
-      active.player.onended = () => { if (audioRef.current === active) stopAudio(); };
-      await active.player.play();
+      active.player = new Audio();
+      const clickedAt = performance.now();
+      let playbackMeasured = false;
+      await playVerifiedAudio({ audio: active.player, signal: active.controller.signal,
+        onPlaying: () => {
+          if (playbackMeasured) return;
+          playbackMeasured = true;
+          console.info("owner_audio_playback", { messageId, clickToPlaybackMs: Math.round(performance.now() - clickedAt) });
+        },
+        load: async (segment, signal) => {
+          await audioStoppingRef.current;
+          if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+          const response = await getOwnerMessageAudio(jwt, id, messageId, signal, segment);
+          return { blob: response.data, segmentCount: Number(response.headers["x-audio-segments"] ?? 1) };
+        },
+      });
+      if (audioRef.current === active) { audioRef.current = null; setAudioMessageId(null); }
     } catch {
       if (audioRef.current === active) {
         stopAudio();
@@ -807,6 +838,8 @@ export default function ChatContent({
                         aria-label={audioMessageId === turn.id ? "음성 중단" : "답변 음성 재생"}
                         title={audioMessageId === turn.id ? "음성 중단" : "답변 음성 재생"}
                         disabled={voiceActive}
+                        onPointerEnter={() => warmAudio(turn.id)}
+                        onFocus={() => warmAudio(turn.id)}
                         onClick={() => playAudio(turn.id)}>
                         <Icon name={audioMessageId === turn.id ? "stop" : "speaker"} size={17} />
                       </button>}
@@ -884,7 +917,7 @@ export default function ChatContent({
             onVoiceTurn={viewer ? undefined : (text) => send(text, { voice: true })}
             onVoiceStart={() => { stopAudio(); setVoiceActive(true); }}
             onVoiceEnd={() => { setVoiceActive(false); }}
-            generating={sending && !viewer} disabled={sending || loading || editing} />}
+            generating={sending && !viewer} disabled={loading || editing} />}
           <small className="ui-muted text-muted">
             {viewer
               ? "AI 답변은 참고용이며, 본인의 의사결정이나 동의를 대신하지 않습니다."

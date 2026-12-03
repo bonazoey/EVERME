@@ -4,7 +4,6 @@ import java.util.ArrayList;
 
 import com.example.everme.dto.QueryResponse;
 import com.example.everme.entity.SessionMessages;
-import com.example.everme.entity.Sessions;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -30,21 +29,32 @@ public class OwnerDialogueService {
   }
 
   // 저장된 메시지는 후속 분석 실패와 무관하게 반환하고 미완료 처리는 다음 메시지에서 재시도한다.
-  public Map<String, Object> message(String email, Sessions session, SessionMessages message) {
-    return message(email, session, message, null, null, () -> false);
+  public Map<String, Object> message(String email, SessionMessages message) {
+    return message(email, message, null, null, () -> false);
   }
 
-  public Map<String, Object> message(String email, Sessions session, SessionMessages message,
+  public Map<String, Object> message(String email, SessionMessages message,
       Consumer<String> onDelta) {
-    return message(email, session, message, null, onDelta, () -> false);
+    return message(email, message, null, onDelta, () -> false);
   }
 
-  public Map<String, Object> message(String email, Sessions session, SessionMessages message,
+  public Map<String, Object> message(String email, SessionMessages message,
       Consumer<String> onDelta, BooleanSupplier cancelled) {
-    return message(email, session, message, null, onDelta, cancelled);
+    return message(email, message, null, onDelta, cancelled);
   }
 
-  public Map<String, Object> message(String email, Sessions session, SessionMessages message,
+  public Map<String, Object> message(String email, SessionMessages message,
+      String selectedQuestion, Consumer<String> onDelta, BooleanSupplier cancelled) {
+    return respond(email, message.getSessionId(), message.getUserText(), selectedQuestion, onDelta, cancelled);
+  }
+
+  // 새 대화에는 본문 하나만 필요하므로 엔티티로 감싸지 않는다.
+  public Map<String, Object> create(String email, String content, String selectedQuestion,
+      Consumer<String> onDelta, BooleanSupplier cancelled) {
+    return respond(email, null, content, selectedQuestion, onDelta, cancelled);
+  }
+
+  private Map<String, Object> respond(String email, Long sessionId, String content,
       String selectedQuestion, Consumer<String> onDelta, BooleanSupplier cancelled) {
     List<String> questions = assessments.suggestedQuestions(email);
     if (questions == null) questions = List.of();
@@ -54,8 +64,8 @@ public class OwnerDialogueService {
       questions = new ArrayList<>(questions);
       questions.add(question);
     }
-    Map<String, Object> response = conversations.message(email, session.getSessionId(), session.getTopic(),
-        message.getUserText(), questions, question, onDelta, cancelled);
+    Map<String, Object> response = conversations.message(email, sessionId, null,
+        content, questions, question, onDelta, cancelled);
     Long id = ((Number) response.get("id")).longValue();
     Runnable followUp = () -> {
       try {

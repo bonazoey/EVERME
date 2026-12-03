@@ -1,7 +1,6 @@
 package com.example.everme.service;
 
 import com.example.everme.entity.SessionMessages;
-import com.example.everme.entity.Sessions;
 import com.example.everme.dto.QueryResponse;
 import java.util.List;
 import java.util.Map;
@@ -35,7 +34,7 @@ class OwnerDialogueTests {
     OwnerDialogueService service = new OwnerDialogueService(conversations, analysis, assessments);
     try {
       assertSame(response, assertTimeoutPreemptively(Duration.ofSeconds(2),
-          () -> service.message("owner", new Sessions(), new SessionMessages(), delta -> {})));
+          () -> service.message("owner", new SessionMessages(), delta -> {})));
       assertTrue(started.await(2, TimeUnit.SECONDS));
       assertEquals(1, finished.getCount());
     } finally {
@@ -104,7 +103,7 @@ class OwnerDialogueTests {
     message.setUserText("지난여름에 다녀왔어");
 
     new OwnerDialogueService(conversations, analysis, assessments).message(
-        "owner", new Sessions(), message, "어떤 경험이 있었나요?", null, () -> false);
+        "owner", message, "어떤 경험이 있었나요?", null, () -> false);
 
     verify(conversations).message(eq("owner"), isNull(), isNull(), eq("지난여름에 다녀왔어"),
         eq(List.of("어떤 경험이 있었나요?")), eq("어떤 경험이 있었나요?"), isNull(), any());
@@ -115,7 +114,6 @@ class OwnerDialogueTests {
     OwnerConversationService conversations = mock(OwnerConversationService.class);
     AnalysisService analysis = mock(AnalysisService.class);
     DashboardAssessmentService assessments = mock(DashboardAssessmentService.class);
-    Sessions session = new Sessions();
     SessionMessages message = new SessionMessages();
     Map<String, Object> response = Map.of("id", 42L);
     when(conversations.message(org.mockito.ArgumentMatchers.eq("owner"),
@@ -124,12 +122,12 @@ class OwnerDialogueTests {
         org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
         org.mockito.ArgumentMatchers.any())).thenReturn(response);
     OwnerDialogueService service = new OwnerDialogueService(conversations, analysis, assessments);
-    assertSame(response, service.message("owner", session, message));
+    assertSame(response, service.message("owner", message));
     InOrder order = inOrder(conversations, analysis, assessments);
     order.verify(assessments).suggestedQuestions("owner");
     order.verify(conversations).message(org.mockito.ArgumentMatchers.eq("owner"),
-        org.mockito.ArgumentMatchers.eq(session.getSessionId()),
-        org.mockito.ArgumentMatchers.eq(session.getTopic()),
+        org.mockito.ArgumentMatchers.eq(message.getSessionId()),
+        org.mockito.ArgumentMatchers.eq((String) null),
         org.mockito.ArgumentMatchers.eq(message.getUserText()), org.mockito.ArgumentMatchers.eq(List.of()),
         org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
         org.mockito.ArgumentMatchers.any());
@@ -142,7 +140,6 @@ class OwnerDialogueTests {
     OwnerConversationService conversations = mock(OwnerConversationService.class);
     AnalysisService analysis = mock(AnalysisService.class);
     DashboardAssessmentService assessments = mock(DashboardAssessmentService.class);
-    Sessions session = new Sessions();
     SessionMessages message = new SessionMessages();
     Map<String, Object> response = Map.of("id", 42L);
     when(conversations.message(org.mockito.ArgumentMatchers.eq("owner"),
@@ -151,7 +148,7 @@ class OwnerDialogueTests {
         org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
         org.mockito.ArgumentMatchers.any())).thenReturn(response);
     doThrow(new IllegalStateException("LLM unavailable")).when(analysis).analyzeCompletedContexts("owner", 42L);
-    assertSame(response, new OwnerDialogueService(conversations, analysis, assessments).message("owner", session, message));
+    assertSame(response, new OwnerDialogueService(conversations, analysis, assessments).message("owner", message));
     verify(assessments).suggestedQuestions("owner");
     verify(assessments, org.mockito.Mockito.never()).assessIfChanged("owner");
   }

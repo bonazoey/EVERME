@@ -1,4 +1,5 @@
 import api from "./axios";
+import { readOwnerReplyEvents } from "./ownerReplyStream.mjs";
 
 export function connectOwnerRealtime(jwt, sdp) {
   return api.post("/owner/realtime", sdp, {
@@ -58,14 +59,14 @@ export function sendOwnerMessage(jwt, conversationId, content, selectedQuestion)
   });
 }
 
-export async function streamOwnerMessage(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta) {
+export async function streamOwnerMessage(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice = false) {
   if (signal?.aborted) return null;
   let finishCancellation;
   const cancellation = new Promise((resolve) => { finishCancellation = () => resolve(null); });
   signal?.addEventListener("abort", finishCancellation, { once: true });
   try {
     return await Promise.race([
-      readOwnerMessageStream(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta),
+      readOwnerMessageStream(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice),
       cancellation,
     ]);
   } catch (failure) {
@@ -76,11 +77,11 @@ export async function streamOwnerMessage(jwt, conversationId, content, selectedQ
   }
 }
 
-async function readOwnerMessageStream(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta) {
+async function readOwnerMessageStream(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice) {
   const path = conversationId
     ? `/owner/${encodeURIComponent(conversationId)}/messages/stream`
     : "/owner/stream";
-  const response = await fetch(`${api.defaults.baseURL}${path}?requestId=${encodeURIComponent(requestId)}`, {
+  const response = await fetch(`${api.defaults.baseURL}${path}?requestId=${encodeURIComponent(requestId)}&voice=${voice}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify({ content, selectedQuestion }),
@@ -96,45 +97,7 @@ async function readOwnerMessageStream(jwt, conversationId, content, selectedQues
     throw new Error(body.message ?? "메시지를 보내지 못했습니다.");
   }
   if (!response.body) throw new Error("스트리밍 응답을 읽을 수 없습니다.");
-  const reader = response.body.getReader();
-  // fetch를 실패시키지 않고 응답 스트림만 정상 종료한다.
-  const cancelReader = () => { void reader.cancel().catch(() => {}); };
-  signal?.addEventListener("abort", cancelReader, { once: true });
-  // read()와 별개로 거절되는 closed Promise도 사용자 취소 시 처리한다.
-  void reader.closed.catch(() => {});
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let completed;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, "\n");
-      let boundary;
-      while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-        const frame = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        const type = frame.split("\n").find((line) => line.startsWith("event:"))?.slice(6).trim();
-        const data = frame.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
-        if (!data) continue;
-        const payload = JSON.parse(data);
-        if (signal?.aborted) return null;
-        if (type === "delta") onDelta(payload.text);
-        if (type === "error") throw new Error(payload.message);
-        if (type === "done") {
-          completed = payload;
-          void reader.cancel().catch(() => {});
-          return completed;
-        }
-      }
-      if (done) break;
-    }
-    if (signal?.aborted) return null;
-    if (!completed) throw new Error("응답이 완료되지 않았습니다.");
-    return completed;
-  } finally {
-    signal?.removeEventListener("abort", cancelReader);
-    reader.releaseLock();
-  }
+  return readOwnerReplyEvents(response.body, signal, onDelta);
 }
 
 export function stopOwnerMessage(jwt, requestId) {
@@ -143,9 +106,10 @@ export function stopOwnerMessage(jwt, requestId) {
   });
 }
 
-export function getOwnerMessageAudio(jwt, conversationId, messageId, signal) {
+export function getOwnerMessageAudio(jwt, conversationId, messageId, signal, segment) {
   return api.get(`/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio`, {
     headers: { Authorization: `Bearer ${jwt}` }, responseType: "blob", signal, timeout: 100000,
+    params: segment == null ? undefined : { segment },
   });
 }
 

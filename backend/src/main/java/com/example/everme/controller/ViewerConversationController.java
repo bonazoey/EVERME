@@ -7,7 +7,6 @@ import com.example.everme.common.ApiMemberContext;
 import com.example.everme.service.CloneConversationService;
 import com.example.everme.service.ConversationAccessService;
 import com.example.everme.dto.ApiResponse;
-import com.example.everme.entity.Sessions;
 import com.example.everme.entity.SessionMessages;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.ObjectProvider;
@@ -51,9 +50,7 @@ public class ViewerConversationController {
         String viewer = members.email(authorization);
         if (request.getCloneId() != null) throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "클론 ID 조회는 아직 지원하지 않습니다. 소유자 이메일을 사용해 주세요.");
         access.requireCloneAccess(request.getOwnerEmail(), viewer);
-        Sessions session = new Sessions();
-        session.setViewerEmail(viewer);
-        return ResponseEntity.status(HttpStatus.CREATED).body(new ApiResponse(service().start(request.getOwnerEmail(), session, null)));
+        return ResponseEntity.status(HttpStatus.CREATED).body(new ApiResponse(service().start(request.getOwnerEmail(), viewer, null)));
     }
 
     /** FR-070: 본인 대변인 대화 조회. 현재 클론 권한도 재검증 예정. */

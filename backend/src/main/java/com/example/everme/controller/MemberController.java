@@ -1,18 +1,27 @@
 package com.example.everme.controller;
 
-import com.example.everme.dto.member.*;
+import com.example.everme.dto.member.AccountRecoveryConfirmRequest;
+import com.example.everme.dto.member.EmailVerificationConfirmRequest;
+import com.example.everme.dto.member.EmailVerificationRequest;
+import com.example.everme.dto.member.GoogleOAuthAttempt;
+import com.example.everme.dto.member.GoogleOAuthPending;
+import com.example.everme.dto.member.GoogleSignupRequest;
+import com.example.everme.dto.member.LoginRequest;
+import com.example.everme.dto.member.PasswordChangeRequest;
+import com.example.everme.dto.member.PasswordResetRequest;
+import com.example.everme.dto.member.ProfileRequest;
+import com.example.everme.dto.member.SettingsRequest;
+import com.example.everme.dto.member.SignupRequest;
+import com.example.everme.dto.member.GoogleOAuthCallbackRequest;
+import com.example.everme.dto.member.LoginConfirmRequest;
+import com.example.everme.dto.member.GoogleConnectionDeleteRequest;
+import com.example.everme.dto.member.TwoFactorSettingsRequest;
+import com.example.everme.dto.FileUploadRequest;
 import java.util.ArrayList;
-import org.springframework.web.multipart.MultipartFile;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpHeaders;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
-import java.time.Instant;
-import java.util.Base64;
 import com.example.everme.common.ApiMemberContext;
 import com.example.everme.service.GoogleOAuthService;
 import com.example.everme.service.GoogleOAuthService.Identity;
@@ -22,6 +31,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import com.example.everme.entity.Member;
+import com.example.everme.entity.AuthSessions;
 import com.example.everme.service.JwtService;
 import com.example.everme.service.MemberService;
 import com.example.everme.service.EmailVerificationService;
@@ -36,7 +46,17 @@ import java.util.Map;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.MediaType;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 
 @RestController
@@ -52,7 +72,6 @@ public class MemberController {
     private final GoogleOAuthService googleOAuthService;
     private final ApiMemberContext apiMemberContext;
     private final String frontendUrl;
-    private final SecureRandom random = new SecureRandom();
     private static final String ATTEMPT = "googleAttempt";
     private static final String PENDING = "googlePending";
     private static final String RESULT = "googleResult";
@@ -107,7 +126,7 @@ public class MemberController {
 
         Member dbMember = memberService.getMember(member.getEmail());
 
-        String token = jwtService.createToken(dbMember);
+        String token = jwtService.createToken(dbMember.getEmail());
         Map<String, String> map = new HashMap<>();
         map.put("token", token);
         return ResponseEntity.status(201).body(map);
@@ -133,17 +152,17 @@ public class MemberController {
             return ResponseEntity.ok().header("Cache-Control", "no-store")
                     .body(Map.of("status", "twoFactor", "challenge", twoFactorService.start(member.getEmail())));
         }
-        String token = jwtService.createToken(member);
+        String token = jwtService.createToken(member.getEmail());
         return ResponseEntity.ok().header("Cache-Control", "no-store").body(Map.of("token", token));
     }
 
     @PostMapping(value = "/login/confirm")
-    public ResponseEntity<Map<String, String>> confirmLogin(@RequestBody Map<String, String> request) {
-        String email = twoFactorService.confirm(request.get("challenge"), request.get("code"));
+    public ResponseEntity<Map<String, String>> confirmLogin(@RequestBody LoginConfirmRequest request) {
+        String email = twoFactorService.confirm(request.getChallenge(), request.getCode());
         Member member = memberService.getMember(email);
         if (member == null || !member.getIsActive()) return ResponseEntity.status(401).build();
         return ResponseEntity.ok().header("Cache-Control", "no-store")
-                .body(Map.of("token", jwtService.createToken(member)));
+                .body(Map.of("token", jwtService.createToken(member.getEmail())));
     }
 
     // /** FR-003: 로그아웃. */ 프론트단에서 로그아웃처리
@@ -192,22 +211,6 @@ public class MemberController {
                 .body(Map.of("code", "INVALID_REQUEST", "message", "입력한 정보를 확인해 주세요."));
     }
 
-    // Google OAuth의 state·PKCE 검증과 세션 내 결과 교환을 관리한다.
-    private String randomValue() {
-        byte[] bytes = new byte[32];
-        random.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    private String challenge(String verifier) {
-        try {
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(
-                    MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
     private ResponseEntity<Void> redirect(String destination) {
         URI uri = URI.create(frontendUrl + destination);
         return ResponseEntity.status(HttpStatus.FOUND).cacheControl(CacheControl.noStore()).location(uri).build();
@@ -217,12 +220,11 @@ public class MemberController {
     public ResponseEntity<Void> start(HttpServletRequest request) {
         HttpSession session = request.getSession(true);
         request.changeSessionId();
-        String state = randomValue();
-        String verifier = randomValue();
+        GoogleOAuthAttempt attempt = googleOAuthService.createAttempt(null);
         session.removeAttribute(PENDING);
         session.removeAttribute(RESULT);
-        session.setAttribute(ATTEMPT, new GoogleOAuthAttempt(state, verifier, Instant.now().plusSeconds(600), null));
-        URI uri = googleOAuthService.authorizationUri(state, challenge(verifier));
+        session.setAttribute(ATTEMPT, attempt);
+        URI uri = googleOAuthService.authorizationUri(attempt);
         return ResponseEntity.status(HttpStatus.FOUND).cacheControl(CacheControl.noStore()).location(uri).build();
     }
 
@@ -243,20 +245,20 @@ public class MemberController {
             return ResponseEntity.status(409).build();
         HttpSession session = request.getSession(true);
         request.changeSessionId();
-        String state = randomValue(), verifier = randomValue();
-        URI uri = googleOAuthService.authorizationUri(state, challenge(verifier));
-        session.setAttribute(ATTEMPT, new GoogleOAuthAttempt(state, verifier, Instant.now().plusSeconds(600), email));
+        GoogleOAuthAttempt attempt = googleOAuthService.createAttempt(email);
+        URI uri = googleOAuthService.authorizationUri(attempt);
+        session.setAttribute(ATTEMPT, attempt);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("url", uri.toString()));
     }
 
     @PostMapping(value = "/oauth/google/connection/delete", produces = MediaType.ALL_VALUE)
     public ResponseEntity<Void> disconnect(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestBody Map<String, String> body) {
+            @RequestBody GoogleConnectionDeleteRequest body) {
         String email = apiMemberContext.email(authorization);
         Member login = new Member();
         login.setEmail(email);
-        login.setPassword(body.get("password"));
+        login.setPassword(body.getPassword());
         if (!"success".equals(memberService.login(login)))
             return ResponseEntity.status(403).build();
         googleOAuthService.unlink(email);
@@ -264,9 +266,7 @@ public class MemberController {
     }
 
     @GetMapping(value = "/oauth/google/callback", produces = MediaType.ALL_VALUE)
-    public ResponseEntity<Void> callback(@RequestParam(required = false) String code,
-            @RequestParam(required = false) String state,
-            @RequestParam(required = false) String error, HttpServletRequest request) {
+    public ResponseEntity<Void> callback(@ModelAttribute GoogleOAuthCallbackRequest callback, HttpServletRequest request) {
         HttpSession session = request.getSession(false);
         if (session == null)
             return redirect("/oauth/google/callback");
@@ -277,15 +277,12 @@ public class MemberController {
             session.removeAttribute(PENDING);
             session.removeAttribute(RESULT);
         }
-        if (attempt == null || !attempt.getExpiresAt().isAfter(Instant.now()) || state == null || code == null
-                || error != null
-                || !MessageDigest.isEqual(attempt.getState().getBytes(StandardCharsets.UTF_8),
-                        state.getBytes(StandardCharsets.UTF_8))) {
+        if (!googleOAuthService.isValidAttempt(attempt, callback.getState(), callback.getCode(), callback.getError())) {
             return redirect(attempt != null && attempt.getLinkEmail() != null ? "/settings?google=error"
                     : "/oauth/google/callback");
         }
         try {
-            Identity identity = googleOAuthService.authenticate(code, attempt.getVerifier());
+            Identity identity = googleOAuthService.authenticate(callback.getCode(), attempt.getVerifier());
             if (attempt.getLinkEmail() != null) {
                 Member member = memberService.getMember(attempt.getLinkEmail());
                 if (member == null || !member.getIsActive())
@@ -297,12 +294,12 @@ public class MemberController {
             if (linked != null && !linked.getIsActive())
                 session.setAttribute(RESULT, "withdrawn");
             else if (linked != null) {
-                session.setAttribute(PENDING, new GoogleOAuthPending(identity, Instant.now().plusSeconds(600)));
+                session.setAttribute(PENDING, googleOAuthService.createPending(identity));
                 session.setAttribute(RESULT, "login");
             } else if (googleOAuthService.emailExists(identity))
                 session.setAttribute(RESULT, "existing");
             else {
-                session.setAttribute(PENDING, new GoogleOAuthPending(identity, Instant.now().plusSeconds(600)));
+                session.setAttribute(PENDING, googleOAuthService.createPending(identity));
                 session.setAttribute(RESULT, "signup");
             }
         } catch (RuntimeException ex) {
@@ -318,8 +315,8 @@ public class MemberController {
     private GoogleOAuthPending pending(HttpSession session) {
         if (session == null)
             return null;
-        GoogleOAuthPending value = (GoogleOAuthPending) session.getAttribute(PENDING);
-        if (value == null || !value.getExpiresAt().isAfter(Instant.now())) {
+        GoogleOAuthPending value = googleOAuthService.activePending((GoogleOAuthPending) session.getAttribute(PENDING));
+        if (value == null) {
             session.removeAttribute(PENDING);
             return null;
         }
@@ -351,7 +348,7 @@ public class MemberController {
                 return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Map.of("status", "twoFactor", "challenge", twoFactorService.start(member.getEmail())));
             }
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                    .body(Map.of("status", "login", "token", jwtService.createToken(member)));
+                    .body(Map.of("status", "login", "token", jwtService.createToken(member.getEmail())));
         }
     }
 
@@ -375,10 +372,16 @@ public class MemberController {
             if (pending == null)
                 return ResponseEntity.status(401).build();
             try {
-                Member member = googleOAuthService.signup(pending.getIdentity(), body);
+                Member member = new Member();
+                member.setName(body.getName());
+                member.setBirthDate(body.getBirthDate());
+                member.setNationality(body.getNationality());
+                member.setPhone(body.getPhone());
+                member.setGender(body.getGender());
+                member = googleOAuthService.signup(pending.getIdentity(), member);
                 session.removeAttribute(PENDING);
                 return ResponseEntity.status(201).cacheControl(CacheControl.noStore())
-                        .body(Map.of("token", jwtService.createToken(member)));
+                        .body(Map.of("token", jwtService.createToken(member.getEmail())));
             } catch (DuplicateKeyException exception) {
                 session.removeAttribute(PENDING);
                 return ResponseEntity.status(409).body(Map.of("code", "ACCOUNT_EXISTS"));
@@ -418,7 +421,14 @@ public class MemberController {
     public ResponseEntity<Map<String, Object>> updateProfile(@RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody ProfileRequest request) {
         String email = apiMemberContext.email(authorization);
-        if (!memberService.updateProfile(email, request)) return ResponseEntity.status(401).build();
+        Member member = new Member();
+        member.setEmail(email);
+        member.setName(request.getName());
+        member.setBirthDate(request.getBirthDate());
+        member.setNationality(request.getNationality());
+        member.setPhone(request.getPhone());
+        member.setGender(request.getGender());
+        if (!memberService.updateProfile(member)) return ResponseEntity.status(401).build();
         return profile(authorization);
     }
 
@@ -426,9 +436,9 @@ public class MemberController {
     @PostMapping(value = "/image", consumes = "multipart/form-data")
     public ResponseEntity<Map<String, String>> uploadProfileImage(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestParam("file") MultipartFile file) {
+            @Valid @ModelAttribute FileUploadRequest request) {
         String email = apiMemberContext.email(authorization);
-        memberService.saveProfileImage(email, file);
+        memberService.saveProfileImage(email, request.getFile());
         return ResponseEntity.ok(Map.of("profileImageUrl", "/member/image"));
     }
 
@@ -469,9 +479,14 @@ public class MemberController {
         String email = apiMemberContext.email(authorization);
         UUID current = jwtService.sessionId(authorization);
         List<Map<String, Object>> sessions = new ArrayList<>();
-        for (Map<String, Object> row : jwtService.sessions(email)) {
-            Map<String, Object> item = new HashMap<>(row);
-            item.put("current", current.toString().equals(row.get("id").toString()));
+        for (AuthSessions row : jwtService.sessions(email)) {
+            Map<String, Object> item = new HashMap<>();
+            item.put("id", row.getId());
+            item.put("userAgent", row.getUserAgent());
+            item.put("ipAddress", row.getIpAddress());
+            item.put("createdAt", row.getCreatedAt());
+            item.put("expiresAt", row.getExpiresAt());
+            item.put("current", current.equals(row.getId()));
             sessions.add(item);
         }
         return ResponseEntity.ok().header("Cache-Control", "private, no-store").body(sessions);
@@ -508,9 +523,9 @@ public class MemberController {
 
     @PatchMapping(value = "/two-factor")
     public ResponseEntity<Void> updateTwoFactor(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestBody Map<String, Boolean> request) {
+            @RequestBody TwoFactorSettingsRequest request) {
         String email = apiMemberContext.email(authorization);
-        Boolean enabled = request.get("enabled");
+        Boolean enabled = request.getEnabled();
         if (enabled == null) return ResponseEntity.badRequest().build();
         if (!memberService.updateTwoFactor(email, enabled)) return ResponseEntity.status(401).build();
         return ResponseEntity.noContent().build();

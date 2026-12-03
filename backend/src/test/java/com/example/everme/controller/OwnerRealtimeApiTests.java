@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import com.example.everme.service.OwnerConversationService;
 import com.example.everme.service.OwnerDialogueService;
 import com.example.everme.service.OwnerAudioService;
+import com.example.everme.service.OwnerConversationStreamService;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.server.ResponseStatusException;
@@ -23,7 +24,8 @@ class OwnerRealtimeApiTests {
     when(members.email("Bearer test")).thenReturn("owner@example.com");
     when(members.email(null)).thenThrow(new ResponseStatusException(HttpStatus.UNAUTHORIZED));
     var mvc = MockMvcBuilders.standaloneSetup(new OwnerConversationController(members,
-        mock(OwnerConversationService.class), mock(OwnerDialogueService.class), mock(OwnerAudioService.class), service)).build();
+        mock(OwnerConversationService.class), mock(OwnerDialogueService.class), mock(OwnerAudioService.class), service,
+        mock(OwnerConversationStreamService.class))).build();
     String sdp = "v=0\nm=audio";
     UUID id = UUID.randomUUID();
     when(service.connect("owner@example.com", sdp)).thenReturn(Map.of("id", id.toString(), "sdp", "v=0"));

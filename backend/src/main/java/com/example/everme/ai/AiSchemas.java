@@ -66,8 +66,13 @@ public class AiSchemas {
   }
 
   public Map<String, Object> ownerReplyWithClassification() {
-    return object(Map.of("assistant", string(), "requestedMemory", string(), "userMessageClassification",
-        object(Map.of("level", enumeration(List.of("L1", "L2", "L3", "L4")), "reason", string()))));
+    // 사용자에게 보여줄 답변을 먼저 생성해 분류·메모 처리보다 먼저 스트리밍한다.
+    Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
+    properties.put("assistant", string());
+    properties.put("requestedMemory", string());
+    properties.put("userMessageClassification",
+        object(Map.of("level", enumeration(List.of("L1", "L2", "L3", "L4")), "reason", string())));
+    return object(properties);
   }
 
   public Map<String, Object> requestedMemoryMerge() {

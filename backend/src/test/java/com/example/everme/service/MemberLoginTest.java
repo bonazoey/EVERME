@@ -18,6 +18,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import com.example.everme.controller.MemberController;
 import com.example.everme.dao.MemberDao;
 import com.example.everme.dto.member.LoginRequest;
+import com.example.everme.dto.member.LoginConfirmRequest;
 import com.example.everme.entity.Member;
 import java.util.Map;
 
@@ -75,7 +76,7 @@ class MemberLoginTest {
         MemberService service = mock(MemberService.class);
         JwtService jwt = mock(JwtService.class);
         when(service.login(any(Member.class))).thenReturn("success");
-        when(jwt.createToken(any(Member.class))).thenReturn("test-token");
+        when(jwt.createToken(any(String.class))).thenReturn("test-token");
         LoginRequest request = new LoginRequest();
         request.setEmail("member@example.com");
         request.setPassword("password123");
@@ -84,7 +85,7 @@ class MemberLoginTest {
 
         assertEquals(200, response.getStatusCode().value());
         assertEquals("test-token", response.getBody().get("token"));
-        verify(jwt).createToken(argThat(member -> request.getEmail().equals(member.getEmail())));
+        verify(jwt).createToken(request.getEmail());
     }
 
     @Test
@@ -104,8 +105,11 @@ class MemberLoginTest {
         Member member = new Member(); member.setEmail("member@example.com");
         when(twoFactor.confirm("challenge-id", "123456")).thenReturn("member@example.com");
         when(members.getMember("member@example.com")).thenReturn(member);
-        when(jwt.createToken(member)).thenReturn("signed-token");
-        assertEquals("signed-token", controller.confirmLogin(Map.of("challenge", "challenge-id", "code", "123456"))
+        when(jwt.createToken(member.getEmail())).thenReturn("signed-token");
+        LoginConfirmRequest confirmation = new LoginConfirmRequest();
+        confirmation.setChallenge("challenge-id");
+        confirmation.setCode("123456");
+        assertEquals("signed-token", controller.confirmLogin(confirmation)
                 .getBody().get("token"));
     }
 }

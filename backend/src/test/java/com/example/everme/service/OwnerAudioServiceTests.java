@@ -10,6 +10,10 @@ import java.util.Map;
 import java.util.List;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.FutureTask;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockMultipartFile;
 
@@ -17,6 +21,121 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class OwnerAudioServiceTests {
+  @Test
+  void mismatchRetriesOnceButCancellationAndPersistentMismatchDoNotLoop() throws Exception {
+    OwnerAudioService service = new OwnerAudioService(new ObjectMapper(), mock(MemberDataService.class),
+        "http://localhost:1/v1", "test", "realtime-test", "gpt-transcribe");
+    AtomicInteger attempts = new AtomicInteger();
+    assertArrayEquals(new byte[] {1}, service.retryMismatchedAudio(() -> {
+      if (attempts.incrementAndGet() == 1) throw new OwnerAudioService.TranscriptMismatchException();
+      return new byte[] {1};
+    }));
+    assertEquals(2, attempts.get());
+    attempts.set(0);
+    assertEquals(502, assertThrows(ApiException.class, () -> service.retryMismatchedAudio(() -> {
+      attempts.incrementAndGet();
+      throw new OwnerAudioService.TranscriptMismatchException();
+    })).status());
+    assertEquals(2, attempts.get());
+    attempts.set(0);
+    assertEquals(409, assertThrows(ApiException.class, () -> service.retryMismatchedAudio(() -> {
+      attempts.incrementAndGet();
+      throw ApiException.conflict("중단됨");
+    })).status());
+    assertEquals(1, attempts.get());
+  }
+
+  @Test
+  void lateMismatchOrCompletionAfterCancellationStaysACancellation() throws Exception {
+    OwnerAudioService service = new OwnerAudioService(new ObjectMapper(), mock(MemberDataService.class),
+        "http://localhost:1/v1", "test", "realtime-test", "gpt-transcribe");
+    OwnerAudioService.AudioJob job = new OwnerAudioService.AudioJob();
+    var listener = service.new AudioListener(job, "원문입니다.", "marin");
+    WebSocket socket = mock(WebSocket.class);
+    job.cancel();
+    listener.onText(socket, "{\"type\":\"response.output_audio.delta\",\"delta\":\"AAA=\"}", true);
+    listener.onText(socket, "{\"type\":\"response.done\",\"response\":{\"status\":\"completed\",\"output\":[{\"content\":[{\"transcript\":\"다른 말\"}]}]}}", true);
+    CompletionException failure = assertThrows(CompletionException.class, job.completed::join);
+    assertInstanceOf(OwnerAudioService.AudioCancelledException.class, failure.getCause());
+  }
+
+  @Test
+  void cancelledCachedGenerationCanBeGeneratedAgain() throws Exception {
+    OwnerAudioService service = new OwnerAudioService(new ObjectMapper(), mock(MemberDataService.class),
+        "http://localhost:1/v1", "test", "realtime-test", "gpt-transcribe");
+    assertEquals(409, assertThrows(ApiException.class, () -> service.cachedAudio("owner", "marin", "원문", () -> {
+      throw ApiException.conflict("중단됨");
+    })).status());
+    assertArrayEquals(new byte[] {1}, service.cachedAudio("owner", "marin", "원문", () -> new byte[] {1}));
+  }
+
+  @Test
+  void reusesVerifiedAudioOnlyForTheSameMemberVoiceAndExactText() throws Exception {
+    OwnerAudioService service = new OwnerAudioService(new ObjectMapper(), mock(MemberDataService.class),
+        "http://localhost:1/v1", "test", "realtime-test", "gpt-transcribe");
+    AtomicInteger generated = new AtomicInteger();
+    java.util.function.Supplier<byte[]> generate = () -> new byte[] {(byte) generated.incrementAndGet()};
+    assertArrayEquals(new byte[] {1}, service.cachedAudio("owner", "marin", "첫 문장.", generate));
+    assertArrayEquals(new byte[] {1}, service.cachedAudio("owner", "marin", "첫 문장.", generate));
+    service.cachedAudio("other", "marin", "첫 문장.", generate);
+    service.cachedAudio("owner", "cedar", "첫 문장.", generate);
+    service.cachedAudio("owner", "marin", "바뀐 문장.", generate);
+    assertEquals(4, generated.get());
+  }
+
+  @Test
+  void aClickSharesInFlightPreparationRatherThanGeneratingTheAudioAgain() throws Exception {
+    OwnerAudioService service = new OwnerAudioService(new ObjectMapper(), mock(MemberDataService.class),
+        "http://localhost:1/v1", "test", "realtime-test", "gpt-transcribe");
+    CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1);
+    AtomicInteger generated = new AtomicInteger();
+    java.util.function.Supplier<byte[]> generate = () -> {
+      generated.incrementAndGet();
+      started.countDown();
+      try { if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("음성 준비 시간 초과"); }
+      catch (InterruptedException failure) { throw new AssertionError(failure); }
+      return new byte[] {1, 2};
+    };
+    FutureTask<byte[]> preparing = new FutureTask<>(() -> service.cachedAudio("owner", "marin", "첫 문장.", generate));
+    Thread.ofVirtual().start(preparing);
+    assertTrue(started.await(5, TimeUnit.SECONDS));
+    FutureTask<byte[]> clicking = new FutureTask<>(() -> service.cachedAudio("owner", "marin", "첫 문장.", generate));
+    Thread.ofVirtual().start(clicking);
+    release.countDown();
+    assertArrayEquals(preparing.get(5, TimeUnit.SECONDS), clicking.get(5, TimeUnit.SECONDS));
+    assertEquals(1, generated.get());
+  }
+
+  @Test
+  void failedGenerationIsNotCachedAndCacheSizeIsBounded() throws Exception {
+    OwnerAudioService service = new OwnerAudioService(new ObjectMapper(), mock(MemberDataService.class),
+        "http://localhost:1/v1", "test", "realtime-test", "gpt-transcribe");
+    assertThrows(IllegalStateException.class, () -> service.cachedAudio("owner", "marin", "실패", () -> {
+      throw new IllegalStateException("검증 실패");
+    }));
+    assertArrayEquals(new byte[] {1}, service.cachedAudio("owner", "marin", "실패", () -> new byte[] {1}));
+    for (int index = 0; index < 33; index++) {
+      service.cachedAudio("owner", "marin", "문장" + index, () -> new byte[] {2});
+    }
+    assertArrayEquals(new byte[] {3}, service.cachedAudio("owner", "marin", "문장0", () -> new byte[] {3}));
+  }
+
+  @Test
+  void segmentsKeepTheEntireSavedAnswerIncludingNumbersAndUnicode() throws Exception {
+    OwnerAudioService service = new OwnerAudioService(new ObjectMapper(), mock(MemberDataService.class),
+        "http://localhost:1/v1", "test", "realtime-test", "gpt-transcribe");
+    String answer = "오늘은 1.5km 걸었어요. " + "긴 답변도 빠짐없이 읽어요. ".repeat(80) + "끝이에요 😀";
+    List<String> segments = service.audioSegments(answer);
+    assertEquals(answer, String.join("", segments));
+    assertTrue(segments.getFirst().length() <= 160);
+    assertTrue(segments.stream().allMatch(segment -> segment.length() <= 320));
+    assertTrue(segments.getFirst().contains("1.5km"));
+    String unbroken = "😀".repeat(400);
+    assertEquals(unbroken, String.join("", service.audioSegments(unbroken)));
+    assertTrue(service.audioSegments(unbroken).stream()
+        .noneMatch(segment -> Character.isHighSurrogate(segment.charAt(segment.length() - 1))));
+  }
+
   @Test
   void releasesAudioOnlyWhenOutputTranscriptMatchesSavedAnswer() throws Exception {
     ObjectMapper json = new ObjectMapper();

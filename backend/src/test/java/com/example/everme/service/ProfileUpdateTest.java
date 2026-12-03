@@ -46,11 +46,12 @@ class ProfileUpdateTest {
     void updateUsesAuthenticatedEmailAndSavesProfile() {
         MemberDao dao = mock(MemberDao.class);
         MemberService service = new MemberService(dao, mock(SessionDao.class), mock(MessageDao.class), mock(MemoryDao.class), mock(JavaMailSender.class), "", "http://localhost:3000");
-        ProfileRequest request = new ProfileRequest();
+        Member request = new Member();
+        request.setEmail("owner@example.com");
         request.setName(" 이름 "); request.setBirthDate(LocalDate.of(1990, 1, 1));
         request.setNationality("대한민국"); request.setPhone("01012345678"); request.setGender("male");
         when(dao.updateProfile(any())).thenReturn(1);
-        assertTrue(service.updateProfile("owner@example.com", request));
+        assertTrue(service.updateProfile(request));
         ArgumentCaptor<Member> saved = ArgumentCaptor.forClass(Member.class);
         verify(dao).updateProfile(saved.capture());
         assertEquals("owner@example.com", saved.getValue().getEmail());
@@ -71,6 +72,8 @@ class ProfileUpdateTest {
         active.setIsActive(true);
         when(members.getMember("owner@example.com")).thenReturn(active);
         assertEquals(401, controller.updateProfile("Bearer token", request).getStatusCode().value());
-        verify(members).updateProfile("owner@example.com", request);
+        verify(members).updateProfile(argThat(member -> "owner@example.com".equals(member.getEmail())
+                && java.util.Objects.equals(request.getName(), member.getName())
+                && java.util.Objects.equals(request.getBirthDate(), member.getBirthDate())));
     }
 }

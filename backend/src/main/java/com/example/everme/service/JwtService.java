@@ -6,7 +6,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
+import com.example.everme.entity.AuthSessions;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -20,7 +20,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import com.example.everme.entity.Member;
 import com.example.everme.dao.AuthSessionDao;
 
 import io.jsonwebtoken.Claims;
@@ -51,7 +50,7 @@ public class JwtService {
 
     // 같은 회원·브라우저의 기존 세션 종료와 새 세션 등록을 함께 커밋한다.
     @Transactional
-    public String createToken(Member member) {
+    public String createToken(String email) {
         // 유효시간 24시간
         Instant expiresAt = Instant.now().plusSeconds(24 * 60 * 60);
         Date date = Date.from(expiresAt);
@@ -64,18 +63,23 @@ public class JwtService {
             ip = request.getRemoteAddr() == null ? "" : request.getRemoteAddr();
             deviceId = browserDeviceId(request, attributes.getResponse());
         }
-        if (authSessionDao.selectMemberEmailForUpdate(member.getEmail()) == null) {
+        if (authSessionDao.selectMemberEmailForUpdate(email) == null) {
             throw new JwtException("로그인할 수 없는 회원입니다.");
         }
-        if (deviceId != null) authSessionDao.updateRevokeDeviceSessions(member.getEmail(), deviceId);
-        if (authSessionDao.insertSession(sessionId, member.getEmail(),
-                agent.substring(0, Math.min(agent.length(), 500)), ip.substring(0, Math.min(ip.length(), 45)),
-                OffsetDateTime.ofInstant(expiresAt, ZoneOffset.UTC), deviceId) != 1) {
+        if (deviceId != null) authSessionDao.updateRevokeDeviceSessions(email, deviceId);
+        AuthSessions session = new AuthSessions();
+        session.setId(sessionId);
+        session.setMemberEmail(email);
+        session.setDeviceId(deviceId);
+        session.setUserAgent(agent.substring(0, Math.min(agent.length(), 500)));
+        session.setIpAddress(ip.substring(0, Math.min(ip.length(), 45)));
+        session.setExpiresAt(OffsetDateTime.ofInstant(expiresAt, ZoneOffset.UTC));
+        if (authSessionDao.insertSession(session) != 1) {
             throw new IllegalStateException("Failed to create login session");
         }
         String jwt = Jwts.builder()
                 // JWT의 subject에는 사용자의 식별값을 저장
-                .subject(member.getEmail())
+                .subject(email)
                 .id(sessionId.toString())
                 .expiration(date)
                 .signWith(secretKey)
@@ -146,7 +150,7 @@ public class JwtService {
         return UUID.fromString(id);
     }
 
-    public List<Map<String, Object>> sessions(String email) {
+    public List<AuthSessions> sessions(String email) {
         return authSessionDao.selectAllActive(email);
     }
 

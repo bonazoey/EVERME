@@ -8,6 +8,7 @@ import java.util.HashMap;
 import java.util.Map;
 import jakarta.servlet.http.Cookie;
 import com.example.everme.entity.Member;
+import com.example.everme.entity.AuthSessions;
 import com.example.everme.dao.AuthSessionDao;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
@@ -28,7 +29,7 @@ class JwtServiceTest {
     private final JwtService service = new JwtService(SECRET, sessions, false);
 
     JwtServiceTest() throws Exception {
-        when(sessions.insertSession(any(), anyString(), anyString(), anyString(), any(), any())).thenReturn(1);
+        when(sessions.insertSession(any(AuthSessions.class))).thenReturn(1);
         when(sessions.isActive(any(), anyString())).thenReturn(true);
         when(sessions.selectMemberEmailForUpdate(anyString())).thenAnswer(call -> call.getArgument(0));
     }
@@ -64,10 +65,11 @@ class JwtServiceTest {
             }
             return removed;
         }).when(sessions).updateRevokeDeviceSessions(anyString(), any());
-        when(sessions.insertSession(any(), anyString(), anyString(), anyString(), any(), any()))
+        when(sessions.insertSession(any(AuthSessions.class)))
             .thenAnswer(call -> {
-                activeDevices.put(call.getArgument(0), call.getArgument(5));
-                activeMembers.put(call.getArgument(0), call.getArgument(1));
+                AuthSessions session = call.getArgument(0);
+                activeDevices.put(session.getId(), session.getDeviceId());
+                activeMembers.put(session.getId(), session.getMemberEmail());
                 return 1;
             });
         when(sessions.isActive(any(), anyString())).thenAnswer(call ->
@@ -77,13 +79,13 @@ class JwtServiceTest {
         Member member = new Member(); member.setEmail("member@example.com");
         Member other = new Member(); other.setEmail("other@example.com");
         browserRequest(phone);
-        String oldToken = "Bearer " + service.createToken(member);
+        String oldToken = "Bearer " + service.createToken(member.getEmail());
         browserRequest(computer);
-        String computerToken = "Bearer " + service.createToken(member);
+        String computerToken = "Bearer " + service.createToken(member.getEmail());
         browserRequest(phone);
-        String otherAccountToken = "Bearer " + service.createToken(other);
+        String otherAccountToken = "Bearer " + service.createToken(other.getEmail());
         browserRequest(phone);
-        String newToken = "Bearer " + service.createToken(member);
+        String newToken = "Bearer " + service.createToken(member.getEmail());
 
         assertThrows(JwtException.class, () -> service.getEmail(oldToken));
         assertEquals("member@example.com", service.getEmail(newToken));
@@ -99,7 +101,7 @@ class JwtServiceTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request, response));
         Member member = new Member(); member.setEmail("member@example.com");
-        service.createToken(member);
+        service.createToken(member.getEmail());
         String cookie = response.getHeader("Set-Cookie");
         assertNotNull(cookie);
         assertTrue(cookie.contains("HttpOnly"));
@@ -108,7 +110,7 @@ class JwtServiceTest {
         assertTrue(cookie.contains("Path=/"));
         UUID deviceId = UUID.fromString(cookie.split(";", 2)[0].split("=", 2)[1]);
         browserRequest(deviceId);
-        service.createToken(member);
+        service.createToken(member.getEmail());
         verify(sessions, times(2)).updateRevokeDeviceSessions("member@example.com", deviceId);
     }
 
@@ -119,12 +121,12 @@ class JwtServiceTest {
         MockHttpServletResponse response = new MockHttpServletResponse();
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request, response));
         Member member = new Member(); member.setEmail("member@example.com");
-        service.createToken(member);
+        service.createToken(member.getEmail());
         ArgumentCaptor<UUID> device = ArgumentCaptor.forClass(UUID.class);
         var order = inOrder(sessions);
         order.verify(sessions).selectMemberEmailForUpdate("member@example.com");
         order.verify(sessions).updateRevokeDeviceSessions(eq("member@example.com"), device.capture());
-        order.verify(sessions).insertSession(any(), eq("member@example.com"), anyString(), anyString(), any(), eq(device.getValue()));
+        order.verify(sessions).insertSession(argThat(session -> "member@example.com".equals(session.getMemberEmail()) && device.getValue().equals(session.getDeviceId())));
         assertNotNull(device.getValue());
         assertFalse(response.getHeader("Set-Cookie").contains("bad-value"));
     }
@@ -138,7 +140,7 @@ class JwtServiceTest {
     @Test
     void acceptsValidMemberToken() {
         Member member = new Member(); member.setEmail("member@example.com");
-        assertEquals("member@example.com", service.getEmail("Bearer " + service.createToken(member)));
+        assertEquals("member@example.com", service.getEmail("Bearer " + service.createToken(member.getEmail())));
     }
 
     @Test
@@ -156,15 +158,15 @@ class JwtServiceTest {
     @Test
     void revokedSessionInvalidatesSignedToken() throws Exception {
         AuthSessionDao sessions = mock(AuthSessionDao.class);
-        when(sessions.insertSession(any(), eq("member@example.com"), anyString(), anyString(), any(), any())).thenReturn(1);
+        when(sessions.insertSession(argThat(session -> "member@example.com".equals(session.getMemberEmail())))).thenReturn(1);
         when(sessions.isActive(any(), eq("member@example.com"))).thenReturn(true, false);
         when(sessions.selectMemberEmailForUpdate(anyString())).thenAnswer(call -> call.getArgument(0));
         JwtService tracked = new JwtService(SECRET, sessions, false);
         Member member = new Member(); member.setEmail("member@example.com");
-        String authorization = "Bearer " + tracked.createToken(member);
+        String authorization = "Bearer " + tracked.createToken(member.getEmail());
 
         assertEquals("member@example.com", tracked.getEmail(authorization));
         assertThrows(JwtException.class, () -> tracked.getEmail(authorization));
-        verify(sessions).insertSession(any(), eq("member@example.com"), anyString(), anyString(), any(), any());
+        verify(sessions).insertSession(argThat(session -> "member@example.com".equals(session.getMemberEmail())));
     }
 }

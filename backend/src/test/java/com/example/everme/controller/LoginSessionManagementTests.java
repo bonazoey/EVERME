@@ -7,7 +7,7 @@ import com.example.everme.common.ApiMemberContext;
 import com.example.everme.service.JwtService;
 import com.example.everme.service.MemberService;
 import java.util.List;
-import java.util.Map;
+import com.example.everme.entity.AuthSessions;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -20,8 +20,13 @@ class LoginSessionManagementTests {
     UUID other = UUID.randomUUID();
     when(context.email("Bearer token")).thenReturn("owner@example.com");
     when(jwt.sessionId("Bearer token")).thenReturn(current);
-    when(jwt.sessions("owner@example.com")).thenReturn(List.of(
-        Map.of("id", current, "userAgent", "current"), Map.of("id", other, "userAgent", "other")));
+    AuthSessions currentSession = new AuthSessions();
+    currentSession.setId(current);
+    currentSession.setUserAgent("current");
+    AuthSessions otherSession = new AuthSessions();
+    otherSession.setId(other);
+    otherSession.setUserAgent("other");
+    when(jwt.sessions("owner@example.com")).thenReturn(List.of(currentSession, otherSession));
     when(jwt.revoke("owner@example.com", other)).thenReturn(true);
     MemberController controller = new MemberController(mock(MemberService.class), jwt, mock(com.example.everme.service.EmailVerificationService.class), mock(com.example.everme.service.TwoFactorService.class), mock(com.example.everme.service.GoogleOAuthService.class), context, "http://localhost:3000");
 

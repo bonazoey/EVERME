@@ -5,6 +5,7 @@ import com.example.everme.ai.AiSchemas;
 import com.example.everme.exception.ApiException;
 import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.SessionDao;
+import com.example.everme.entity.SessionMessages;
 import com.example.everme.support.Catalog;
 import com.example.everme.support.MessageWriter;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -21,6 +22,13 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class OwnerMessageManagementTests {
+  private SessionMessages correction(String text) {
+    SessionMessages message = new SessionMessages();
+    message.setSessionId(42L);
+    message.setId(7L);
+    message.setUserText(text);
+    return message;
+  }
   private MessageDao messages;
   private MemberDataService records;
   private ContextService contexts;
@@ -64,7 +72,7 @@ class OwnerMessageManagementTests {
   void correctionUpdatesTheOriginalAndChatContext() {
     when(messages.updateOwnerMessageReply(eq("owner"), eq(42L), eq(7L), eq("정정한 발언"), eq("새로운 답변"),
         eq("기존 발언"), eq("기존 답변"), anyString(), anyString())).thenReturn(1);
-    service.correctMessage("owner", 42L, 7L, "정정한 발언");
+    service.correctMessage("owner", correction("정정한 발언"));
     verify(contexts).correctMessage(7L, "정정한 발언", "새로운 답변");
     org.mockito.ArgumentCaptor<Map> input = org.mockito.ArgumentCaptor.forClass(Map.class);
     verify(ai).structured(eq("answer"), anyString(), input.capture(), anyMap());
@@ -89,7 +97,7 @@ class OwnerMessageManagementTests {
         .thenReturn(Map.of("id", 42L, "topic", "여행",
             "analysis", "{\"ownerAnalyzedThrough\":1}"));
     assertEquals(409, assertThrows(ApiException.class,
-        () -> service.correctMessage("owner", 42L, 7L, "정정")).status());
+        () -> service.correctMessage("owner", correction("정정"))).status());
     assertEquals(409, assertThrows(ApiException.class,
         () -> service.regenerateMessage("owner", 42L, 7L)).status());
     assertEquals(409, assertThrows(ApiException.class,
@@ -101,7 +109,7 @@ class OwnerMessageManagementTests {
   @Test
   void failedRegenerationLeavesTheSavedConversationUntouched() {
     when(ai.structured(eq("answer"), anyString(), anyMap(), anyMap())).thenThrow(new IllegalStateException("offline"));
-    assertThrows(IllegalStateException.class, () -> service.correctMessage("owner", 42L, 7L, "새 발언"));
+    assertThrows(IllegalStateException.class, () -> service.correctMessage("owner", correction("새 발언")));
     verify(messages, never()).updateOwnerMessageReply(anyString(), anyLong(), anyLong(), anyString(), anyString(), anyString(), anyString(), anyString(), any());
     verify(contexts, never()).correctMessage(anyLong(), anyString(), anyString());
   }
@@ -109,7 +117,7 @@ class OwnerMessageManagementTests {
   @Test
   void concurrentChangeRejectsRegeneratedAnswerWithoutChangingContext() {
     assertEquals(409, assertThrows(ApiException.class,
-        () -> service.correctMessage("owner", 42L, 7L, "새 발언")).status());
+        () -> service.correctMessage("owner", correction("새 발언"))).status());
     verify(contexts, never()).correctMessage(anyLong(), anyString(), anyString());
   }
 

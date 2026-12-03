@@ -88,7 +88,9 @@ public class OwnerConversationService {
   }
 
   // 본인 대화방 제목을 변경한다.
-  public void rename(String email, Long sessionId, String title) {
+  public void rename(String email, Sessions session) {
+    Long sessionId = session.getSessionId();
+    String title = session.getTopic();
     String trimmed = title == null ? "" : title.trim();
     if (trimmed.isEmpty() || trimmed.length() > 1000) throw ApiException.bad("대화 제목을 확인해 주세요.");
     if (sessionDao.updateOwnerSessionTopic(email, sessionId, trimmed) == 0) {
@@ -104,9 +106,9 @@ public class OwnerConversationService {
     });
   }
 
-  public Map<String, Object> correctMessage(String email, Long sessionId, Long messageId, String content) {
-    Validation.text(content, 8000, "메시지");
-    return rewriteMessage(email, sessionId, messageId, content, false);
+  public Map<String, Object> correctMessage(String email, SessionMessages message) {
+    Validation.text(message.getUserText(), 8000, "메시지");
+    return rewriteMessage(email, message.getSessionId(), message.getId(), message.getUserText(), false);
   }
 
   public Map<String, Object> regenerateMessage(String email, Long sessionId, Long messageId) {
@@ -235,11 +237,6 @@ public class OwnerConversationService {
     turn.put("user", user);
     turn.put("assistant", assistant);
     return turn;
-  }
-
-  // 직접 입력한 사용자 발언의 AI 응답을 생성하고 원문을 저장한다.
-  public Map<String, Object> message(String ownerEmail, Sessions session, SessionMessages message) {
-    return message(ownerEmail, session.getSessionId(), session.getTopic(), message.getUserText());
   }
 
   // 직접 입력한 사용자 발언의 AI 응답을 생성하고 원문을 저장한다.
