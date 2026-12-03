@@ -6,11 +6,14 @@ import Link from "next/link";
 import { AuthContext } from "@/app/context/AuthContext";
 import AppSidebar from "./AppSidebar";
 import { ChatSessionsProvider } from "@/app/context/ChatSessions";
+import { AnalysisRefreshProvider } from "@/app/context/AnalysisRefresh";
 import { ServiceModeProvider, useServiceMode } from "@/app/context/ServiceMode";
 export default function ServiceLayout({ children }) {
   return (
     <ServiceModeProvider>
-      <ServiceContent>{children}</ServiceContent>
+      <AnalysisRefreshProvider>
+        <ServiceContent>{children}</ServiceContent>
+      </AnalysisRefreshProvider>
     </ServiceModeProvider>
   );
 }

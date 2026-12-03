@@ -27,6 +27,7 @@ import com.example.everme.dao.SessionDao;
 import com.example.everme.exception.ApiException;
 import com.example.everme.prompt.AnalysisPrompts;
 import com.example.everme.support.Catalog;
+import com.example.everme.support.AnalysisSegment;
 import com.example.everme.support.Validation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -96,44 +97,93 @@ public class AnalysisService {
         String text = turn.get("user_text").toString();
         if (seen.add(normalized(text))) sources.add(Map.of("id", id, "text", text));
       }
-      Map<String, Object> snapshot = getProfileSnapshot(user);
-      long version = JsonUtils.longValue(snapshot.get("version"));
-      Map<String, Object> old = JsonUtils.map(snapshot.get("elements"));
-      Map<String, Object> result = JsonUtils.object();
-      result.put("observations", List.of());
-      result.put("memories", List.of());
-      if (!sources.isEmpty()) {
-        Map<String, Object> input = new LinkedHashMap<>();
-        input.put("sources", sources);
-        input.put("summaries", List.of());
-        input.put("catalog", catalog.buildAnalysisDocument());
-        input.put("maxMemories", 40);
-        input.put("maxReasonLength", 1000);
-        result = ai.structured("analysis", AnalysisPrompts.ANALYSIS, input, schemas.analysis(catalog)).data();
-        validation.analysis(result, sourceIds(sources));
-      }
-      Map<String, Object> analysis = result;
-      Map<String, Object> merged = mergeProfileObservations(old, JsonUtils.list(analysis.get("observations")));
-      tx.executeWithoutResult(status -> {
-        Map<String, Object> member = records.lockMember(user);
-        Map<String, Object> current = JsonUtils.parseMap(json, records.requireOwnerSession(user, batch).get("analysis"));
-        if (JsonUtils.integer(current.get("ownerAnalyzedThrough")) >= end) return;
-        if (JsonUtils.longValue(member.get("profile_version")) != version
-            || JsonUtils.integer(current.get("ownerAnalyzedThrough")) != through) {
-          throw ApiException.conflict("분석 중 프로필이 변경되었습니다. 다음 요청에서 다시 처리합니다.");
-        }
-        updateProfile(user, merged);
-        complete(current, selected, ids);
-        current.put("ownerAnalyzedThrough", end);
-        current.put("ownerContextAnalysis", analysis);
-        if (sessionDao.updateSessionAnalysis(batch, JsonUtils.write(json, current)) != 1
-            || memberDao.updateProfileVersion(user, version) != 1) {
-          throw ApiException.conflict("대화 구간 분석 결과 저장 충돌입니다.");
-        }
-        memory.retain(user, user, "owner");
-      });
+      AnalysisSegment segment = new AnalysisSegment(batch, through, end, selected, ids, sources);
+      applySegment(user, segment, analyzeSegment(segment));
       processed += end - through;
     }
+  }
+
+  // 시작 시점의 미분석 원문을 세션별 최대 20쌍 구간으로 고정한다.
+  public List<AnalysisSegment> preparePendingSegments(String user, List<Long> sessionIds) {
+    records.requireMember(user);
+    List<AnalysisSegment> segments = new ArrayList<>();
+    Set<String> savedTexts = duplicateTexts(user);
+    for (Long sessionId : sessionIds) {
+      Map<String, Object> row = records.requireOwnerSession(user, sessionId);
+      int start = JsonUtils.integer(JsonUtils.parseMap(json, row.get("analysis")).get("ownerAnalyzedThrough"));
+      List<Map<String, Object>> turns = messageDao.selectAllSessionMessages(sessionId);
+      while (start < turns.size()) {
+        int end = Math.min((start / 20 + 1) * 20, turns.size());
+        List<Map<String, Object>> selected = new ArrayList<>(turns.subList(start, end));
+        Set<String> seen = new HashSet<>(savedTexts);
+        Set<String> ids = new HashSet<>();
+        List<Object> sources = JsonUtils.array();
+        for (Map<String, Object> turn : selected) {
+          String id = turn.get("id").toString();
+          String text = turn.get("user_text").toString();
+          ids.add(id);
+          if (seen.add(normalized(text))) sources.add(Map.of("id", id, "text", text));
+        }
+        segments.add(new AnalysisSegment(sessionId, start, end, selected, ids, sources));
+        start = end;
+      }
+    }
+    return segments;
+  }
+
+  // DB를 변경하지 않고 한 구간의 LLM 결과를 생성·검증한다.
+  public Map<String, Object> analyzeSegment(AnalysisSegment segment) {
+    if (segment.getSources().isEmpty()) return Map.of("observations", List.of(), "memories", List.of());
+    Map<String, Object> input = new LinkedHashMap<>();
+    input.put("sources", segment.getSources());
+    input.put("summaries", List.of());
+    input.put("catalog", catalog.buildAnalysisDocument());
+    input.put("maxMemories", 40);
+    input.put("maxReasonLength", 1000);
+    Map<String, Object> result = ai.structured("analysis", AnalysisPrompts.ANALYSIS, input, schemas.analysis(catalog)).data();
+    validation.analysis(result, sourceIds(segment.getSources()));
+    return result;
+  }
+
+  // 최신 프로필을 잠근 상태에서 순서대로 병합해 병렬 분석의 버전 충돌과 중복 반영을 막는다.
+  public boolean applySegment(String user, AnalysisSegment segment, Map<String, Object> result) {
+    return Boolean.TRUE.equals(tx.execute(status -> {
+      Map<String, Object> member = records.lockMember(user);
+      Map<String, Object> current = JsonUtils.parseMap(json, records.requireOwnerSession(user, segment.getSessionId()).get("analysis"));
+      int through = JsonUtils.integer(current.get("ownerAnalyzedThrough"));
+      if (through >= segment.getEnd()) return false;
+      if (through != segment.getStart()) throw ApiException.conflict("분석 구간이 변경되었습니다. 다시 시도해 주세요.");
+      ensureProfileRows(user);
+      // 앞서 저장한 구간과 같은 문장은 관찰 근거에서 빼고, 남은 근거가 있는 관찰만 반영한다.
+      Set<String> saved = duplicateTexts(user);
+      Set<String> duplicateIds = new HashSet<>();
+      for (Map<String, Object> turn : segment.getTurns()) {
+        if (saved.contains(normalized(turn.get("user_text").toString()))) duplicateIds.add(turn.get("id").toString());
+      }
+      List<Object> observations = new ArrayList<>();
+      for (Object item : JsonUtils.list(result.get("observations"))) {
+        Map<String, Object> observation = JsonUtils.copy(JsonUtils.map(item));
+        List<Object> ids = new ArrayList<>();
+        for (Object id : JsonUtils.list(observation.get("sourceIds"))) {
+          if (!duplicateIds.contains(id.toString())) ids.add(id);
+        }
+        if (!ids.isEmpty()) {
+          observation.put("sourceIds", ids);
+          observations.add(observation);
+        }
+      }
+      updateProfile(user, mergeProfileObservations(getProfile(user), observations));
+      complete(current, segment.getTurns(), segment.getSourceIds());
+      current.put("ownerAnalyzedThrough", segment.getEnd());
+      current.put("ownerContextAnalysis", result);
+      long version = JsonUtils.longValue(member.get("profile_version"));
+      if (sessionDao.updateSessionAnalysis(segment.getSessionId(), JsonUtils.write(json, current)) != 1
+          || memberDao.updateProfileVersion(user, version) != 1) {
+        throw ApiException.conflict("대화 구간 분석 결과 저장 충돌입니다.");
+      }
+      memory.retain(user, user, "owner");
+      return true;
+    }));
   }
 
   Set<String> duplicateTexts(String user) {

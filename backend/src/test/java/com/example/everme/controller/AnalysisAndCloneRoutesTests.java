@@ -6,6 +6,12 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -62,6 +68,25 @@ class AnalysisAndCloneRoutesTests {
         .andExpect(status().isOk()).andExpect(jsonPath("$.domain").value("emotion"));
     mvc.perform(post("/api/analysis/refresh").header("Authorization", "Bearer owner"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.analyzedSessions").value(1));
+  }
+
+  // 클론 경로로 옮겨도 대시보드 구조와 질문 분류를 유지하고 내부 스냅샷은 노출하지 않는다.
+  @Test
+  void refreshStreamSendsInitialAndProgressEventsWithoutProxyBuffering() throws Exception {
+    doAnswer(call -> {
+      java.util.function.Consumer<Map<String, Object>> progress = call.getArgument(1);
+      progress.accept(Map.of("completed", 0, "total", 4, "stage", "analysis"));
+      progress.accept(Map.of("completed", 4, "total", 4, "stage", "complete"));
+      return Map.of("analyzedSessions", 1, "failedSessions", 0, "assessmentFailed", false);
+    }).when(dialogue).refreshPending(eq("owner@example.invalid"), any());
+    var result = mvc.perform(post("/api/analysis/refresh/stream").header("Authorization", "Bearer owner"))
+        .andExpect(header().string("Cache-Control", "no-cache, no-transform"))
+        .andExpect(header().string("X-Accel-Buffering", "no")).andReturn();
+    result.getAsyncResult(5000);
+    mvc.perform(asyncDispatch(result)).andExpect(status().isOk())
+        .andExpect(content().string(containsString("event:ready")))
+        .andExpect(content().string(containsString("event:progress")))
+        .andExpect(content().string(containsString("event:done")));
   }
 
   // 클론 경로로 옮겨도 대시보드 구조와 질문 분류를 유지하고 내부 스냅샷은 노출하지 않는다.
