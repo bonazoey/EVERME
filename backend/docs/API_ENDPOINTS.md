@@ -23,7 +23,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 
 ## API 목록
 
-회원·계정 API의 공통 경로는 `/api/member`다. 기존 계정 전용 `/api/me` 및 프로필 이미지·대화 설정·로그인 세션·2단계 인증·데이터 내보내기 경로를 `/api/member` 아래로 이동했다. 로그인·가입·Google OAuth 주소는 유지한다.
+회원·계정 API의 공통 경로는 `/member`다. 로그인·가입·Google OAuth를 포함한 회원 API와 설정·세션 경로를 이 경로 아래에서 제공한다.
 
 | 컨트롤러 | 메서드 | 경로 | 입력 | 기능 |
 | --- | --- | --- | --- | --- |
@@ -47,16 +47,16 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | AccessController | GET | `/api/access/clone/access-history` | 경로/쿼리 | FR-078: 클론 접근·이용 이력. |
 | MemberController | GET | `/api/member` | 없음 | FR-006: 내 프로필. |
 | MemberController | PATCH | `/api/member` | ProfileRequest | FR-006: 프로필 변경. |
-| MemberController | POST | `/api/member/profile-image` | multipart file | FR-006: 프로필 이미지 업로드. |
+| MemberController | POST | `/api/member/image` | multipart file | FR-006: 프로필 이미지 업로드. |
 | MemberController | DELETE | `/api/member` | 없음 | FR-007; NFR-013: 회원탈퇴 및 논리 비활성화.  |
-| MemberController | GET | `/api/member/conversation-settings` | 없음 | FR-019: 대화 설정. |
-| MemberController | PATCH | `/api/member/conversation-settings` | SettingsRequest: 필수 voice | FR-019: 음성 종류 변경. 성격 설정 필드는 제거됨. |
-| MemberController | GET | `/api/member/profile-image` | Authorization | 본인 프로필 이미지 조회. |
-| MemberController | GET | `/api/member/data-export` | Authorization | 회원 데이터 JSON 다운로드. |
-| MemberController | GET | `/api/member/login-sessions` | Authorization | 본인 로그인 세션 목록. |
-| MemberController | DELETE | `/api/member/login-sessions/current` | Authorization | 현재 로그인 세션 종료. |
-| MemberController | DELETE | `/api/member/login-sessions/{id}` | Authorization, UUID | 지정한 본인 로그인 세션 종료. |
-| MemberController | DELETE | `/api/member/login-sessions` | Authorization | 본인 로그인 세션 전체 종료. |
+| MemberController | GET | `/api/member/settings` | 없음 | FR-019: 대화 설정. |
+| MemberController | PATCH | `/api/member/settings` | SettingsRequest: 필수 voice | FR-019: 음성 종류 변경. 성격 설정 필드는 제거됨. |
+| MemberController | GET | `/api/member/image` | Authorization | 본인 프로필 이미지 조회. |
+| MemberController | GET | `/api/member/export` | Authorization | 회원 데이터 JSON 다운로드. |
+| MemberController | GET | `/api/member/sessions` | Authorization | 본인 로그인 세션 목록. |
+| MemberController | DELETE | `/api/member/sessions/current` | Authorization | 현재 로그인 세션 종료. |
+| MemberController | DELETE | `/api/member/sessions/{id}` | Authorization, UUID | 지정한 본인 로그인 세션 종료. |
+| MemberController | DELETE | `/api/member/sessions` | Authorization | 본인 로그인 세션 전체 종료. |
 | MemberController | GET | `/api/member/two-factor` | Authorization | 2단계 인증 설정 조회. |
 | MemberController | PATCH | `/api/member/two-factor` | Authorization, enabled | 2단계 인증 설정 변경. |
 | AuthController | POST | `/api/auth/signup` | SignupRequest | FR-001,008: 회원가입. |
@@ -84,8 +84,8 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | OwnerConversationController | PATCH | `/api/owner/{conversationId}/messages/{messageId}` | MessageRequest | FR-026: 미분석 발언 정정과 AI 답변 재생성. 성공 시 갱신된 대화 상세 반환(200). |
 | OwnerConversationController | POST | `/api/owner/{conversationId}/messages/{messageId}/regenerate` | 없음 | 본인 미분석 발언을 유지하고 AI 답변만 재생성. 갱신된 대화 상세 반환(200). |
 | OwnerConversationController | DELETE | `/api/owner/{conversationId}/messages/{messageId}` | 경로/쿼리 | 메시지 논리 비활성화. 마지막 메시지 삭제 시 대화방도 `sessions.is_active=false`로 변경. 200 응답의 `conversationDeleted`로 대화방 삭제 여부 반환. |
-| OwnerConversationController | POST | `/api/owner/speech-recognitions` | multipart file | 인증된 사용자의 첫 메시지 작성 전 음성 인식. 대화를 생성하지 않음. |
-| OwnerConversationController | POST | `/api/owner/{conversationId}/speech-recognitions` | multipart file | FR-010,012,020: 사용자 음성 인식 요청. |
+| OwnerConversationController | POST | `/api/owner/speech` | multipart file | 인증된 사용자의 첫 메시지 작성 전 음성 인식. 대화를 생성하지 않음. |
+| OwnerConversationController | POST | `/api/owner/{conversationId}/speech` | multipart file | FR-010,012,020: 사용자 음성 인식 요청. |
 | OwnerConversationController | GET | `/api/owner/{conversationId}/messages/{messageId}/audio` | 경로/쿼리 | FR-011: 사용자 대화 AI 응답 음성 조회. |
 | OwnerConversationController | GET | `/api/owner/topics` | 없음 | FR-017: 대화 주제 추천. |
 | OwnerConversationController | POST | `/api/owner/realtime` | application/sdp | JWT 인증 후 WebRTC 음성 입력 연결 생성. `{id,sdp}` 반환. 자동 답변은 비활성화하며 기존 메시지 API로 생성·저장한 답변은 별도 음성 API의 전사 일치 검증 후 재생. |
@@ -140,11 +140,11 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | [FR-003 로그아웃](https://app.notion.com/0ed1a5bdc52082d3949581015021f237) | 확정 | `POST /api/auth/logout` |
 | [FR-004 소셜 로그인](https://app.notion.com/1e31a5bdc52082df932201dd32a916c2) | 확정 | `GET /api/auth/oauth/{provider}`<br>`GET /api/auth/oauth/{provider}/callback` |
 | [FR-005 비밀번호 재설정](https://app.notion.com/b0d1a5bdc52082ad995e01914ec99d44) | 확정 | `POST /api/auth/password-reset-requests`<br>`POST /api/auth/password-resets` |
-| [FR-006 프로필 관리](https://app.notion.com/0981a5bdc52082b0942d011b31ccec37) | 확정 | `GET /api/member`<br>`PATCH /api/member`<br>`POST /api/member/profile-image` |
-| [FR-007 회원탈퇴](https://app.notion.com/5fe1a5bdc5208313a8fd01834e6b6b1e) | 확정 | `DELETE /api/member` |
+| [FR-006 프로필 관리](https://app.notion.com/0981a5bdc52082b0942d011b31ccec37) | 확정 | `GET /member`<br>`PATCH /member`<br>`POST /member/image` |
+| [FR-007 회원탈퇴](https://app.notion.com/5fe1a5bdc5208313a8fd01834e6b6b1e) | 확정 | `DELETE /member` |
 | [FR-008 약관 및 동의 관리](https://app.notion.com/8071a5bdc52082ffab00014440d14a09) | 확정 | 프론트에 약관 하드코딩; `POST /api/auth/signup`에서 agreedToTerms 수신; 동의 테이블 없음 |
 | [FR-009 텍스트 대화](https://app.notion.com/a851a5bdc52082c791d8011f1b7dacfe) | 확정 | `POST /api/owner/{conversationId}/messages`<br>`POST /api/viewer/{conversationId}/messages` |
-| [FR-010 실시간 음성 인식](https://app.notion.com/6bb1a5bdc5208282bd050131fda8dcbf) | 확정 | `POST /api/owner/{conversationId}/speech-recognitions`<br>`POST /api/viewer/{conversationId}/speech-recognitions` |
+| [FR-010 실시간 음성 인식](https://app.notion.com/6bb1a5bdc5208282bd050131fda8dcbf) | 확정 | `POST /api/owner/{conversationId}/speech`<br>`POST /api/viewer/{conversationId}/speech-recognitions` |
 | [FR-011 실시간 음성 출력](https://app.notion.com/a391a5bdc520831f9f0b81b533056688) | 확정 | `GET /api/owner/{conversationId}/messages/{messageId}/audio`<br>`GET /api/viewer/{conversationId}/messages/{messageId}/audio` |
 | [FR-012 음성 대화 모드](https://app.notion.com/c4b1a5bdc520828e97ab010de3a5900a) | 확정 | 프론트엔드 모드 전환 및 음성 입출력 API |
 | [FR-013 스트리밍 응답](https://app.notion.com/46b1a5bdc52082deb61681b17873af27) | 확정 | `GET /api/owner/{conversationId}/messages/{messageId}/events`<br>`GET /api/viewer/{conversationId}/messages/{messageId}/events` |
@@ -153,7 +153,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | [FR-016 능동적 질문](https://app.notion.com/2171a5bdc52083c1923781314cd1b6dd) | 확정 | 후속 내부/UI/운영; 메시지 응답 생성에 통합 |
 | [FR-017 대화 주제 추천](https://app.notion.com/bf71a5bdc52083df814f01d2c5febc55) | 확정 | `GET /api/owner/topics` |
 | [FR-018 대화 중단](https://app.notion.com/60a1a5bdc520838fb51501a58a8bdd44) | 확정 | `POST /api/owner/{conversationId}/messages/{messageId}/stop`<br>`POST /api/viewer/{conversationId}/messages/{messageId}/stop` |
-| [FR-019 음성 설정](https://app.notion.com/11c1a5bdc52083b1af280199df44f1a3) | 확정 | `GET /api/member/conversation-settings`<br>`PATCH /api/member/conversation-settings` |
+| [FR-019 음성 설정](https://app.notion.com/11c1a5bdc52083b1af280199df44f1a3) | 확정 | `GET /api/member/settings`<br>`PATCH /api/member/settings` |
 | [FR-020 대화 모드 전환](https://app.notion.com/9d01a5bdc520823c90ca812e6ac1461f) | 확정 | 후속 내부/UI/운영 |
 | [FR-021 대화 기록 저장](https://app.notion.com/d131a5bdc52083e6b3fb811717c2364e) | 확정 | 후속 내부/UI/운영 |
 | [FR-022 대화 세션 관리](https://app.notion.com/2121a5bdc52082f3a9ec01f23d2ed1db) | 확정 | `GET /api/owner`<br>`GET /api/viewer`<br>`POST /api/owner`<br>`POST /api/viewer`<br>`PATCH /api/owner/{conversationId}`<br>`PATCH /api/viewer/{conversationId}` |

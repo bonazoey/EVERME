@@ -105,7 +105,7 @@ public class JwtService {
         if (response != null) {
             response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(DEVICE_COOKIE, deviceId.toString())
                     .httpOnly(true).secure(secureCookie || request.isSecure()).sameSite("Lax")
-                    .path("/api/member").maxAge(Duration.ofDays(365)).build().toString());
+                    .path("/").maxAge(Duration.ofDays(365)).build().toString());
         }
         return deviceId;
     }

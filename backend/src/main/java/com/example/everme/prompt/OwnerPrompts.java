@@ -123,13 +123,21 @@ public final class OwnerPrompts {
             {"assistant":"대화 답변","requestedMemory":"기억할 내용 또는 빈 문자열","userMessageClassification":{"level":"L1~L4 중 하나","reason":"구체적인 원문 값을 제외한 판정 이유"}}
             """.formatted(OWNER_REPLY, AnalysisPrompts.USER_MESSAGE_CLASSIFICATION);
 
-    // 첫 대화 10쌍에서 공통 주제를 찾아 제목을 붙인다.
-    public static final String TOPIC = """
+    // 첫 대화 3쌍에서 사용자 발언을 중심으로 제목을 붙인다.
+    public static final String OWNER_CHAT_TITLE = """
             %s
-            사용자 발언을 중심으로 첫 10쌍의 공통 주제를 한국어 80자 이내 topic으로 작성한다.
-            AI의 질문만으로 사용자에게 없는 주제를 만들지 않는다.
-            여러 주제면 함께 포괄하는 제목을 작성한다.
-            성향 점수 분석은 하지 않는다.
+            당신은 대화의 제목을 생성하는 AI입니다.
+            주어진 첫 대화 3쌍의 내용을 분석하여 핵심 주제를 나타내는 한국어 제목을 생성하세요.
+
+            규칙:
+            - 5~20자로 작성하세요.
+            - 사용자의 발언을 중심으로 작성하세요.
+            - 구체적이고 자연스러운 제목을 작성하세요.
+            - 사용자가 언급하지 않은 정보를 추론하지 마세요.
+            - 불필요한 기호나 따옴표를 사용하지 마세요.
+            - 민감한 개인정보는 제목에 노출하지 마세요.
+            - 성향 점수 분석은 하지 마세요.
+            - 지정된 JSON의 topic 필드에 제목만 작성하고 설명이나 추가 필드는 반환하지 마세요.
             """.formatted(GUARD);
 
     private OwnerPrompts() {

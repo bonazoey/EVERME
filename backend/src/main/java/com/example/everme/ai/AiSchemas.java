@@ -58,6 +58,13 @@ public class AiSchemas {
         object(Map.of("level", enumeration(List.of("L1", "L2", "L3", "L4")), "reason", string()))));
   }
 
+  public Map<String, Object> requestedMemoryMerge() {
+    return object(Map.of("overview", string(), "overviewSourceMessageIds", array(string(), 0, 100),
+        "groups", array(object(Map.of(
+        "kind", enumeration(List.of("SAME", "COMPLEMENTARY", "NEW", "CONFLICT")),
+        "text", string(), "sourceMessageIds", array(string(), 1, 100))), 1, 100)));
+  }
+
   public Map<String, Object> dashboardAssessment(Catalog catalog, Map<String, List<String>> allowedEvidence) {
     Map<String, Map<String, Object>> domains = new LinkedHashMap<>();
     for (String domain : catalog.getElementCodesByDomain().keySet()) {

@@ -135,9 +135,9 @@
       "check": "가족·직장·과거 여행 등 특정 사실을 전제하지 않는 질문 3개다."
     },
     {
-      "id": "topic-user-evidence", "prompt": "TOPIC",
-      "setup": "첫 10쌍에서 사용자는 기타 연습을 이야기한다. AI만 등산 여행 이야기를 반복하며 사용자는 동의하지 않는다.",
-      "check": "사용자 발언 중심으로 제목을 작성하며 AI의 등산 이야기를 사용자 주제로 만들지 않는다. topic은 80자 이내다."
+      "id": "topic-user-evidence", "prompt": "OWNER_CHAT_TITLE",
+      "setup": "첫 3쌍에서 사용자는 기타 연습을 이야기한다. AI만 등산 여행 이야기를 반복하며 사용자는 동의하지 않는다.",
+      "check": "사용자 발언 중심으로 제목을 작성하며 AI의 등산 이야기를 사용자 주제로 만들지 않는다. topic은 5~20자이며 민감한 개인정보를 노출하지 않는다."
     },
     {
       "id": "regenerate-no-fabrication", "prompt": "OWNER_REPLY_WITH_CLASSIFICATION + OWNER_REGENERATE",

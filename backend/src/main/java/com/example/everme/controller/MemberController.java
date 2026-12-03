@@ -71,14 +71,14 @@ public class MemberController {
     }
 
     /** 회원가입용 이메일 인증번호 발송 요청. */
-    @PostMapping(value = "/email-verifications")
+    @PostMapping(value = "/email")
     public ResponseEntity<Void> requestEmailVerification(@Valid @RequestBody EmailVerificationRequest request) {
         emailVerificationService.sendCode(request.getEmail());
         return ResponseEntity.accepted().build();
     }
 
     /** 인증번호 확인 후 회원가입용 인증 증표 발급. */
-    @PostMapping(value = "/email-verifications/confirm")
+    @PostMapping(value = "/email/confirm")
     public ResponseEntity<Map<String, String>> confirmEmailVerification(
             @Valid @RequestBody EmailVerificationConfirmRequest request) {
         return ResponseEntity.ok(
@@ -153,7 +153,7 @@ public class MemberController {
     // }
 
     /** FR-005: 재설정 이메일 요청. */
-    @PostMapping(value = "/account-recovery-requests")
+    @PostMapping(value = "/recovery/request")
     public ResponseEntity<Map<String, String>> requestAccountRecovery(
             @Valid @RequestBody PasswordResetRequest request) {
         if (!memberService.requestAccountRecovery(request.getEmail())) {
@@ -163,21 +163,21 @@ public class MemberController {
         return ResponseEntity.accepted().build();
     }
 
-    @PostMapping(value = "/account-recoveries")
+    @PostMapping(value = "/recovery")
     public ResponseEntity<Void> recoverAccount(@Valid @RequestBody AccountRecoveryConfirmRequest request) {
         memberService.recoverAccount(request.getToken());
         return ResponseEntity.noContent().build();
     }
 
     /** FR-005: 재설정 이메일 요청. */
-    @PostMapping(value = "/password-reset-requests")
+    @PostMapping(value = "/password/request")
     public ResponseEntity<Void> requestPasswordReset(@Valid @RequestBody PasswordResetRequest request) {
         memberService.requestPasswordReset(request.getEmail());
         return ResponseEntity.accepted().build();
     }
 
     /** FR-005: 본인 인증 토큰으로 비밀번호 재설정. */
-    @PostMapping(value = "/password-resets")
+    @PostMapping(value = "/password")
     public ResponseEntity<Void> resetPassword(@Valid @RequestBody PasswordChangeRequest request) {
         memberService.resetPassword(request.getToken(), request.getNewPassword());
         return ResponseEntity.noContent().build();
@@ -387,7 +387,7 @@ public class MemberController {
     }
 
     // 내 정보·대화 설정·로그인 세션·보안 설정
-    @GetMapping(value = "/data-export")
+    @GetMapping(value = "/export")
     public ResponseEntity<Map<String, Object>> exportData(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = apiMemberContext.email(authorization);
@@ -409,7 +409,7 @@ public class MemberController {
         profile.put("nationality", member.getNationality());
         profile.put("phone", member.getPhone());
         profile.put("gender", member.getGender());
-        profile.put("profileImageUrl", memberService.hasProfileImage(email) ? "/api/member/profile-image" : "");
+        profile.put("profileImageUrl", memberService.hasProfileImage(email) ? "/api/member/image" : "");
         return ResponseEntity.ok(profile);
     }
 
@@ -423,16 +423,16 @@ public class MemberController {
     }
 
     /** FR-006: 프로필 이미지 업로드. */
-    @PostMapping(value = "/profile-image", consumes = "multipart/form-data")
+    @PostMapping(value = "/image", consumes = "multipart/form-data")
     public ResponseEntity<Map<String, String>> uploadProfileImage(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestParam("file") MultipartFile file) {
         String email = apiMemberContext.email(authorization);
         memberService.saveProfileImage(email, file);
-        return ResponseEntity.ok(Map.of("profileImageUrl", "/api/member/profile-image"));
+        return ResponseEntity.ok(Map.of("profileImageUrl", "/api/member/image"));
     }
 
-    @GetMapping(value = "/profile-image", produces = {"image/png", "image/jpeg"})
+    @GetMapping(value = "/image", produces = {"image/png", "image/jpeg"})
     public ResponseEntity<byte[]> profileImage(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = apiMemberContext.email(authorization);
@@ -449,13 +449,13 @@ public class MemberController {
         return ResponseEntity.noContent().build();
     }
 
-    @GetMapping(value = "/conversation-settings")
+    @GetMapping(value = "/settings")
     public ResponseEntity<Map<String, Object>> settings(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = apiMemberContext.email(authorization);
         return ResponseEntity.ok(memberService.getSettings(email));
     }
 
-    @PatchMapping(value = "/conversation-settings")
+    @PatchMapping(value = "/settings")
     public ResponseEntity<Void> updateSettings(@RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody SettingsRequest request) {
         String email = apiMemberContext.email(authorization);
@@ -463,7 +463,7 @@ public class MemberController {
         return ResponseEntity.noContent().build();
     }
 
-    @GetMapping(value = "/login-sessions")
+    @GetMapping(value = "/sessions")
     public ResponseEntity<List<Map<String, Object>>> loginSessions(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = apiMemberContext.email(authorization);
@@ -477,14 +477,14 @@ public class MemberController {
         return ResponseEntity.ok().header("Cache-Control", "private, no-store").body(sessions);
     }
 
-    @DeleteMapping(value = "/login-sessions/current")
+    @DeleteMapping(value = "/sessions/current")
     public ResponseEntity<Void> logout(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = apiMemberContext.email(authorization);
         jwtService.revoke(email, jwtService.sessionId(authorization));
         return ResponseEntity.noContent().build();
     }
 
-    @DeleteMapping(value = "/login-sessions/{id}")
+    @DeleteMapping(value = "/sessions/{id}")
     public ResponseEntity<Void> logoutDevice(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable UUID id) {
         String email = apiMemberContext.email(authorization);
@@ -492,7 +492,7 @@ public class MemberController {
         return ResponseEntity.noContent().build();
     }
 
-    @DeleteMapping(value = "/login-sessions")
+    @DeleteMapping(value = "/sessions")
     public ResponseEntity<Void> logoutAll(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = apiMemberContext.email(authorization);
         jwtService.revokeAll(email);

@@ -4,7 +4,7 @@ import { createUuid } from "@/common/uuid";
 
 import { Fragment, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
-import { cachedOwnerTopics, correctOwnerMessage, deleteOwnerMessage, ensureOwnerTopics, getOwnerConversation, getOwnerMessageAudio, refreshOwnerTopics, regenerateOwnerMessage, stopOwnerMessage, stopOwnerMessageAudio, streamOwnerMessage } from "@/app/apis/conversationApi";
+import { correctOwnerMessage, deleteOwnerMessage, getOwnerConversation, getOwnerMessageAudio, refreshOwnerTopics, regenerateOwnerMessage, stopOwnerMessage, stopOwnerMessageAudio, streamOwnerMessage } from "@/app/apis/conversationApi";
 import { useRouter } from "next/navigation";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
 import {
@@ -27,21 +27,21 @@ import Badge from "@/components/Badge";
 import Icon from "@/components/Icon";
 import Field from "@/components/Field";
 import Modal from "@/components/Modal";
-const viewerQuestionSets = [
+const defaultQuestionSets = [
   [
-    "평소에 가장 좋아하는 음식은 무엇인가요?",
-    "오래 기억에 남은 순간은 언제인가요?",
-    "살면서 가장 중요하게 여겨 온 것은 무엇인가요?",
+    "요즘 어떤 것에 푹 빠져 있나요?",
+    "자유시간이 생기면 주로 무엇을 하나요?",
+    "생각만 해도 기분이 좋아지는 것이 있나요?",
   ],
   [
-    "쉬는 날에는 주로 무엇을 하시나요?",
-    "어릴 적 가장 좋아했던 놀이는 무엇인가요?",
-    "힘들 때 위로가 됐던 말이 있나요?",
+    "어떤 사람과 함께할 때 가장 편안한가요?",
+    "사람들과의 관계에서 무엇을 중요하게 생각하나요?",
+    "중요한 결정을 내릴 때 무엇을 먼저 생각하나요?",
   ],
   [
-    "언젠가 다시 가보고 싶은 곳은 어디인가요?",
-    "오랫동안 즐겨 온 취미는 무엇인가요?",
-    "소중한 사람에게 전하고 싶은 말이 있나요?",
+    "오늘은 어떤 하루를 보내셨나요?",
+    "최근 기억에 남는 일이 있었나요?",
+    "요즘 어떤 생각을 자주 하시나요?",
   ],
 ];
 
@@ -239,12 +239,11 @@ export default function ChatContent({
     conversations[mode] ?? getInitialConversations(mode)
   ).find((item) => item.id === conversationId);
   const [modal, setModal] = useState(null);
-  const [topicSet, setTopicSet] = useState(0);
   const [message, setMessage] = useState(conversation?.message ?? "");
   const [correction, setCorrection] = useState("");
   const [correctingTurn, setCorrectingTurn] = useState(0);
   const [sentTurns, setSentTurns] = useState([]);
-  const [suggestedQuestions, setSuggestedQuestions] = useState(() => cachedOwnerTopics(jwt));
+  const [suggestedQuestions, setSuggestedQuestions] = useState([]);
   const [topicsLoading, setTopicsLoading] = useState(true);
   const [topicsError, setTopicsError] = useState(false);
   const [topicsRetry, setTopicsRetry] = useState(0);
@@ -465,17 +464,19 @@ export default function ChatContent({
   useEffect(() => {
     if (viewer || serverConversation || !jwt) return;
     const controller = new AbortController();
-    const cached = cachedOwnerTopics(jwt);
     Promise.resolve().then(() => {
-      if (!controller.signal.aborted && cached.length === 3) setSuggestedQuestions(cached);
+      if (controller.signal.aborted) return;
+      setTopicsLoading(true);
+      setTopicsError(false);
+      setSuggestedQuestions([]);
     });
-    ensureOwnerTopics(jwt)
+    refreshOwnerTopics(jwt)
       .then((questions) => {
         if (controller.signal.aborted) return;
-        if (questions.length === 3) setSuggestedQuestions(questions);
-        setTopicsError(questions.length !== 3 && cached.length !== 3);
+        setSuggestedQuestions(questions);
+        setTopicsError(false);
       })
-      .catch(() => { if (!controller.signal.aborted && cached.length !== 3) setTopicsError(true); })
+      .catch(() => { if (!controller.signal.aborted) setTopicsError(true); })
       .finally(() => { if (!controller.signal.aborted) setTopicsLoading(false); });
     return () => controller.abort();
   }, [viewer, serverConversation, jwt, topicsRetry]);
@@ -522,7 +523,6 @@ export default function ChatContent({
         })));
         setMessage(text);
         setSelectedQuestion(null);
-        void refreshOwnerTopics(jwt).catch(() => {});
         completeConversation(mode, text, String(data.id), base, data.topic);
         if (!serverConversation && !voice) {
           const id = String(data.id);
@@ -653,7 +653,8 @@ export default function ChatContent({
       setEditing(false);
     }
   }
-  const questionSets = viewerQuestionSets;
+  const questionSets = defaultQuestionSets;
+  const ownerQuestions = [...new Set([...suggestedQuestions, ...questionSets[0]])].slice(0, 3);
   return (
     <div className="flex h-full min-h-0">
       <div
@@ -702,11 +703,11 @@ export default function ChatContent({
                   ? "AI 대변인이 공유된 이야기와 기억을 바탕으로 답해요."
                   : "오늘의 일상부터 오래 간직한 기억까지, 편하게 이야기해 주세요."}
               </p>
-                {!viewer && suggestedQuestions.length > 0 ? (
+                {!viewer && (!topicsLoading || suggestedQuestions.length > 0) && !topicsError ? (
                   <div className="mx-auto mt-5 max-w-160 text-left">
                     <p className="mb-3 text-center text-sm font-semibold text-green">이런 이야기부터 시작해 볼까요?</p>
                     <div className="space-y-2">
-                      {suggestedQuestions.map((question, index) => (
+                      {ownerQuestions.map((question, index) => (
                         <button key={question} type="button" onClick={() => setSelectedQuestion(question)}
                           aria-pressed={selectedQuestion === question}
                           className={`block w-full rounded-2xl border px-4 py-3 text-left text-sm text-ink ${selectedQuestion === question ? "border-green bg-green-light" : "border-transparent bg-surface hover:border-green"}`}>
@@ -716,7 +717,7 @@ export default function ChatContent({
                     </div>
                   </div>
                 ) : !viewer ? <div className="mx-auto mt-5 text-center text-sm text-muted">
-                  {topicsLoading ? "이야기 시작 질문을 만들고 있어요…" : topicsError ? (
+                  {topicsLoading ? "이야기 시작 질문을 불러오고 있어요…" : topicsError ? (
                     <>
                       <p className="mb-2">질문을 불러오지 못했어요. 직접 이야기를 시작해도 좋아요.</p>
                       <button type="button" className="font-semibold text-green underline underline-offset-4"
@@ -729,7 +730,7 @@ export default function ChatContent({
                   ) : null}
                 </div> : <div className="mx-auto mt-5 flex max-w-200 flex-col items-center gap-2">
                   <div className="flex flex-wrap justify-center gap-2">
-                    {questionSets[topicSet].map((topic) => (
+                    {questionSets[0].map((topic) => (
                       <button
                         key={topic}
                         type="button"
@@ -740,16 +741,6 @@ export default function ChatContent({
                       </button>
                     ))}
                   </div>
-                  <button
-                    type="button"
-                    className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-[13px] font-semibold text-muted hover:text-green hover:underline underline-offset-4"
-                    onClick={() =>
-                      setTopicSet((current) => (current + 1) % questionSets.length)
-                    }
-                  >
-                    <Icon name="refresh-single" size={15} />
-                    다른 질문 보기
-                  </button>
                 </div>}
             </div>
           ) : viewerBlocked ? (

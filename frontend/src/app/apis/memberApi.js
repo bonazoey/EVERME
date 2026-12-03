@@ -19,25 +19,25 @@ export function googleSignup(profile) {
 }
 
 export function requestAccountRecovery(email) {
-    return api.post("/api/member/account-recovery-requests", { email });
+    return api.post("/api/member/recovery/request", { email });
 }
 
 export function recoverAccount(token) {
-    return api.post("/api/member/account-recoveries", { token });
+    return api.post("/api/member/recovery", { token });
 }
 
 export function requestPasswordReset(email) {
-    return api.post("/api/member/password-reset-requests", { email });
+    return api.post("/api/member/password/request", { email });
 }
 export function resetPassword(token, newPassword){
-    return api.post("/api/member/password-resets", { token, newPassword });
+    return api.post("/api/member/password", { token, newPassword });
 } 
 
 export function requestEmailVerification(email){
-    return api.post("/api/member/email-verifications", { email });
+    return api.post("/api/member/email", { email });
 }
 export function confirmEmailVerification(email, code){
-    return api.post("/api/member/email-verifications/confirm", { email, code });
+    return api.post("/api/member/email/confirm", { email, code });
 }
 
 export function memberSignUp(signupForm){
@@ -51,11 +51,11 @@ export function updateMemberProfile(profile) {
 export function uploadMemberProfileImage(file) {
     const form = new FormData();
     form.append("file", file);
-    return api.post("/api/member/profile-image", form);
+    return api.post("/api/member/image", form);
 }
 
 export function getMemberProfileImage() {
-    return api.get("/api/member/profile-image", { responseType: "blob" });
+    return api.get("/api/member/image", { responseType: "blob" });
 }
 
 export function withdrawMember() {
@@ -67,10 +67,10 @@ export function memberLogin(loginForm){
 }
 
 export const confirmMemberLogin = (challenge, code) => api.post("/api/member/login/confirm", { challenge, code });
-export const getLoginSessions = () => api.get("/api/member/login-sessions");
-export const revokeLoginSession = (id) => api.delete(`/api/member/login-sessions/${encodeURIComponent(id)}`);
-export const revokeAllLoginSessions = () => api.delete("/api/member/login-sessions");
-export const revokeCurrentLoginSession = (token) => api.delete("/api/member/login-sessions/current",
+export const getLoginSessions = () => api.get("/api/member/sessions");
+export const revokeLoginSession = (id) => api.delete(`/api/member/sessions/${encodeURIComponent(id)}`);
+export const revokeAllLoginSessions = () => api.delete("/api/member/sessions");
+export const revokeCurrentLoginSession = (token) => api.delete("/api/member/sessions/current",
     { headers: { Authorization: `Bearer ${token}` } });
 export const getTwoFactor = () => api.get("/api/member/two-factor");
 export const updateTwoFactor = (enabled) => api.patch("/api/member/two-factor", { enabled });
@@ -79,9 +79,9 @@ export const getGoogleConnection = () => api.get("/api/member/oauth/google/conne
 export const startGoogleConnection = () => api.post("/api/member/oauth/google/connection/start", {}, { withCredentials: true });
 export const disconnectGoogle = (password) => api.post("/api/member/oauth/google/connection/delete", { password });
 
-export const getConversationSettings = () => api.get("/api/member/conversation-settings");
-export const getMyDataExport = () => api.get("/api/member/data-export", { responseType: "blob", timeout: 120000 });
-export const updateConversationSettings = (settings) => api.patch("/api/member/conversation-settings", settings);
+export const getConversationSettings = () => api.get("/api/member/settings");
+export const getMyDataExport = () => api.get("/api/member/export", { responseType: "blob", timeout: 120000 });
+export const updateConversationSettings = (settings) => api.patch("/api/member/settings", settings);
 
 export function getMyMember(jwt) {
  return api.get("/api/member", { headers: { Authorization: `Bearer ${jwt}` } });

@@ -1,6 +1,7 @@
 package com.example.everme.dao;
 
 import java.util.Map;
+import java.util.List;
 
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -26,7 +27,13 @@ public interface MemberDao {
     Member selectForLogin(@Param("email") String email);
 
     // 원본 메시지에 연결된 명시적 기억을 교체하거나 삭제한다.
-    int updateRequestedMemory(@Param("email") String email, @Param("messageId") Long messageId, @Param("memory") String memory, @Param("level") String level);
+    String selectRequestedMemoriesForUpdate(@Param("email") String email);
+    String selectRequestedMemories(@Param("email") String email);
+    String selectMemoryBasicFacts(@Param("email") String email);
+    List<Map<String, Object>> selectRequestedMemorySources(@Param("email") String email, @Param("ids") List<String> ids);
+    int updateRequestedMemories(@Param("email") String email, @Param("memories") String memories);
+    int updateMemoryInformation(@Param("email") String email, @Param("memories") String memories,
+        @Param("overview") String overview, @Param("overviewLevel") String overviewLevel);
 
     int updatePassword(@Param("email") String email, @Param("password") String password);
 

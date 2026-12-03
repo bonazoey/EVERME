@@ -69,50 +69,23 @@ public class OwnerConversationService {
     this.profileDao = profileDao;
   }
 
-  // 분석의 부족한 정보와 최근 발언을 참고해 대화 시작 질문을 매번 새로 만든다.
+  // 최신 완료 평가에 저장된 추천 질문을 최대 3개 조회한다.
   public List<String> conversationStarters(String email) {
-    List<String> gaps = new ArrayList<>();
+    List<String> questions = new ArrayList<>();
     CloneAssessments assessment = profileDao.selectLatestCloneAssessment(email);
     if (assessment != null) {
       for (CloneAssessmentDomains domain : profileDao.selectAllCloneAssessmentDomains(assessment.getId())) {
         if (domain.getMissingInformation() == null) continue;
-        int fromDomain = 0;
         for (Object item : domain.getMissingInformation()) {
-          if (!(item instanceof Map<?, ?> entry) || !(entry.get("text") instanceof String value)) continue;
+          if (!(item instanceof Map<?, ?> entry) || !"suggestedQuestion".equals(entry.get("type"))
+              || !(entry.get("text") instanceof String value)) continue;
           String text = value.strip();
-          if (!text.isEmpty() && !gaps.contains(text)) {
-            gaps.add(text);
-            fromDomain++;
-          }
-          if (fromDomain == 3 || gaps.size() == 20) break;
+          if (!text.isEmpty() && !questions.contains(text)) questions.add(text);
+          if (questions.size() == 3) return questions;
         }
-        if (gaps.size() == 20) break;
       }
     }
-    List<String> recent = new ArrayList<>();
-    List<Map<String, Object>> messages = messageDao.selectAllRecentOwnerMessages(email);
-    if (messages != null) {
-      for (int i = Math.max(0, messages.size() - 10); i < messages.size(); i++) {
-        String value = JsonUtils.text(messages.get(i).get("user_text"));
-        if (!value.isBlank()) recent.add(value.length() > 500 ? value.substring(0, 500) : value);
-      }
-    }
-    try {
-      String instructions = OwnerPrompts.OWNER_CONVERSATION_STARTERS;
-      Ai.Result result = ai.structured("generation", instructions,
-          Map.of("analysisGaps", gaps, "recentUserMessages", recent),
-          schemas.object(Map.of("questions", schemas.array(schemas.string(), 3, 3))));
-      List<String> questions = new ArrayList<>();
-      for (Object item : JsonUtils.list(result.data().get("questions"))) {
-        if (!(item instanceof String value)) continue;
-        String question = value.strip();
-        if (!question.isEmpty() && question.length() <= 200 && !questions.contains(question)) questions.add(question);
-      }
-      return questions;
-    } catch (RuntimeException failure) {
-      LoggerFactory.getLogger(OwnerConversationService.class).warn("owner_conversation_starters_failed reason={}", failure.getMessage());
-      return List.of();
-    }
+    return questions;
   }
 
   // 본인 대화방 제목을 변경한다.
@@ -393,28 +366,30 @@ public class OwnerConversationService {
               Math.min(30, compact.codePointCount(0, compact.length()))));
         }
       }
-      if (needsTopic && original.size() + turns.size() >= 10) {
+      if (needsTopic && original.size() + turns.size() >= 3) {
         Map<String, Object> input = new LinkedHashMap<>();
         List<Object> first = JsonUtils.childList(input, "turns");
         for (Map<String, Object> turn : original) {
-          if (first.size() == 10) {
+          if (first.size() == 3) {
             break;
           }
           first.add(pair(turn.get("user_text"), turn.get("assistant_text")));
         }
         for (Object turn : turns) {
-          if (first.size() == 10) {
+          if (first.size() == 3) {
             break;
           }
           first.add(turn);
         }
         Result inferred = ai.structured(
             "summary",
-            OwnerPrompts.TOPIC,
+            OwnerPrompts.OWNER_CHAT_TITLE,
             input,
             schemas.object(Map.of("topic", schemas.string())));
         resolvedTopic = JsonUtils.text(inferred.data().get("topic")).strip();
-        Validation.text(resolvedTopic, 80, "자동 확정 주제");
+        Validation.text(resolvedTopic, 20, "자동 확정 주제");
+        if (resolvedTopic.codePointCount(0, resolvedTopic.length()) < 5)
+          throw ApiException.invalid("자동 확정 주제는 5~20자로 작성해야 합니다.");
         topicSource = "auto";
       }
       timing.mark("infer_topic_if_required");
@@ -503,7 +478,7 @@ public class OwnerConversationService {
                   receivedAt,
                   answeredAt,
                   synthetic,
-                  null,
+                  Map.of("requestedMemory", JsonUtils.text(JsonUtils.path(turn, "requestedMemory"))),
                   JsonUtils.map(JsonUtils.path(turn, "classification")));
               if (!automatic && !synthetic) {
                 String remembered = JsonUtils.text(JsonUtils.path(turn, "requestedMemory"));
