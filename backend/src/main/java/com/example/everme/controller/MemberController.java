@@ -1,6 +1,7 @@
 package com.example.everme.controller;
 
 import com.example.everme.dto.member.AccountRecoveryConfirmRequest;
+import io.jsonwebtoken.JwtException;
 import com.example.everme.dto.member.EmailVerificationConfirmRequest;
 import com.example.everme.dto.member.EmailVerificationRequest;
 import com.example.everme.dto.member.GoogleOAuthAttempt;
@@ -47,6 +48,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.MediaType;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -157,12 +159,29 @@ public class MemberController {
     }
 
     @PostMapping(value = "/login/confirm")
-    public ResponseEntity<Map<String, String>> confirmLogin(@RequestBody LoginConfirmRequest request) {
+    public ResponseEntity<Map<String, String>> confirmLogin(@Valid @RequestBody LoginConfirmRequest request) {
         String email = twoFactorService.confirm(request.getChallenge(), request.getCode());
         Member member = memberService.getMember(email);
         if (member == null || !member.getIsActive()) return ResponseEntity.status(401).build();
         return ResponseEntity.ok().header("Cache-Control", "no-store")
                 .body(Map.of("token", jwtService.createToken(member.getEmail())));
+    }
+
+    // HttpOnly 쿠키의 리프레시 토큰으로 액세스 토큰과 세션을 교체한다.
+    @PostMapping("/refresh")
+    public ResponseEntity<?> refresh(
+            @CookieValue(value = "everme_refresh", required = false) String refreshToken,
+            @RequestHeader(value = "X-Refresh-Token", required = false) String refreshHeader) {
+        if (!"true".equals(refreshHeader)) return ResponseEntity.status(403).build();
+        try {
+            String accessToken = jwtService.refresh(refreshToken);
+            return ResponseEntity.ok().header("Cache-Control", "no-store")
+                    .body(Map.of("token", accessToken, "accessToken", accessToken));
+        } catch (JwtException exception) {
+            jwtService.clearRefreshCookie();
+            return ResponseEntity.status(401).header("Cache-Control", "no-store")
+                    .body(Map.of("message", "다시 로그인해 주세요."));
+        }
     }
 
     // /** FR-003: 로그아웃. */ 프론트단에서 로그아웃처리
@@ -254,7 +273,7 @@ public class MemberController {
     @PostMapping(value = "/oauth/google/connection/delete", produces = MediaType.ALL_VALUE)
     public ResponseEntity<Void> disconnect(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestBody GoogleConnectionDeleteRequest body) {
+            @Valid @RequestBody GoogleConnectionDeleteRequest body) {
         String email = apiMemberContext.email(authorization);
         Member login = new Member();
         login.setEmail(email);
@@ -496,6 +515,7 @@ public class MemberController {
     public ResponseEntity<Void> logout(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = apiMemberContext.email(authorization);
         jwtService.revoke(email, jwtService.sessionId(authorization));
+        jwtService.clearRefreshCookie();
         return ResponseEntity.noContent().build();
     }
 
@@ -511,6 +531,7 @@ public class MemberController {
     public ResponseEntity<Void> logoutAll(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = apiMemberContext.email(authorization);
         jwtService.revokeAll(email);
+        jwtService.clearRefreshCookie();
         return ResponseEntity.noContent().build();
     }
 
@@ -523,7 +544,7 @@ public class MemberController {
 
     @PatchMapping(value = "/two-factor")
     public ResponseEntity<Void> updateTwoFactor(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestBody TwoFactorSettingsRequest request) {
+            @Valid @RequestBody TwoFactorSettingsRequest request) {
         String email = apiMemberContext.email(authorization);
         Boolean enabled = request.getEnabled();
         if (enabled == null) return ResponseEntity.badRequest().build();

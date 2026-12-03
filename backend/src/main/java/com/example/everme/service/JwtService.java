@@ -34,6 +34,8 @@ import jakarta.servlet.http.HttpServletResponse;
 public class JwtService {
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+$");
     private static final String DEVICE_COOKIE = "everme_device";
+    private static final long ACCESS_SECONDS = 15 * 60;
+    private static final long REFRESH_SECONDS = 14 * 24 * 60 * 60;
     private static final String DEVICE_ATTRIBUTE = JwtService.class.getName() + ".deviceId";
     private final SecretKey secretKey;
     private final AuthSessionDao authSessionDao;
@@ -51,9 +53,8 @@ public class JwtService {
     // 같은 회원·브라우저의 기존 세션 종료와 새 세션 등록을 함께 커밋한다.
     @Transactional
     public String createToken(String email) {
-        // 유효시간 24시간
-        Instant expiresAt = Instant.now().plusSeconds(24 * 60 * 60);
-        Date date = Date.from(expiresAt);
+        // 세션은 리프레시 토큰의 만료까지 유지한다.
+        Instant expiresAt = Instant.now().plusSeconds(REFRESH_SECONDS);
         UUID sessionId = UUID.randomUUID();
         UUID deviceId = null;
         String agent = "", ip = "";
@@ -77,14 +78,47 @@ public class JwtService {
         if (authSessionDao.insertSession(session) != 1) {
             throw new IllegalStateException("Failed to create login session");
         }
-        String jwt = Jwts.builder()
+        writeRefreshCookie(token(email, sessionId, "refresh", expiresAt), REFRESH_SECONDS);
+        return token(email, sessionId, "access", Instant.now().plusSeconds(ACCESS_SECONDS));
+    }
+
+    private String token(String email, UUID sessionId, String type, Instant expiresAt) {
+        return Jwts.builder()
                 // JWT의 subject에는 사용자의 식별값을 저장
                 .subject(email)
                 .id(sessionId.toString())
-                .expiration(date)
+                .claim("tokenType", type)
+                .issuedAt(new Date())
+                .expiration(Date.from(expiresAt))
                 .signWith(secretKey)
                 .compact();
-        return jwt;
+    }
+
+    // 회원 잠금 후 기존 세션을 교체하여 사용한 리프레시 토큰의 재사용을 차단한다.
+    @Transactional
+    public String refresh(String refreshToken) {
+        Claims claims = parseToken(refreshToken, "refresh");
+        String email = claims.getSubject();
+        UUID id = UUID.fromString(claims.getId());
+        if (authSessionDao.selectMemberEmailForUpdate(email) == null
+                || !authSessionDao.isActive(id, email) || authSessionDao.revoke(id, email) != 1) {
+            throw new JwtException("종료된 로그인 세션입니다.");
+        }
+        return createToken(email);
+    }
+
+    public void clearRefreshCookie() {
+        writeRefreshCookie("", 0);
+    }
+
+    private void writeRefreshCookie(String value, long maxAge) {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                && attributes.getResponse() != null) {
+            attributes.getResponse().addHeader(HttpHeaders.SET_COOKIE,
+                    ResponseCookie.from("everme_refresh", value).httpOnly(true)
+                            .secure(secureCookie || attributes.getRequest().isSecure()).sameSite("Lax")
+                            .path("/").maxAge(maxAge).build().toString());
+        }
     }
 
     // 쿠키는 인증 수단이 아닌 브라우저 구분값이며 로그아웃 후에도 유지한다.
@@ -122,6 +156,15 @@ public class JwtService {
         String token = authorization.substring(7);
         if (token.isBlank())
             throw new JwtException("유효하지 않은 토큰입니다.");
+        Claims claims = parseToken(token, "access");
+        String email = claims.getSubject();
+        UUID id = UUID.fromString(claims.getId());
+        if (!authSessionDao.isActive(id, email)) throw new JwtException("종료된 로그인 세션입니다.");
+        return email;
+    }
+
+    private Claims parseToken(String token, String type) {
+        if (token == null || token.isBlank()) throw new JwtException("토큰이 필요합니다.");
         Claims claims = Jwts.parser()
                 .verifyWith(secretKey) // 발급할 때 사용한 키로 서명 검증
                 .build()
@@ -131,16 +174,14 @@ public class JwtService {
         String email = claims.getSubject();
 
         if (email == null || email.isBlank() || email.length() > 254 || !EMAIL_PATTERN.matcher(email).matches()
-                || claims.getExpiration() == null) {
+                || claims.getExpiration() == null || !type.equals(claims.get("tokenType", String.class))) {
             throw new JwtException("유효하지 않은 토큰입니다.");
         }
 
         UUID id;
         try { id = UUID.fromString(claims.getId()); }
         catch (RuntimeException exception) { throw new JwtException("유효하지 않은 로그인 세션입니다."); }
-        if (!authSessionDao.isActive(id, email)) throw new JwtException("종료된 로그인 세션입니다.");
-
-        return email;
+        return claims;
     }
 
     public UUID sessionId(String authorization) {

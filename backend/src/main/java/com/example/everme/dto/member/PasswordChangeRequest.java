@@ -11,6 +11,7 @@ import lombok.Data;
 public class PasswordChangeRequest {
     @ToString.Exclude
     @NotBlank
+    @Size(max = 128)
     private String token;
     @ToString.Exclude
     @NotBlank

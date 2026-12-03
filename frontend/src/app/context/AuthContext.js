@@ -14,6 +14,12 @@ export default function AuthContextProvider({ children }) {
   const [isInitialized, setIsInitialized] = useState(false);
 
   useEffect(() => {
+    const updateToken = (event) => setJwt(event.detail);
+    window.addEventListener("everme:token", updateToken);
+    return () => window.removeEventListener("everme:token", updateToken);
+  }, []);
+
+  useEffect(() => {
     // 이전 버전이 계정별로 저장한 추천 질문 캐시만 정리한다.
     try {
       for (let index = localStorage.length - 1; index >= 0; index--) {

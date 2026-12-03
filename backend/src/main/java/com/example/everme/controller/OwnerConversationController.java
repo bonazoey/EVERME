@@ -19,7 +19,7 @@ import com.example.everme.entity.Sessions;
 import com.example.everme.entity.SessionMessages;
 import com.example.everme.support.ActiveConversationStream;
 import com.example.everme.support.OwnerSseEvents;
-import com.example.everme.service.OwnerConversationStreamService;
+import com.example.everme.service.OwnerStreamService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.CacheControl;
@@ -47,11 +47,11 @@ public class OwnerConversationController {
     private final OwnerDialogueService dialogueService;
     private final OwnerAudioService audioService;
     private final OwnerRealtimeService realtimeService;
-    private final OwnerConversationStreamService streamService;
+    private final OwnerStreamService streamService;
 
     public OwnerConversationController(ApiMemberContext members, OwnerConversationService conversationService,
             OwnerDialogueService dialogueService, OwnerAudioService audioService, OwnerRealtimeService realtimeService,
-            OwnerConversationStreamService streamService) {
+            OwnerStreamService streamService) {
         this.members = members;
         this.conversationService = conversationService;
         this.dialogueService = dialogueService;
@@ -82,7 +82,7 @@ public class OwnerConversationController {
     /** FR-023: 본인 사용자 대화 조회. */
     @GetMapping("")
     public ResponseEntity<List<QueryResponse.Session>> list(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @ModelAttribute ConversationListRequest request) {
+            @Valid @ModelAttribute ConversationListRequest request) {
         String email = members.email(authorization);
         int page = request.getPage(), size = request.getSize();
         if (page < 0 || size < 1 || size > 100) throw new IllegalArgumentException("페이지 범위를 확인해 주세요.");
@@ -274,7 +274,7 @@ public class OwnerConversationController {
     @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = "audio/wav")
     public ResponseEntity<byte[]> audio(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId,
-            @ModelAttribute MessageAudioRequest request) {
+            @Valid @ModelAttribute MessageAudioRequest request) {
         String email = members.email(authorization);
         Integer segment = request.getSegment();
         String answer = conversationService.assistantText(email, conversationId, messageId);

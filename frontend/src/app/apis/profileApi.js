@@ -1,4 +1,4 @@
-import api from "./axios";
+import api, { authenticatedFetch } from "./axios";
 
 export function getMyDomainElementScores(jwt, domain, signal) {
   return api.get(`/api/analysis/${encodeURIComponent(domain)}/elements`, {
@@ -15,7 +15,7 @@ export function refreshMyAnalysis(jwt) {
 
 // 서버가 처리한 세션 수와 최종 평가 상태를 받아 실제 진행률을 표시한다.
 export async function streamMyAnalysis(jwt, signal, onProgress) {
-  const response = await fetch(`${api.defaults.baseURL}/api/analysis/refresh/stream`, {
+  const response = await authenticatedFetch(`${api.defaults.baseURL}/api/analysis/refresh/stream`, {
     method: "POST",
     cache: "no-store",
     headers: { Authorization: `Bearer ${jwt}`, Accept: "text/event-stream, application/json" },

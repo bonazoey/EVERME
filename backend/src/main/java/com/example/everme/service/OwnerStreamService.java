@@ -19,13 +19,13 @@ import org.springframework.stereotype.Service;
 // 대화 생성·음성 사전 준비·실행 소유권과 취소를 하나의 작업으로 관리한다.
 @Service
 @Profile("!clone-lab")
-public class OwnerConversationStreamService {
-  private static final Logger log = LoggerFactory.getLogger(OwnerConversationStreamService.class);
+public class OwnerStreamService {
+  private static final Logger log = LoggerFactory.getLogger(OwnerStreamService.class);
   private final OwnerDialogueService dialogueService;
   private final OwnerAudioService audioService;
   private final ConcurrentHashMap<UUID, ActiveConversationStream> activeStreams = new ConcurrentHashMap<>();
 
-  public OwnerConversationStreamService(OwnerDialogueService dialogueService, OwnerAudioService audioService) {
+  public OwnerStreamService(OwnerDialogueService dialogueService, OwnerAudioService audioService) {
     this.dialogueService = dialogueService;
     this.audioService = audioService;
   }

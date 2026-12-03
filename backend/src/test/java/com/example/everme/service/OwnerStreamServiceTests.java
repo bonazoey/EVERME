@@ -13,12 +13,12 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
-class OwnerConversationStreamServiceTests {
+class OwnerStreamServiceTests {
   @Test
   void serviceOwnsDuplicateRequestDetectionAndCancellationAuthorization() throws Exception {
     OwnerDialogueService dialogue = mock(OwnerDialogueService.class);
     OwnerAudioService audio = mock(OwnerAudioService.class);
-    OwnerConversationStreamService service = new OwnerConversationStreamService(dialogue, audio);
+    OwnerStreamService service = new OwnerStreamService(dialogue, audio);
     OwnerStreamEvents events = mock(OwnerStreamEvents.class);
     CountDownLatch entered = new CountDownLatch(1), completed = new CountDownLatch(1);
     when(dialogue.message(eq("owner"), any(SessionMessages.class), isNull(), any(), any()))

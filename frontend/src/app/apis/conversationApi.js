@@ -1,4 +1,4 @@
-import api from "./axios";
+import api, { authenticatedFetch } from "./axios";
 import { readOwnerReplyEvents } from "./ownerReplyStream.mjs";
 
 export function connectOwnerRealtime(jwt, sdp) {
@@ -81,7 +81,7 @@ async function readOwnerMessageStream(jwt, conversationId, content, selectedQues
   const path = conversationId
     ? `/api/owner/${encodeURIComponent(conversationId)}/messages/stream`
     : "/api/owner/stream";
-  const response = await fetch(`${api.defaults.baseURL}${path}?requestId=${encodeURIComponent(requestId)}&voice=${voice}`, {
+  const response = await authenticatedFetch(`${api.defaults.baseURL}${path}?requestId=${encodeURIComponent(requestId)}&voice=${voice}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json", Accept: "text/event-stream" },
     body: JSON.stringify({ content, selectedQuestion }),

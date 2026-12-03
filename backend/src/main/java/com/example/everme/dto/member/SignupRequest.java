@@ -15,6 +15,7 @@ import jakarta.validation.constraints.Size;
 public class SignupRequest {
     @ToString.Exclude
     @NotBlank
+    @Size(max = 128)
     private String verificationToken;
     //사용자 이름
     @NotBlank

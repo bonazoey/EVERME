@@ -1,4 +1,4 @@
-import api from "./axios";
+import api, { authenticatedFetch } from "./axios";
 
 // 소유자 이메일로 새 대변인 대화를 시작한다.
 export function createViewerConversation(ownerEmail) {
@@ -75,7 +75,7 @@ export async function streamViewerMessage(jwt, conversationId, content, requestI
   if (signal?.aborted) return null;
   let response;
   try {
-    response = await fetch(
+    response = await authenticatedFetch(
       `${api.defaults.baseURL}/api/viewer/${encodeURIComponent(conversationId)}/messages/stream?requestId=${encodeURIComponent(requestId)}`,
       {
         method: "POST",
