@@ -11,8 +11,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
-import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
+import com.example.everme.exception.ApiException;
 
 class AnswerClaimsTests {
   private static AnswerEvidence evidence() {

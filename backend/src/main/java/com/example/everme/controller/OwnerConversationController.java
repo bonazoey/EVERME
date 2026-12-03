@@ -29,7 +29,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 // 대화 관리는 대화 서비스에, 메시지 전송과 후속 분석은 대화 조율 서비스에 연결한다.
 @RestController
-@RequestMapping(value = "/api/owner/conversations", produces = "application/json")
+@RequestMapping(value = "/owner", produces = "application/json")
 public class OwnerConversationController {
     private final ApiMemberContext members;
     private final ObjectProvider<OwnerConversationService> conversationProvider;

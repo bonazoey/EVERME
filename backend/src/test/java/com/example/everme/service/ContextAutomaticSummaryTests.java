@@ -4,7 +4,6 @@ import com.example.everme.ai.Ai;
 import com.example.everme.ai.AiSchemas;
 import com.example.everme.dao.ContextDao;
 import com.example.everme.dao.MessageDao;
-import com.example.everme.dao.RunDao;
 import com.example.everme.dao.SessionDao;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
@@ -29,7 +28,7 @@ class ContextAutomaticSummaryTests {
         Map.of("id", 1L, "user_text", "앞선 발언", "assistant_text", "앞선 답변"),
         Map.of("id", 2L, "user_text", "수정 전 발언", "assistant_text", "수정 전 답변"),
         Map.of("id", 3L, "user_text", "이후 발언", "assistant_text", "이후 답변")));
-    ContextService service = new ContextService(sessions, messages, contexts, mock(RunDao.class),
+    ContextService service = new ContextService(sessions, messages, contexts,
         mock(MemberDataService.class), mock(ChatMemory.class), mock(Ai.class), new AiSchemas(),
         new ObjectMapper(), mock(TransactionTemplate.class));
     Map<String, Object> input = service.prepareBefore(42L, 2L);
@@ -44,7 +43,6 @@ class ContextAutomaticSummaryTests {
     SessionDao sessions = mock(SessionDao.class);
     MessageDao messages = mock(MessageDao.class);
     ContextDao contexts = mock(ContextDao.class);
-    RunDao runs = mock(RunDao.class);
     MemberDataService members = mock(MemberDataService.class);
     TransactionTemplate tx = mock(TransactionTemplate.class);
     Ai ai = mock(Ai.class);
@@ -59,7 +57,7 @@ class ContextAutomaticSummaryTests {
     when(sessions.selectSessionOwner(42L)).thenReturn("owner");
     when(ai.structured(eq("summary"), anyString(), anyMap(), anyMap()))
         .thenReturn(new Ai.Result(Map.of("summary", "이전 대화 요약"), "mock", 0, 0, 0));
-    ContextService service = new ContextService(sessions, messages, contexts, runs, members,
+    ContextService service = new ContextService(sessions, messages, contexts, members,
         mock(ChatMemory.class), ai, new AiSchemas(), new ObjectMapper(), tx);
 
     service.recorded(42L);

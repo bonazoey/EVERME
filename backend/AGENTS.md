@@ -81,9 +81,10 @@
 ## XML Mapper와 Controller 변환 규칙
 
 - Mapper는 DB SQL을 담는 XML을 의미하며 엔티티명 기준으로 `MemberMapper.xml`, `SessionMessagesMapper.xml`처럼 명명한다. DTO 변환을 위해 Java `mapper` 패키지나 변환용 `XxxMapper.java`를 만들지 않는다.
-- Controller에서 Entity의 생성자·setter로 입력 필드를 명시적으로 설정하고 처리 결과로 응답 DTO를 구성한다. Lombok 생성자는 필드 변환을 자동 수행하지 않는다. 별도 변환 라이브러리는 요청 없이 추가하지 않는다.
+- Controller에서 Entity의 생성자·setter로 입력 필드를 명시적으로 설정하고 처리 결과로 ResponseEntity를 구성한다. Lombok 생성자는 필드 변환을 자동 수행하지 않는다. 별도 변환 라이브러리는 요청 없이 추가하지 않는다.
 - 프로필처럼 여러 테이블이 비슷한 구조여도 XML을 테이블별로 분리하고 테이블명을 명시한다. DAO statement ID는 엔티티명을 포함해 중복을 피하며 동적 컬럼명을 사용하면 기존 검증을 유지한다.
-- 요청 DTO는 API 입력 필드와 입력 검증을, 응답 DTO는 외부에 공개할 필드만 정의한다. Entity는 DB 행 구조를 표현하며 클라이언트에 직접 반환하지 않는다. 순환 참조를 만들지 않도록 Entity와 DTO가 서로 변환 메소드를 호출하는 구조는 피한다.
+- API 입력 필드와 입력 검증을 위한 요청 DTO는 생성한다. Controller의 응답은 `ResponseEntity<?>`로 반환하고, 응답을 위한 별도 Response DTO는 생성하지 않는다. 응답 본문에는 외부에 공개할 필드만 포함하며 Entity는 DB 행 구조를 표현하므로 클라이언트에 직접 반환하지 않는다. 순환 참조를 만들지 않도록 Entity와 DTO가 서로 변환 메소드를 호출하는 구조는 피한다.
+- 서비스 의존성 필드는 `ObjectProvider<?>`로 감싸 선언하지 않고 `OwnerConversationService`처럼 해당 서비스 클래스 타입을 그대로 사용해 생성자로 주입한다. 서비스를 꺼내기 위한 별도 `service()` 메소드도 만들지 않는다.
 - 실제 변환 적용 작업에서는 Controller 반환 타입, Service 입출력, DAO·XML 결과 타입, 필드 누락·NULL·날짜·JSON·벡터 변환 및 기존 API 계약을 함께 검증한다. 규칙 문서 수정만으로 기존 Map 기반 코드를 전부 변경하지 않는다.
 
 ## Java 작성 방식

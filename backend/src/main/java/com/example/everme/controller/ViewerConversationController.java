@@ -5,7 +5,7 @@ import java.io.IOException;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import com.example.everme.common.ApiException;
+import com.example.everme.exception.ApiException;
 import com.example.everme.common.ApiMemberContext;
 import com.example.everme.support.ViewerAnswerControl;
 import com.example.everme.service.CloneConversationService;

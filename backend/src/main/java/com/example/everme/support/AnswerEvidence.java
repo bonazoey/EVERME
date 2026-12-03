@@ -7,8 +7,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
+import com.example.everme.exception.ApiException;
 
 /** 서버가 실제 제공한 자료만 출처로 인정하고 조회 여부와 인용 여부를 구분한다. */
 public final class AnswerEvidence {

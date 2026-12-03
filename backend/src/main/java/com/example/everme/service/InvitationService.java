@@ -1,7 +1,8 @@
 package com.example.everme.service;
 
-import com.example.everme.common.ApiException;
 import com.example.everme.dao.InvitationDao;
+import com.example.everme.exception.ApiException;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;

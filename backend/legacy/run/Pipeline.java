@@ -26,8 +26,7 @@ import org.slf4j.MDC;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 테스트 코드: 자동 생성·분석·저장을 병행한다. migration-test 프로필에서만 등록한다.
-@Component
-@Profile("!clone-lab & migration-test")
+@org.springframework.stereotype.Component
 public class Pipeline {
   private final RunDao runDao;
   private final MemberDataService records;

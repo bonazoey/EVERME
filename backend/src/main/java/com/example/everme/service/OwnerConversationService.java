@@ -1,31 +1,5 @@
 package com.example.everme.service;
 
-import java.util.concurrent.CancellationException;
-
-import com.example.everme.support.MessageWriter;
-import com.example.everme.support.Catalog;
-import com.example.everme.support.Validation;
-
-import com.example.everme.ai.Ai;
-import com.example.everme.ai.Ai.Result;
-import com.example.everme.ai.AiSchemas;
-import com.example.everme.common.ApiException;
-import com.example.everme.common.JsonUtils;
-import com.example.everme.common.RunPolicy;
-import com.example.everme.common.Timing;
-import com.example.everme.common.AiUsage;
-import com.example.everme.common.Vectors;
-import com.example.everme.dao.SessionDao;
-import com.example.everme.dao.MessageDao;
-import com.example.everme.dao.RunDao;
-import com.example.everme.dao.ProfileDao;
-import com.example.everme.entity.CloneAssessments;
-import com.example.everme.entity.CloneAssessmentDomains;
-import com.example.everme.dto.QueryResponse;
-import com.example.everme.entity.SessionMessages;
-import com.example.everme.entity.Sessions;
-import com.example.everme.prompt.Prompts;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -33,21 +7,42 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.function.Consumer;
+import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.example.everme.ai.Ai;
+import com.example.everme.ai.Ai.Result;
+import com.example.everme.ai.AiSchemas;
+import com.example.everme.common.AiUsage;
+import com.example.everme.common.JsonUtils;
+import com.example.everme.common.Timing;
+import com.example.everme.common.Vectors;
+import com.example.everme.dao.MessageDao;
+import com.example.everme.dao.ProfileDao;
+import com.example.everme.dao.SessionDao;
+import com.example.everme.dto.QueryResponse;
+import com.example.everme.entity.CloneAssessmentDomains;
+import com.example.everme.entity.CloneAssessments;
+import com.example.everme.entity.SessionMessages;
+import com.example.everme.entity.Sessions;
+import com.example.everme.exception.ApiException;
+import com.example.everme.prompt.Prompts;
+import com.example.everme.support.Catalog;
+import com.example.everme.support.MessageWriter;
+import com.example.everme.support.Validation;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 // 사용자 대화 생성·입력·원문 저장·주제와 이력을 관리한다.
 @Service
-@Profile("!clone-lab")
 public class OwnerConversationService {
   private final MemoryService memory;
   private final SessionDao sessionDao;
   private final MessageDao messageDao;
-  private final RunDao runDao;
   private final MemberDataService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
@@ -58,11 +53,10 @@ public class OwnerConversationService {
   private final ContextService contexts;
   private final ProfileDao profileDao;
 
-  public OwnerConversationService(SessionDao sessionDao, MessageDao messageDao, RunDao runDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, Catalog catalog, AiSchemas schemas, Ai ai, MessageWriter messages, ContextService contexts, MemoryService memory, ProfileDao profileDao) {
+  public OwnerConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, Catalog catalog, AiSchemas schemas, Ai ai, MessageWriter messages, ContextService contexts, MemoryService memory, ProfileDao profileDao) {
     this.memory = memory;
     this.sessionDao = sessionDao;
     this.messageDao = messageDao;
-    this.runDao = runDao;
     this.records = records;
     this.json = json;
     this.tx = tx;
@@ -153,7 +147,7 @@ public class OwnerConversationService {
 
   private Map<String, Object> rewriteMessage(String email, Long sessionId, Long messageId,
       String requestedContent, boolean regenerate) {
-    manualAllowed(records.requireMember(email), false);
+    records.requireMember(email);
     Map<String, Object> session = records.requireBatch(email, sessionId);
     Map<String, Object> message = messageDao.selectOwnerMessage(email, sessionId, messageId);
     if (message == null) throw new ApiException(404, "메시지를 찾을 수 없습니다.");
@@ -196,7 +190,7 @@ public class OwnerConversationService {
     }
     String embedding = vector;
     tx.executeWithoutResult(status -> {
-      manualAllowed(records.lockMember(email), false);
+      records.lockMember(email);
       sessionDao.selectSessionForUpdate(sessionId);
       if (messageDao.updateOwnerMessageReply(email, sessionId, messageId, content, reply,
           JsonUtils.text(message.get("user_text")), JsonUtils.text(message.get("assistant_text")),
@@ -223,8 +217,7 @@ public class OwnerConversationService {
       throw ApiException.invalid("사용자 메시지의 공개 등급 판정이 올바르지 않습니다.");
     String reason = JsonUtils.text(classification.get("reason"));
     Validation.text(reason, 1000, "공개 등급 판정 이유");
-    return Map.of("level", level, "reason", reason,
-        "policyVersion", Prompts.MESSAGE_CLASSIFICATION_POLICY_VERSION, "source", "model");
+    return Map.of("level", level, "reason", reason, "source", "model");
   }
 
   public boolean deactivateMessage(String email, Long sessionId, Long messageId) {
@@ -277,83 +270,9 @@ public class OwnerConversationService {
     return turn;
   }
 
-  // 테스트 코드: 가상 인물에 맞는 대화 10쌍을 생성한다. 일반 메시지 전송에서는 사용하지 않는다.
-  public Map<String, Object> generate(String ownerEmail, Sessions session) {
-    return generate(ownerEmail, session.getTopic(), false);
-  }
-
   // 직접 입력한 사용자 발언의 AI 응답을 생성하고 원문을 저장한다.
   public Map<String, Object> message(String ownerEmail, Sessions session, SessionMessages message) {
     return message(ownerEmail, session.getSessionId(), session.getTopic(), message.getUserText());
-  }
-
-  // 테스트 코드: 가상 인물 대화 생성을 수동 또는 자동 실행에서 호출한다.
-  public Map<String, Object> generate(String user, String topic, boolean automatic) {
-    return generate(user, topic, automatic, null);
-  }
-
-  // 테스트 코드: 선택한 세션의 주제로 합성 대화 10쌍을 이어 생성한다.
-  public Map<String, Object> append(String user, Long batch) {
-    return generate(user, records.requireBatch(user, batch).get("topic").toString(), false, batch);
-  }
-
-  // 테스트 코드: 자동 실행에서 예약한 세션에 다음 합성 대화 구간을 추가한다.
-  public Map<String, Object> appendAutomatic(String user, Long batch) {
-    return generate(user, records.requireBatch(user, batch).get("topic").toString(), true, batch);
-  }
-
-  // 테스트 코드: 합성 대화를 생성하고 원문·구간 상태를 같은 트랜잭션에서 저장한다.
-  private Map<String, Object> generate(String user, String topic, boolean automatic, Long existing) {
-    try (Timing timing = new Timing("dialogue.generate")) {
-      Instant receivedAt = Instant.now();
-      topic = topic == null ? "" : topic.strip();
-      if (topic.length() > 1000) {
-        throw ApiException.bad("주제를 확인해 주세요.");
-      }
-      Map<String, Object> row = records.requireMember(user);
-      manualAllowed(row, automatic);
-      Map<String, Object> target = existing == null ? null : records.requireBatch(user, existing);
-      List<Map<String, Object>> original = existing == null ? List.<Map<String, Object>>of()
-          : messageDao.selectAllSessionMessages(existing);
-      // 인물 설정은 합성 대화 생성에만 전달하며 분석·대변인 답변에는 전달하지 않는다.
-      Map<String, Object> input = new LinkedHashMap<>();
-      input.put("topic", topic);
-      input.put("persona", JsonUtils.parse(json, row.get("persona")));
-      input.put("continuation", existing != null);
-      if (existing != null)
-        input.putAll(contexts.prepare(existing));
-      timing.mark("load_db_and_prepare_input");
-      Result result = ai.structured("generation", Prompts.GENERATION, input, schemas.turns());
-      timing.mark("generate_llm");
-      Object turnsValue = result.data().get("turns");
-      List<Object> turns = JsonUtils.list(turnsValue);
-      if (!JsonUtils.isList(turnsValue) || turns.size() != 10) {
-        throw ApiException.invalid("정확히 10쌍의 대화가 필요합니다.");
-      }
-      for (Object t : turns) {
-        Validation.text(JsonUtils.text(JsonUtils.path(t, "user")), 8000, "사용자 발언");
-        Validation.text(JsonUtils.text(JsonUtils.path(t, "assistant")), 8000, "AI 응답");
-      }
-      timing.mark("validate_turns");
-      Long batch = storeTurns(
-          user,
-          topic,
-          automatic,
-          existing,
-          target,
-          original,
-          turns,
-          result,
-          receivedAt,
-          Instant.now(),
-          true, true);
-      timing.mark("store_turns_including_topic");
-      Map<String, Object> r = batch(user, batch);
-      r.put("metrics", AiUsage.metrics(result));
-      timing.mark("read_response_from_db");
-      timing.success();
-      return r;
-    }
   }
 
   // 직접 입력한 사용자 발언의 AI 응답을 생성하고 원문을 저장한다.
@@ -383,7 +302,7 @@ public class OwnerConversationService {
     try (Timing timing = new Timing("dialogue.message")) {
       Instant receivedAt = Instant.now();
       Validation.text(content, 8000, "메시지");
-      manualAllowed(records.requireMember(user), false);
+      records.requireMember(user);
       Map<String, Object> target = existing == null ? null : records.requireBatch(user, existing);
       String topic = target != null
           ? target.get("topic").toString()
@@ -505,7 +424,11 @@ public class OwnerConversationService {
       timing.mark("infer_topic_if_required");
       List<float[]> preparedVectors;
       try {
-        preparedVectors = ai.embed(turns.stream().map(t -> JsonUtils.text(JsonUtils.path(t, "user"))).toList());
+        List<String> texts = new ArrayList<>();
+        for (Object turn : turns) {
+          texts.add(JsonUtils.text(JsonUtils.path(turn, "user")));
+        }
+        preparedVectors = ai.embed(texts);
       } catch (ApiException failure) {
         LoggerFactory.getLogger(OwnerConversationService.class)
             .warn(
@@ -524,10 +447,7 @@ public class OwnerConversationService {
       tx.executeWithoutResult(
           s -> {
             Map<String, Object> current = records.lockMember(user);
-            manualAllowed(current, automatic);
             int n = 0;
-            Map<String, Object> run = JsonUtils.parseMap(json, runDao.selectLatestRun((String) current.get("email")));
-            boolean pipeline = automatic && RunPolicy.PIPELINE_MODE.equals(JsonUtils.text(run.get("mode")));
             if (existing == null) {
               sessionDao.insertOwnerSession(batch, user, storedTopic);
             } else {
@@ -536,9 +456,8 @@ public class OwnerConversationService {
               List<Map<String, Object>> existingTurns = messageDao.selectAllSessionMessages(batch);
               if (!Objects.equals(now.get("turn_count"), target.get("turn_count"))
                   || !Objects.equals(now.get("topic"), target.get("topic"))
-                  || (!pipeline
-                      && (!Objects.equals(now.get("status"), target.get("status"))
-                          || !Objects.equals(now.get("analysis"), target.get("analysis"))))) {
+                  || !Objects.equals(now.get("status"), target.get("status"))
+                  || !Objects.equals(now.get("analysis"), target.get("analysis"))) {
                 throw ApiException.conflict("대화 또는 분석이 변경되었습니다. 다시 추가해 주세요.");
               }
               Map<String, Object> checkpoint = new LinkedHashMap<>();
@@ -561,7 +480,7 @@ public class OwnerConversationService {
               if (JsonUtils.isMap(cachedSummaries)) {
                 checkpoint.put("summaryCache", cachedSummaries);
               }
-              if (!pipeline) {
+              {
                 sessionDao.updateSessionAnalysis(batch, JsonUtils.write(json, checkpoint));
                 messageDao.updateMessagesPending(batch);
               }
@@ -597,45 +516,8 @@ public class OwnerConversationService {
             if (!storedTopicSource.isBlank()) counted.put("topicSource", storedTopicSource);
             sessionDao.updateSessionAnalysis(batch, JsonUtils.write(json, counted));
             memory.retain(user, user, "owner");
-            if (pipeline) {
-              if (JsonUtils.integer(JsonUtils.path(run, "generationReservation", "from")) != from
-                  || !batch.toString().equals(JsonUtils.text(run.get("batchId")))) {
-                throw ApiException.conflict("Generation reservation changed");
-              }
-              Map<String, Object> details = JsonUtils.parseMap(json, records.requireBatch(user, batch).get("analysis"));
-              Map<String, Object> segment = JsonUtils.object();
-              JsonUtils.childList(details, "segments").add(segment);
-              segment.put("number", from / 10 + 1);
-              segment.put("from", from);
-              segment.put("to", n);
-              segment.put("sourceIds", createdIds);
-              segment.put("status", "generated");
-              segment.put("generationMetrics", AiUsage.metrics(result));
-              sessionDao.updateSessionAnalysis(batch, JsonUtils.write(json, details));
-              run.put("generatedPairs", n);
-              run.put("generationPhase", n >= 1000 ? "completed" : "waiting");
-              run.remove("generationReservation");
-              AiUsage.accumulate(run, AiUsage.metrics(result));
-              runDao.insertRunState(user, JsonUtils.write(json, run));
-            }
-            if (automatic && !pipeline) {
-              Map<String, Object> state = JsonUtils.parseMap(json, runDao.selectLatestRun((String) current.get("email")));
-              state.put("batchId", batch.toString());
-              if ("single-session-v1".equals(JsonUtils.text(state.get("mode")))) {
-                state.put("generatedPairs", n);
-                state.put("completedPairs", n);
-                state.put("completedBatches", n / 10);
-                Map<String, Object> used = AiUsage.metrics(result);
-                for (String metric : List.of("inputTokens", "outputTokens", "elapsedMs")) {
-                  state.put(
-                      metric,
-                      JsonUtils.longValue(state.get(metric)) + JsonUtils.longValue(used.get(metric)));
-                }
-              } else {
-                state.put("generationMetrics", AiUsage.metrics(result));
-              }
-              runDao.insertRunState(user, JsonUtils.write(json, state));
-            }
+
+
           });
       timing.mark("db_transaction");
       if (synchronizeContext) contexts.recorded(batch);
@@ -652,7 +534,11 @@ public class OwnerConversationService {
   // 소유자의 대화 세션 목록을 조회한다.
   public List<QueryResponse.Session> batches(String user) {
     records.requireMember(user);
-    return sessionDao.selectAllOwnerSessions(user).stream().map(QueryResponse.Session::from).toList();
+    List<QueryResponse.Session> sessions = new ArrayList<>();
+    for (Map<String, Object> row : sessionDao.selectAllOwnerSessions(user)) {
+      sessions.add(QueryResponse.Session.from(row));
+    }
+    return sessions;
   }
 
   // 세션의 원문과 분석 초안을 조회한다.
@@ -664,7 +550,5 @@ public class OwnerConversationService {
     return r;
   }
 
-  private void manualAllowed(Map<String, Object> row, boolean automatic) {
-    RunPolicy.checkManual(JsonUtils.parseMap(json, runDao.selectLatestRun((String) row.get("email"))), automatic);
-  }
+
 }

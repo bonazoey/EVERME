@@ -1,6 +1,6 @@
 package com.example.everme.service;
 
-import com.example.everme.common.ApiException;
+import com.example.everme.exception.ApiException;
 import com.example.everme.dao.AccessGrantDao;
 import com.example.everme.dao.InvitationDao;
 import java.util.ArrayList;

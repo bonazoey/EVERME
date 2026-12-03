@@ -1,5 +1,12 @@
 package com.example.everme.conf;
 
+import java.net.Inet4Address;
+import java.net.NetworkInterface;
+import java.net.SocketException;
+import java.net.URI;
+import java.util.LinkedHashSet;
+import java.util.Set;
+
 import org.springframework.context.annotation.Configuration;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
@@ -12,6 +19,9 @@ public class CorsConfig implements WebMvcConfigurer {
     @Value("${app.frontend-url:http://localhost:3000}")
     private String frontendUrl;
 
+    @Value("${app.cors.additional-origins:}")
+    private String additionalOrigins;
+
     // 브라우저에서 다른 출처의 API를 호출할 때 적용할 접근 허용 규칙입니다.
     // 출처(origin)는 프로토콜, 호스트, 포트의 조합입니다.
     @Override
@@ -19,7 +29,7 @@ public class CorsConfig implements WebMvcConfigurer {
         // 모든 요청 경로에 CORS 규칙을 적용합니다.
         registry.addMapping("/**")
                 // 로컬 프런트엔드 개발 서버의 출처를 허용합니다.
-                .allowedOrigins(frontendUrl)
+                .allowedOrigins(allowedOrigins())
                 .allowCredentials(true)
                 // 교차 출처 요청에서 사용할 수 있는 HTTP 메서드를 지정합니다.
                 .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
@@ -27,5 +37,36 @@ public class CorsConfig implements WebMvcConfigurer {
                 .allowedHeaders("*")
                 // 브라우저가 사전 요청(OPTIONS)의 허용 결과를 캐시할 시간을 초 단위로 지정합니다.
                 .maxAge(3600);
+    }
+
+    private String[] allowedOrigins() {
+        Set<String> origins = new LinkedHashSet<>();
+        origins.add(frontendUrl);
+        for (String origin : additionalOrigins.split(",")) {
+            if (!origin.isBlank()) origins.add(origin.trim());
+        }
+
+        // localhost 개발 설정에서만 현재 PC의 IPv4 주소를 같은 포트로 허용한다.
+        URI frontend = URI.create(frontendUrl);
+        if ("localhost".equals(frontend.getHost()) || "127.0.0.1".equals(frontend.getHost())) {
+            try {
+                var interfaces = NetworkInterface.getNetworkInterfaces();
+                while (interfaces.hasMoreElements()) {
+                    var network = interfaces.nextElement();
+                    if (!network.isUp() || network.isLoopback()) continue;
+                    var addresses = network.getInetAddresses();
+                    while (addresses.hasMoreElements()) {
+                        var address = addresses.nextElement();
+                        if (address instanceof Inet4Address && address.isSiteLocalAddress()) {
+                            String port = frontend.getPort() == -1 ? "" : ":" + frontend.getPort();
+                            origins.add(frontend.getScheme() + "://" + address.getHostAddress() + port);
+                        }
+                    }
+                }
+            } catch (SocketException exception) {
+                throw new IllegalStateException("개발용 CORS 주소를 확인하지 못했습니다.", exception);
+            }
+        }
+        return origins.toArray(String[]::new);
     }
 }

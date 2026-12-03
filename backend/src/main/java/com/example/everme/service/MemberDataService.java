@@ -12,7 +12,6 @@ import com.example.everme.support.Validation;
 import com.example.everme.ai.Ai;
 import com.example.everme.ai.Ai.Result;
 import com.example.everme.ai.AiSchemas;
-import com.example.everme.common.ApiException;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.common.SqlIdentifiers;
 import com.example.everme.common.AiUsage;
@@ -20,18 +19,17 @@ import com.example.everme.dao.MemberDao;
 import com.example.everme.dao.SessionDao;
 import com.example.everme.dto.QueryResponse;
 import com.example.everme.entity.Member;
+import com.example.everme.exception.ApiException;
 import com.example.everme.prompt.Prompts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 대화 처리용 회원 조회·존재 확인·잠금을 담당한다. 인증은 기존 MemberService가 담당한다.
 @Service
-@Profile("!clone-lab")
 public class MemberDataService {
   private final MemberDao memberDao;
   private final SessionDao sessionDao;

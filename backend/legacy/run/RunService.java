@@ -18,14 +18,13 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import org.springframework.context.annotation.Profile;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 자동 실행 시작·중단·재개·복구와 실행 자원을 관리한다.
 @Service
-@Profile("!clone-lab & migration-test")
-// 테스트 코드: 1000쌍 자동 실행·중단·재개를 제공한다. migration-test 프로필에서만 사용한다.
+// 테스트 코드: 1000쌍 자동 실행·중단·재개를 제공한다.
 public class RunService {
   private final Ai ai;
   private final SessionDao sessionDao;

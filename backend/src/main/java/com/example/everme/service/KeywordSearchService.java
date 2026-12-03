@@ -1,7 +1,7 @@
 package com.example.everme.service;
 
 import com.example.everme.ai.Ai;
-import com.example.everme.common.ApiException;
+import com.example.everme.exception.ApiException;
 import com.example.everme.common.Vectors;
 import com.example.everme.dao.EvidenceDao;
 import com.example.everme.dao.MessageDao;
