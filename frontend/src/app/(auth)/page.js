@@ -91,8 +91,12 @@ const LoginPage = () => {
       sessionStorage.removeItem("loginChallenge");
       await login(data.token);
       router.push("/owner/chat");
-    } catch {
-      setLoginError("인증번호가 올바르지 않거나 만료되었습니다. 다시 확인해 주세요.");
+    } catch (error) {
+      setLoginError(error.response?.status === 409
+        ? "인증 메일을 발송 중입니다. 잠시 후 다시 시도해 주세요."
+        : error.response?.status === 503
+          ? "인증 메일을 보내지 못했습니다. 처음부터 다시 로그인해 주세요."
+          : "인증번호가 올바르지 않거나 만료되었습니다. 다시 확인해 주세요.");
     } finally { setIsLoggingIn(false); }
   };
   return (
@@ -100,7 +104,7 @@ const LoginPage = () => {
       <h2>서비스 소개 및 로그인</h2>
       <p className="ui-muted text-muted">나의 이야기를 이어가 볼까요?</p>
       {challenge && <form onSubmit={confirmCode} className="mt-11 space-y-5">
-        <p>이메일로 보낸 6자리 로그인 인증번호를 입력해 주세요.</p>
+        <p>이메일로 받을 6자리 로그인 인증번호를 입력해 주세요. 메일 도착까지 잠시 걸릴 수 있어요.</p>
         <Field label="인증번호" name="code" value={code} onChange={(event) => setCode(event.target.value)}
           inputMode="numeric" autoComplete="one-time-code" maxLength={6} required />
         {loginError && <p role="alert" className="text-sm text-red-600">{loginError}</p>}

@@ -1,8 +1,7 @@
 "use client";
 
 import { Suspense, useContext } from "react";
-import { usePathname } from "next/navigation";
-import Link from "next/link";
+import { redirect, usePathname } from "next/navigation";
 import { AuthContext } from "@/app/context/AuthContext";
 import AppSidebar from "./AppSidebar";
 import { ChatSessionsProvider } from "@/app/context/ChatSessions";
@@ -28,7 +27,7 @@ function ServiceContent({ children }) {
       return <main className="flex min-h-screen items-center justify-center">확인 중입니다...</main>;
     }
     if (!jwt || profileStatus === "unauthorized") {
-      return <main className="flex min-h-screen flex-col items-center justify-center gap-4"><p>로그인해야 접속 가능합니다.</p><Link href="/" className="text-green underline">로그인하기</Link></main>;
+      redirect("/");
     }
     if (profileStatus === "error") {
       return <main className="flex min-h-screen items-center justify-center">사용자 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</main>;

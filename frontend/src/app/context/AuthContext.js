@@ -3,7 +3,6 @@
 import { createContext, useEffect, useState } from "react";
 import api from "@/app/apis/axios";
 import { getMyMember, revokeCurrentLoginSession } from "@/app/apis/memberApi";
-import { ensureOwnerTopics } from "@/app/apis/conversationApi";
 
 export const AuthContext = createContext(null);
 
@@ -15,10 +14,16 @@ export default function AuthContextProvider({ children }) {
   const [isInitialized, setIsInitialized] = useState(false);
 
   useEffect(() => {
+    // 이전 버전이 계정별로 저장한 추천 질문 캐시만 정리한다.
+    try {
+      for (let index = localStorage.length - 1; index >= 0; index--) {
+        const key = localStorage.key(index);
+        if (key?.startsWith("everme.ownerTopics:")) localStorage.removeItem(key);
+      }
+    } catch { /* Browser storage may be unavailable. */ }
     const savedJwt = localStorage.getItem("jwt");
     if (savedJwt) {
       api.defaults.headers.common.Authorization = `Bearer ${savedJwt}`;
-      void ensureOwnerTopics(savedJwt).catch(() => {});
       /* eslint-disable react-hooks/set-state-in-effect */
       setJwt(savedJwt);
     }
@@ -51,7 +56,6 @@ export default function AuthContextProvider({ children }) {
     localStorage.setItem("jwt", token);
     api.defaults.headers.common.Authorization = `Bearer ${token}`;
     setJwt(token);
-    await ensureOwnerTopics(token).catch(() => {});
   }
 
   function logout() {

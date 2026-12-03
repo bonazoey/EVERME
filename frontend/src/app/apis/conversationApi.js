@@ -16,8 +16,8 @@ export function recognizeOwnerSpeech(jwt, conversationId, file, signal) {
   const form = new FormData();
   form.append("file", file);
   const path = conversationId
-    ? `/owner/${encodeURIComponent(conversationId)}/speech-recognitions`
-    : "/owner/speech-recognitions";
+    ? `/owner/${encodeURIComponent(conversationId)}/speech`
+    : "/owner/speech";
   return api.post(path, form, {
     headers: { Authorization: `Bearer ${jwt}` }, signal, timeout: 120000,
   });
@@ -35,47 +35,17 @@ export function getOwnerTopics(jwt, signal) {
   });
 }
 
-function ownerTopicsKey(jwt) {
-  try {
-    const payload = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-    const email = JSON.parse(atob(payload)).sub;
-    return typeof email === "string" && email ? `everme.ownerTopics:${email}` : null;
-  } catch {
-    return null;
-  }
-}
-
-export function cachedOwnerTopics(jwt) {
-  const key = ownerTopicsKey(jwt);
-  if (!key || typeof window === "undefined") return [];
-  try {
-    const questions = JSON.parse(localStorage.getItem(key) ?? "[]");
-    return Array.isArray(questions) ? questions.filter((item) => typeof item === "string" && item.trim()).slice(0, 3) : [];
-  } catch {
-    return [];
-  }
-}
-
 const pendingOwnerTopics = new Map();
 
 export function refreshOwnerTopics(jwt) {
   if (pendingOwnerTopics.has(jwt)) return pendingOwnerTopics.get(jwt);
-  // 로그인 준비와 새 대화 화면이 함께 요청해도 동일한 생성 결과를 사용한다.
+  // 동시에 발생한 요청만 공유하고 완료된 결과는 저장하지 않는다.
   const pending = getOwnerTopics(jwt).then(({ data }) => {
     const questions = Array.isArray(data) ? data.filter((item) => typeof item === "string" && item.trim()).slice(0, 3) : [];
-    const key = ownerTopicsKey(jwt);
-    if (key && questions.length === 3 && typeof window !== "undefined") {
-      try { localStorage.setItem(key, JSON.stringify(questions)); } catch { /* Browser storage may be unavailable. */ }
-    }
     return questions;
   }).finally(() => pendingOwnerTopics.delete(jwt));
   pendingOwnerTopics.set(jwt, pending);
   return pending;
-}
-
-export function ensureOwnerTopics(jwt) {
-  const cached = cachedOwnerTopics(jwt);
-  return cached.length === 3 ? Promise.resolve(cached) : refreshOwnerTopics(jwt);
 }
 
 export function sendOwnerMessage(jwt, conversationId, content, selectedQuestion) {

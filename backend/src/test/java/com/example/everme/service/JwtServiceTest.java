@@ -105,7 +105,7 @@ class JwtServiceTest {
         assertTrue(cookie.contains("HttpOnly"));
         assertTrue(cookie.contains("Secure"));
         assertTrue(cookie.contains("SameSite=Lax"));
-        assertTrue(cookie.contains("Path=/api/member"));
+        assertTrue(cookie.contains("Path=/"));
         UUID deviceId = UUID.fromString(cookie.split(";", 2)[0].split("=", 2)[1]);
         browserRequest(deviceId);
         service.createToken(member);
