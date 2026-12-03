@@ -16,7 +16,7 @@ import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.SessionDao;
 import com.example.everme.entity.ContextSummaries;
 import com.example.everme.exception.ApiException;
-import com.example.everme.prompt.Prompts;
+import com.example.everme.prompt.AnalysisPrompts;
 import com.example.everme.support.Validation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -162,7 +162,7 @@ public class ContextService {
       Ai.Result result =
           ai.structured(
               "summary",
-              Prompts.CONTEXT_SUMMARY,
+              AnalysisPrompts.CONTEXT_SUMMARY,
               request,
               schemas.object(Map.of("summary", schemas.string())));
       String summary = JsonUtils.text(result.data().get("summary"));

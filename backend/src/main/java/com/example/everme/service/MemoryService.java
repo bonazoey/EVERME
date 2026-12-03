@@ -9,7 +9,6 @@ import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import com.example.everme.ai.Ai;
 import com.example.everme.common.Vectors;
@@ -18,7 +17,6 @@ import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.SessionDao;
 import com.example.everme.exception.ApiException;
 import com.example.everme.support.MessageWriter;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 장기기억 보관과 소유자·정보이용자 범위별 벡터 검색을 담당한다.
 @Service
@@ -30,20 +28,14 @@ public class MemoryService {
   private final SessionDao sessionDao;
   private final MessageDao messageDao;
   private final MemoryDao memoryDao;
-  private final ObjectMapper json;
-  private final TransactionTemplate tx;
-  private final MemberDataService records;
   private final Ai ai;
 
-  public MemoryService(@Qualifier("sessionMessageStore") PgVectorStore context, @Qualifier("memoryStore") PgVectorStore memory, SessionDao sessionDao, MessageDao messageDao, MemoryDao memoryDao, ObjectMapper json, TransactionTemplate tx, MemberDataService records, Ai ai) {
+  public MemoryService(@Qualifier("sessionMessageStore") PgVectorStore context, @Qualifier("memoryStore") PgVectorStore memory, SessionDao sessionDao, MessageDao messageDao, MemoryDao memoryDao, Ai ai) {
     this.context = context;
     this.memory = memory;
     this.sessionDao = sessionDao;
     this.messageDao = messageDao;
     this.memoryDao = memoryDao;
-    this.json = json;
-    this.tx = tx;
-    this.records = records;
     this.ai = ai;
   }
 
@@ -176,22 +168,4 @@ public class MemoryService {
             .toList());
   }
 
-  // 소유자 원문의 누락 임베딩을 외부 호출 후 짧은 트랜잭션으로 보완한다.
-  void repairEmbeddings(String user) {
-    List<Map<String, Object>> missing = messageDao.selectAllOwnerMessagesWithoutEmbedding(user);
-    for (int offset = 0; offset < missing.size(); offset += 100) {
-      List<Map<String, Object>> group = missing.subList(offset, Math.min(offset + 100, missing.size()));
-      List<float[]> vectors = ai.embed(group.stream().map(row -> row.get("user_text").toString()).toList());
-      if (vectors.size() != group.size())
-        throw ApiException.invalid("대화 임베딩 개수가 다릅니다.");
-      tx.executeWithoutResult(
-          status -> {
-            records.lockMember(user);
-            for (int i = 0; i < group.size(); i++)
-              messageDao.updateMessageEmbedding(
-                      ((Number) group.get(i).get("id")).longValue(), Vectors.format(vectors.get(i)));
-            retain(user, user, "owner");
-          });
-    }
-  }
 }

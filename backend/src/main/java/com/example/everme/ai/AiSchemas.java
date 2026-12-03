@@ -53,10 +53,6 @@ public class AiSchemas {
     return Map.of("type", "string", "enum", List.copyOf(values));
   }
 
-  public Map<String, Object> turns() {
-    return object(Map.of("turns", array(object(Map.of("user", string(), "assistant", string())))));
-  }
-
   public Map<String, Object> ownerReplyWithClassification() {
     return object(Map.of("assistant", string(), "userMessageClassification",
         object(Map.of("level", enumeration(List.of("L1", "L2", "L3", "L4")), "reason", string()))));

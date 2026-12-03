@@ -5,23 +5,23 @@ const ANSWER_TIMEOUT = 120000;
 
 // 소유자 이메일로 새 대변인 대화를 시작한다.
 export function createViewerConversation(ownerEmail) {
-  return api.post("/api/viewer/conversations", { ownerEmail });
+  return api.post("/api/viewer", { ownerEmail });
 }
 
 // 대화 ID로 대변인 대화 이력을 조회한다.
 export function getViewerConversation(conversationId) {
-  return api.get(`/api/viewer/conversations/${conversationId}`);
+  return api.get(`/api/viewer/${conversationId}`);
 }
 
 // 선택한 클론과의 가장 최근 대변인 대화 이력을 조회한다.
 export function getCurrentViewerConversation(ownerEmail) {
-  return api.get("/api/viewer/conversations/current", { params: { ownerEmail } });
+  return api.get("/api/viewer/current", { params: { ownerEmail } });
 }
 
 // 대변인에게 질문을 보내고 답변·근거를 받는다.
 export function sendViewerMessage(conversationId, content) {
   return api.post(
-    `/api/viewer/conversations/${conversationId}/messages`,
+    `/api/viewer/${conversationId}/messages`,
     { content },
     { timeout: ANSWER_TIMEOUT },
   );
@@ -29,7 +29,7 @@ export function sendViewerMessage(conversationId, content) {
 
 // 답변 근거의 원본 기록을 현재 접근 등급으로 다시 확인해 받는다. 등급 밖 출처는 hidden=true로 온다.
 export function getAnswerEvidence(conversationId, messageId) {
-  return api.get(`/api/viewer/conversations/${conversationId}/messages/${messageId}/evidence`);
+  return api.get(`/api/viewer/${conversationId}/messages/${messageId}/evidence`);
 }
 
 // 백엔드 오류를 화면에 보여줄 문장으로 바꾼다.

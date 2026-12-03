@@ -3,11 +3,9 @@ package com.example.everme.dao;
 import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
-import org.springframework.context.annotation.Profile;
 
 // 대변인 답변의 출처 원문을 읽기 전용으로 조회한다. 소유자 기록 테이블(session_messages·vector_store)은 수정하지 않는다.
 @Mapper
-@Profile("!clone-lab")
 public interface EvidenceDao {
 
   // ------------------------------------------------------------------------------------------------------------------

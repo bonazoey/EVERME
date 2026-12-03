@@ -31,7 +31,7 @@
 
   <!-- insert -->
   <insert id="insertCloneAssessment" useGeneratedKeys="true" keyProperty="assessment.id" keyColumn="id">
-    INSERT INTO public.clone_assessments
+    INSERT INTO clone_assessments
       (member_email, source_profile_version, policy_version, status, overall_readiness_score,
        input_snapshot, metrics, completed_at)
     VALUES (#{assessment.memberEmail}, #{assessment.sourceProfileVersion}, #{assessment.policyVersion},
@@ -41,7 +41,7 @@
   </insert>
 
   <insert id="insertCloneAssessmentDomain">
-    INSERT INTO public.clone_assessment_domains
+    INSERT INTO clone_assessment_domains
       (assessment_id, domain, score, covered_element_count, criterion_results, evidence, explanation, missing_information)
     VALUES (#{domain.assessmentId}, CAST(#{domain.domain} AS analysis_domain), #{domain.score},
       #{domain.coveredElementCount},
@@ -53,13 +53,13 @@
   <!-- select -->
   <select id="selectCompletedAssessmentCount" resultType="long">
     SELECT count(*)
-    FROM public.clone_assessments
+    FROM clone_assessments
     WHERE member_email = #{email} AND status = 'completed'
   </select>
 
   <select id="selectLatestCloneAssessment" resultMap="CloneAssessmentsResult">
     SELECT a.*
-    FROM public.clone_assessments a
+    FROM clone_assessments a
     WHERE a.member_email = #{email}
       AND a.status = 'completed'
     ORDER BY a.completed_at DESC, a.id DESC
@@ -69,7 +69,7 @@
   <!-- selectAll -->
   <select id="selectAllCloneAssessmentDomains" resultMap="CloneAssessmentDomainsResult">
     SELECT d.*
-    FROM public.clone_assessment_domains d
+    FROM clone_assessment_domains d
     WHERE d.assessment_id = #{assessmentId}
     ORDER BY d.domain
   </select>

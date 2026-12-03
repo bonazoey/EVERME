@@ -3,28 +3,28 @@
 <mapper namespace="com.example.everme.dao.AuthSessionDao">
   <!-- insert -->
   <insert id="insertSession">
-    INSERT INTO public.auth_sessions(id,member_email,user_agent,ip_address,expires_at,device_id)
+    INSERT INTO auth_sessions(id,member_email,user_agent,ip_address,expires_at,device_id)
     VALUES(#{id},#{email},#{userAgent},#{ipAddress},#{expiresAt},#{deviceId,jdbcType=OTHER})
   </insert>
   <!-- delete (논리 삭제 / 물리 삭제) -->
   <update id="updateRevokeDeviceSessions">
-    UPDATE public.auth_sessions SET revoked_at=now()
+    UPDATE auth_sessions SET revoked_at=now()
     WHERE member_email=#{email} AND device_id=#{deviceId} AND revoked_at IS NULL
   </update>
   <update id="revoke">
-    UPDATE public.auth_sessions SET revoked_at=now()
+    UPDATE auth_sessions SET revoked_at=now()
     WHERE id=#{id} AND member_email=#{email} AND revoked_at IS NULL
   </update>
   <update id="revokeAll">
-    UPDATE public.auth_sessions SET revoked_at=now()
+    UPDATE auth_sessions SET revoked_at=now()
     WHERE member_email=#{email} AND revoked_at IS NULL
   </update>
   <!-- select -->
   <select id="selectMemberEmailForUpdate" resultType="string">
-    SELECT email FROM public.member WHERE email=#{email} AND is_active=true FOR UPDATE
+    SELECT email FROM member WHERE email=#{email} AND is_active=true FOR UPDATE
   </select>
   <select id="isActive" resultType="boolean">
-    SELECT EXISTS(SELECT 1 FROM public.auth_sessions a JOIN public.member m ON m.email=a.member_email
+    SELECT EXISTS(SELECT 1 FROM auth_sessions a JOIN member m ON m.email=a.member_email
       WHERE a.id=#{id} AND a.member_email=#{email} AND a.revoked_at IS NULL
         AND a.expires_at > now() AND m.is_active=true)
   </select>
@@ -32,7 +32,7 @@
   <select id="selectAllActive" resultType="map">
     SELECT id, user_agent AS "userAgent", ip_address AS "ipAddress",
       created_at AS "createdAt", expires_at AS "expiresAt"
-    FROM public.auth_sessions
+    FROM auth_sessions
     WHERE member_email=#{email} AND revoked_at IS NULL AND expires_at > now()
     ORDER BY created_at DESC
   </select>

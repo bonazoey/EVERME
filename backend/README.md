@@ -1,4 +1,4 @@
-﻿# EVERME 백엔드
+# EVERME 백엔드
 
 Java 21·Spring Boot 기반 API 서버입니다. 전체 구현 상태는 [루트 README](../README.md)를 참고합니다.
 
@@ -47,13 +47,15 @@ SQL은 `src/main/resources/mybatis/mapper`에 있고 `mybatis_config.xml`에서 
 
 ## 주요 서비스와 경로
 
-- `OwnerConversationService`: 대화 생성·저장, 기록·주제·정정·재생성 관리. 컨트롤러 기본 경로 `/owner`.
+- `OwnerConversationService`: 대화 생성·저장, 기록·주제·정정·재생성 관리. 컨트롤러 기본 경로 `/api/owner`.
 - `OwnerDialogueService`: 대화 호출 후 분석·평가 조율 및 수동 미처리 갱신. 스트리밍 후속 문맥 동기화·분석·평가는 가상 스레드에서 실행하며 실패를 로그에 남깁니다.
-- `AnalysisService`, `ProfileService`, `DashboardAssessmentService`: 구간 분석·프로필 반영·준비도 평가.
-- `ProfileController`: `/profile/getDashboard` 조회, `/profile/refresh` 수동 갱신.
-- `InvitationService`: `/api/me/invitations`, `/api/viewer/invitations` 등록·조회·수락·거절. 수락과 권한 부여는 같은 트랜잭션.
+- `AnalysisService`: 대화 구간 분석, 프로필 조회·초기화·점수 병합·저장.
+- `AssessmentService`: 프로필 정보 충분성 평가, 전체·영역별 평가 저장, 평가·통계·추천 질문 조회.
+- `AnalysisController`: `/api/analysis/refresh` 수동 갱신, `/api/analysis/{domain}/elements` 영역별 요소 점수 조회.
+- `CloneController`: `/api/clone` 대시보드 조회, `/api/viewer/clones` 이용 가능한 클론 목록 조회.
+- `InvitationService`: `/api/invitation`, `/api/invitation/viewer` 등록·조회·수락·거절. 수락과 권한 부여는 같은 트랜잭션.
 - `ConversationAccessService`: 활성 클론 권한·대화 참여자 확인.
-- `CloneConversationService`: `/api/viewer/conversations` 시작·현재 이력·질문·출처 조회. 검색 근거와 문장별 사실·추론 검증.
+- `CloneConversationService`: `/api/viewer` 시작·현재 이력·질문·출처 조회. 검색 근거와 문장별 사실·추론 검증.
 - `MemoryService`, `CloneTools`: 소유자·이용자 범위와 접근 등급에 따른 검색·도구 조회.
 - `JwtService`, `ApiMemberContext`: JWT 서명·만료, 활성 로그인 세션·회원 확인.
 
@@ -70,4 +72,13 @@ SQL은 `src/main/resources/mybatis/mapper`에 있고 `mybatis_config.xml`에서 
 .\gradlew.bat test --console=plain
 ```
 
-2026-12-03 점검에서 컴파일·테스트가 통과했습니다. 현재 테스트 소스는 `BackendApplicationTests.contextLoads` 1개이며 설정·연결 환경의 영향을 받습니다. 개별 기능·권한·동시성 회귀 테스트와 실제 AI 호출 검증은 별도로 필요합니다.
+2026-12-03 점검에서 컴파일·테스트 4개가 통과했습니다. 컨텍스트 로딩 1개와 `MapperCompatibilityTests`의 회원 `information` 조회·문맥 요약 엔티티 매핑 검증 2개입니다. 추가로 로컬 HTTP 서버를 이용해 재시도 대기 중 인터럽트가 추가 요청을 막는지 검증합니다. 매퍼 검증은 설정된 PostgreSQL에 읽기 전용 SELECT를 실행하므로 DB 연결이 필요합니다. 실제 AI 호출은 수행하지 않습니다. 개별 기능·권한·동시성 회귀 테스트는 추가 보완이 필요합니다.
+
+## 아키텍처 정리
+
+- 회원 정보 조회는 `member.information`을 사용합니다. 일반 가입 시 초기 저장하며, 대화 분석에 따른 자동 갱신은 아직 없습니다.
+- 문맥은 Spring AI의 `Message`로, 문맥 요약은 MyBatis의 `ContextSummaries`로 조회합니다.
+- 미사용 실험용 회원 생성·결과 DTO·엔티티·메소드·SQL·프롬프트와 실행 스크립트를 제거했습니다.
+- 과거 실험 자료는 `legacy/`에 보관합니다. 일반 소스·매퍼 설정과 연결되지 않으며 실행 스크립트는 제공하지 않습니다.
+- 기존 데이터에 남은 `synthetic` 표시는 검색 제외 조건으로 유지합니다.
+- AI 호출 중단은 기존 취소 플래그와 작업 스레드 인터럽트를 사용합니다. HTTP 재시도 전과 대기 중에도 인터럽트를 확인합니다.

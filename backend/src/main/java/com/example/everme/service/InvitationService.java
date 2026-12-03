@@ -7,14 +7,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 정보이용자 초대 발송·조회·수락·거절을 처리한다. 수락 시 같은 트랜잭션에서 이용 권한을 부여한다.
 @Service
-@Profile("!clone-lab")
 public class InvitationService {
   // 초대 유효기간(일)
   public static final int VALID_DAYS = 7;

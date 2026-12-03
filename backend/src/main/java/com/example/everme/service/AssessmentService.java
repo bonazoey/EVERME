@@ -9,7 +9,7 @@ import com.example.everme.dao.ProfileDao;
 import com.example.everme.entity.CloneAssessments;
 import com.example.everme.exception.ApiException;
 import com.example.everme.entity.CloneAssessmentDomains;
-import com.example.everme.prompt.Prompts;
+import com.example.everme.prompt.AssessmentPrompts;
 import com.example.everme.support.Catalog;
 import com.example.everme.support.Validation;
 import java.math.BigDecimal;
@@ -26,15 +26,15 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
-// 프로필 버전별 정보 충분성을 평가하고 전체·분류별 결과를 함께 저장한다.
+// 프로필의 정보 충분성을 평가하고 평가 결과·통계·추천 질문을 조회한다.
 @Service
-public class DashboardAssessmentService {
-  private static final Logger log = LoggerFactory.getLogger(DashboardAssessmentService.class);
+public class AssessmentService {
+  private static final Logger log = LoggerFactory.getLogger(AssessmentService.class);
   private static final String POLICY = "dashboard-readiness-v2";
   private static final List<String> CRITERIA = List.of("evidenceQuality", "contextualDiversity", "consistency");
   private static final Map<String, Integer> WEIGHTS = Map.of("coverage", 25, "evidenceQuality", 35, "contextualDiversity", 25, "consistency", 15);
   private static final List<String> LEVELS = List.of("유효한 근거 없음", "단편적 언급", "구체적 사례나 조건 일부", "여러 독립 사례와 상황·조건", "다양한 사례와 경계 조건·예외까지 확인");
-  private final ProfileService profiles;
+  private final AnalysisService analysis;
   private final ProfileDao profileDao;
   private final MessageDao messageDao;
   private final MemberDataService records;
@@ -43,8 +43,8 @@ public class DashboardAssessmentService {
   private final AiSchemas schemas;
   private final Catalog catalog;
 
-  public DashboardAssessmentService(ProfileService profiles, ProfileDao profileDao, MessageDao messageDao, MemberDataService records, TransactionTemplate tx, Ai ai, AiSchemas schemas, Catalog catalog) {
-    this.profiles = profiles;
+  public AssessmentService(AnalysisService analysis, ProfileDao profileDao, MessageDao messageDao, MemberDataService records, TransactionTemplate tx, Ai ai, AiSchemas schemas, Catalog catalog) {
+    this.analysis = analysis;
     this.profileDao = profileDao;
     this.messageDao = messageDao;
     this.records = records;
@@ -85,7 +85,7 @@ public class DashboardAssessmentService {
   }
 
   private void assess(String email) {
-    Map<String, Object> snapshot = profiles.snapshot(email);
+    Map<String, Object> snapshot = analysis.getProfileSnapshot(email);
     long version = JsonUtils.longValue(snapshot.get("version"));
     if (version == 0 || current(profileDao.selectLatestCloneAssessment(email), version)) return;
     Map<String, Object> elements = JsonUtils.map(snapshot.get("elements"));
@@ -123,8 +123,8 @@ public class DashboardAssessmentService {
         "modelConfig", ai.models()));
     // 프롬프트는 시스템 지침으로만 전달하고, 감사용 스냅샷에는 별도로 보존한다.
     Map<String, Object> inputSnapshot = JsonUtils.copy(input);
-    JsonUtils.child(inputSnapshot, "policy").put("prompt", Prompts.DASHBOARD_ASSESSMENT);
-    Ai.Result result = ai.structured("analysis", Prompts.DASHBOARD_ASSESSMENT, input, schemas.dashboardAssessment(catalog, allowedEvidence));
+    JsonUtils.child(inputSnapshot, "policy").put("prompt", AssessmentPrompts.DASHBOARD_ASSESSMENT);
+    Ai.Result result = ai.structured("analysis", AssessmentPrompts.DASHBOARD_ASSESSMENT, input, schemas.dashboardAssessment(catalog, allowedEvidence));
     Validation.text(JsonUtils.text(JsonUtils.path(result.data(), "summaryProfile", "title")), 200, "요약 프로필 제목");
     Validation.text(JsonUtils.text(JsonUtils.path(result.data(), "summaryProfile", "description")), 4000, "요약 프로필");
     if (!JsonUtils.map(result.data().get("domains")).keySet().equals(catalog.getElementCodesByDomain().keySet())) {
@@ -247,4 +247,25 @@ public class DashboardAssessmentService {
     }
     return JsonUtils.list(value);
   }
+
+  // 회원의 최근 완료된 클론 평가를 조회한다.
+  public CloneAssessments getLatestCloneAssessment(String email) {
+      return profileDao.selectLatestCloneAssessment(email);
+  }
+
+  // 선택한 클론 평가의 영역별 결과를 조회한다.
+  public List<CloneAssessmentDomains> getCloneAssessmentDomains(Long assessmentId) {
+      return profileDao.selectAllCloneAssessmentDomains(assessmentId);
+  }
+
+  // 회원이 보낸 사용자 대화 메시지 수를 조회한다.
+  public long getUserMessageCount(String email) {
+      return messageDao.selectUserMessageCount(email);
+  }
+
+  // 회원의 완료된 클론 평가 수를 조회한다.
+  public long getCompletedAssessmentCount(String email) {
+      return profileDao.selectCompletedAssessmentCount(email);
+  }
+
 }

@@ -10,7 +10,7 @@ import java.util.Map;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
- * Clone Lab의 JSON 값 도우미. JSON 객체는 Map, 배열은 List, 나머지는 String·Number·Boolean·null로 다룬다.
+ * JSON 객체는 Map, 배열은 List, 나머지는 String·Number·Boolean·null로 다룬다.
  *
  * <p>JsonNode의 path(...).asText()처럼 "없거나 형이 다르면 기본값"으로 읽는 동작을 같은 의미로 제공한다. 문자열 변환은 반드시 write(...)를
  * 쓴다. Map.toString()은 JSON이 아니다.
@@ -199,7 +199,7 @@ public final class JsonUtils {
     try {
       return json.writeValueAsString(value);
     } catch (Exception failure) {
-      throw new IllegalStateException("Invalid lab JSON", failure);
+      throw new IllegalStateException("Invalid JSON", failure);
     }
   }
 
@@ -208,13 +208,8 @@ public final class JsonUtils {
     try {
       return json.readValue(text, Object.class);
     } catch (Exception failure) {
-      throw new IllegalStateException("Invalid lab JSON", failure);
+      throw new IllegalStateException("Invalid JSON", failure);
     }
-  }
-
-  // 객체가 아니면 빈 Map.
-  public static Map<String, Object> readMap(ObjectMapper json, String text) {
-    return map(read(json, text));
   }
 
   // DB 행·DTO 등 임의 객체를 Map/List 구조로 바꾼다 (JsonNode.valueToTree 대용).

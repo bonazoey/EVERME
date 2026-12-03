@@ -1,8 +1,8 @@
 // EVERME 일반 백엔드 이관 DBML — 2026-11-30
-// Lab 원본을 보존하고 일반 Java·MyBatis가 사용하는 DB 구조를 별도 문서로 정리했다.
+// Java·MyBatis가 사용하는 DB 구조를 정리한다. 과거 실험 자료는 legacy에 보관한다.
 // 2026-11-30: everme.sql 생성 후 everme 컨테이너의 localhost:5432/everme DB에 24개 테이블 적용·검증.
-// 추가 테이블의 대응 Java·API 구현은 별도 작업이며 기존 Lab DB는 변경하지 않았다.
-// 일반 백엔드는 public 스키마로 통합한다. Lab 전용 DB·코드는 별도 clone_lab 스키마를 유지한다.
+// 추가 테이블의 대응 Java·API 구현은 별도 작업이다.
+// 실행 코드는 public 스키마를 사용한다. 보관된 실험 코드와 매퍼는 실행 대상이 아니다.
 // 기존 everme.dbdiagram은 이전 설계의 배치 설정이며 이 DBML의 테이블 목록과 다를 수 있다.
 Project EvermeBackend {
   database_type: 'PostgreSQL'

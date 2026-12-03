@@ -18,7 +18,7 @@ import com.example.everme.common.JsonUtils;
 import com.example.everme.exception.ApiException;
 import com.example.everme.support.Catalog;
 import com.example.everme.service.MemoryService;
-import com.example.everme.service.ProfileService;
+import com.example.everme.service.AnalysisService;
 
 import com.example.everme.support.Validation;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,15 +41,15 @@ public class CloneTools {
   private static final Set<String> SENSITIVE_PROFILE_CODES =
       Set.of("values.health", "values.spirituality", "habits.health_checks");
 
-  private final ProfileService profiles;
+  private final AnalysisService analysis;
   private final Catalog catalog;
   private final AiSchemas schemas;
   private final MemoryService retrieval;
 
   // 생성자
   public CloneTools(
-      ProfileService profiles, Catalog catalog, AiSchemas schemas, MemoryService retrieval) {
-    this.profiles = profiles;
+      AnalysisService analysis, Catalog catalog, AiSchemas schemas, MemoryService retrieval) {
+    this.analysis = analysis;
     this.catalog = catalog;
     this.schemas = schemas;
     this.retrieval = retrieval;
@@ -133,9 +133,9 @@ public class CloneTools {
   }
 
   // 정보이용자 접근 등급으로 볼 수 있는 분석 프로필 요소만 조회하는 도구를 구성하는 메소드
-  public ToolCallback profile(String owner, int maxAccessLevel) {
+  public ToolCallback createProfileElementScoresTool(String owner, int maxAccessLevel) {
     List<String> codes = catalog.getElementCodes().stream()
-        .filter(code -> profileVisible(code, maxAccessLevel))
+        .filter(code -> isProfileElementVisible(code, maxAccessLevel))
         .toList();
     return callback(
         owner,
@@ -157,11 +157,11 @@ public class CloneTools {
       throw ApiException.invalid("관련 프로필 요소는 1~20개만 조회할 수 있습니다.");
     }
     int maxAccessLevel = maxAccessLevel(toolContext);
-    Map<String, Object> profile = JsonUtils.map(profiles.snapshot(owner).get("elements"));
+    Map<String, Object> profile = JsonUtils.map(analysis.getProfileSnapshot(owner).get("elements"));
     Map<String, Object> points = JsonUtils.object();
     for (String code : codes) {
       // 도구 스키마에서 빠진 요소를 모델이 요청해도 접근 등급 밖이면 결과에 넣지 않는다.
-      if (!profileVisible(code, maxAccessLevel)) continue;
+      if (!isProfileElementVisible(code, maxAccessLevel)) continue;
       Map<String, Object> definition = catalog.getElementDefinition(code);
       Object point = profile.get(code);
       if (JsonUtils.isNumber(JsonUtils.path(point, "score"))) {
@@ -238,8 +238,8 @@ public class CloneTools {
           return delegate.call(input, toolContext);
         } catch (RuntimeException failure) {
           for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof ApiException labException) {
-              throw labException;
+            if (cause instanceof ApiException apiException) {
+              throw apiException;
             }
           }
           ApiException wrapped = ApiException.invalid("도구 실행에 실패했습니다.");
@@ -251,7 +251,7 @@ public class CloneTools {
   }
 
   // 분석 프로필 요소가 정보이용자 접근 등급 안에 있는지 확인하는 메소드 (출처 원문 조회에서도 같은 기준을 쓴다)
-  public static boolean profileVisible(String code, int maxAccessLevel) {
+  public static boolean isProfileElementVisible(String code, int maxAccessLevel) {
     return !SENSITIVE_PROFILE_CODES.contains(code) || maxAccessLevel >= SENSITIVE_PROFILE_LEVEL;
   }
 

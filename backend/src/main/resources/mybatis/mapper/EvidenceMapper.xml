@@ -6,7 +6,7 @@
     SELECT m.id, m.session_id, m.user_text,
            to_char(m.user_received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS recorded_at,
            m.metadata->>'access_level' AS access_level
-    FROM public.session_messages m JOIN public.sessions s ON s.session_id=m.session_id
+    FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
     WHERE m.id=#{id} AND s.owner_email=#{ownerEmail} AND s.conversation_type='owner'
   ]]></select>
 
@@ -17,7 +17,7 @@
                     to_char(v.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')) AS recorded_at,
            v.metadata->>'session_id' AS session_id,
            v.metadata->>'access_level' AS access_level
-    FROM public.vector_store v
+    FROM vector_store v
     WHERE v.id=#{id} AND v.owner_email=#{ownerEmail}
   ]]></select>
 </mapper>

@@ -7,7 +7,7 @@ import org.springframework.web.bind.annotation.*;
 
 // 정보이용자 관리
 @RestController
-@RequestMapping(value = "/api/me", produces = "application/json")
+@RequestMapping(value = "/api/access", produces = "application/json")
 public class AccessController {
 
     // 정보이용자 목록 조회

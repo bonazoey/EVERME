@@ -15,12 +15,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 // 브라우저 음성 전송을 연결한다. 답변 생성과 저장은 기존 사용자 대화 서비스가 담당한다.
 @Service
-@Profile("!clone-lab")
 public class OwnerRealtimeService {
   private static final List<String> VOICES = List.of("alloy", "ash", "ballad", "coral", "echo",
       "sage", "shimmer", "verse", "marin", "cedar");

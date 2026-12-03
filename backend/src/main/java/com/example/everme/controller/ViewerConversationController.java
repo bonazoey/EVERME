@@ -19,7 +19,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 // 대변인 대화 시작·현재 이력·질문을 연결하고 미이관 기능의 경로는 유지한다.
 @RestController
-@RequestMapping(value = "/api/viewer/conversations", produces = "application/json")
+@RequestMapping(value = "/api/viewer", produces = "application/json")
 public class ViewerConversationController {
     private final ApiMemberContext members;
     private final ObjectProvider<CloneConversationService> conversations;

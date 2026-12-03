@@ -29,12 +29,12 @@
 
   <!-- insert -->
   <insert id="insertProfileHabitsRow">
-    INSERT INTO public.profile_habits(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
+    INSERT INTO profile_habits(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
   </insert>
 
   <!-- update -->
   <update id="updateProfileHabitsRow">
-    UPDATE public.profile_habits SET
+    UPDATE profile_habits SET
     <foreach collection="scores" index="column" item="score" separator=",">
       ${column}=#{score}
     </foreach>, metadata=#{metadata,jdbcType=OTHER,typeHandler=com.example.everme.common.JsonbTypeHandler} WHERE member_email=#{email}
@@ -43,7 +43,7 @@
   <!-- select -->
   <select id="selectProfileHabitsRow" resultMap="profileHabitsResult">
     SELECT id, member_email, wake_regularity, sleep_regularity, meal_regularity, exercise, health_checks, plan_recording, plan_execution, deadline, punctuality, physical_order, digital_order, expense_tracking, budget_adherence, saving, learning, reading, procrastination, multitasking, rest, review, metadata
-    FROM public.profile_habits
+    FROM profile_habits
     WHERE member_email=#{email}
   </select>
 </mapper>

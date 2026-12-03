@@ -12,7 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 // 정보이용자 초대 발송·받은 초대 조회·수락/거절. 인증 회원은 JWT로만 결정한다.
 @RestController
-@RequestMapping(value = "/api", produces = "application/json")
+@RequestMapping(value = "/api/invitation", produces = "application/json")
 public class InvitationController {
     private final ApiMemberContext members;
     private final ObjectProvider<InvitationService> invitations;
@@ -29,7 +29,7 @@ public class InvitationController {
     }
 
     /** FR-071,072: 초대를 통한 정보이용자 등록. */
-    @PostMapping("/me/invitations")
+    @PostMapping("")
     public ResponseEntity<?> invite(@RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody InvitationRequest request) {
         String owner = members.email(authorization);
@@ -38,14 +38,14 @@ public class InvitationController {
     }
 
     /** FR-073: 받은 초대 목록. 수가 많지 않아 전체를 최신순으로 반환한다. */
-    @GetMapping("/viewer/invitations")
+    @GetMapping("/viewer")
     public ResponseEntity<?> invitations(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String viewer = members.email(authorization);
         return ResponseEntity.ok(new ApiResponse(service().received(viewer)));
     }
 
     /** FR-073: 초대 수락 또는 거절. */
-    @PatchMapping("/viewer/invitations/{invitationId}")
+    @PatchMapping("/viewer/{invitationId}")
     public ResponseEntity<?> respond(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("invitationId") Long invitationId, @Valid @RequestBody InvitationResponseRequest request) {
         String viewer = members.email(authorization);

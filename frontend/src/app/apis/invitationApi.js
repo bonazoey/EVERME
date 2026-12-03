@@ -27,21 +27,21 @@ function requireBody(check) {
 // 소유자가 이메일·최대 접근 등급으로 정보이용자를 초대한다.
 export function sendInvitation(email, maxAccessLevel, groupId) {
   return api
-    .post("/api/me/invitations", { email, maxAccessLevel, groupId })
+    .post("/api/invitation", { email, maxAccessLevel, groupId })
     .then(requireBody((data) => data.id != null));
 }
 
 // 로그인 회원이 받은 초대 목록을 조회한다.
 export function getReceivedInvitations() {
   return api
-    .get("/api/viewer/invitations")
+    .get("/api/invitation/viewer")
     .then(requireBody((data) => Array.isArray(data.items)));
 }
 
 // 받은 초대를 수락(ACCEPT)하거나 거절(REJECT)한다.
 export function respondInvitation(invitationId, decision) {
   return api
-    .patch(`/api/viewer/invitations/${invitationId}`, { decision })
+    .patch(`/api/invitation/viewer/${invitationId}`, { decision })
     .then(requireBody((data) => data.id != null));
 }
 

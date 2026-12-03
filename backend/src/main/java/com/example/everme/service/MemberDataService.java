@@ -45,10 +45,10 @@ public class MemberDataService {
   }
 
   // 선택한 소유자의 사용자 대화 세션인지 확인한다.
-  public Map<String, Object> requireBatch(String user, Long batch) {
-    Map<String, Object> row = sessionDao.selectOwnerSession(user, batch);
+  public Map<String, Object> requireOwnerSession(String email, Long sessionId) {
+    Map<String, Object> row = sessionDao.selectOwnerSession(email, sessionId);
     if (row == null) {
-      throw new ApiException(404, "대화 배치를 찾을 수 없습니다.");
+      throw new ApiException(404, "대화 세션을 찾을 수 없습니다.");
     }
     return row;
   }
@@ -56,7 +56,7 @@ public class MemberDataService {
   // 허용된 테이블·컬럼인지 확인하고 다음 시퀀스 값을 조회한다.
   public Long nextId(String table, String column) {
     SqlIdentifiers.sequence(table, column);
-    return memberDao.selectNextSerialValue("public", table, column);
+    return memberDao.selectNextSerialValue(table, column);
   }
 
 }

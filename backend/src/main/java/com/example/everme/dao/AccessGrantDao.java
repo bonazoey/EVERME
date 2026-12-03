@@ -4,11 +4,9 @@ import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
-import org.springframework.context.annotation.Profile;
 
 // 초대 수락으로 부여된 클론 이용 권한(access_grants)을 조회한다.
 @Mapper
-@Profile("!clone-lab")
 public interface AccessGrantDao {
 
   // 소유자·이용자 쌍의 활성 권한 등급을 조회한다. 권한이 없거나 철회됐으면 null이다.

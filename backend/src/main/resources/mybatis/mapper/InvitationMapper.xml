@@ -11,14 +11,14 @@
   ]]></sql>
 
   <select id="insertInvitation" resultType="long" flushCache="true"><![CDATA[
-    INSERT INTO public.invitations(owner_email,invitee_email,group_id,max_access_level,status,expires_at)
+    INSERT INTO invitations(owner_email,invitee_email,group_id,max_access_level,status,expires_at)
     VALUES(#{ownerEmail},#{inviteeEmail},#{groupId},#{maxAccessLevel},'pending',
            now() + make_interval(days => #{validDays}))
     RETURNING id
   ]]></select>
 
   <insert id="upsertActiveGrant"><![CDATA[
-    INSERT INTO public.access_grants(owner_email,viewer_email,group_id,max_access_level,status,granted_at)
+    INSERT INTO access_grants(owner_email,viewer_email,group_id,max_access_level,status,granted_at)
     VALUES(#{ownerEmail},#{viewerEmail},#{groupId},#{maxAccessLevel},'active',now())
     ON CONFLICT (owner_email,viewer_email) DO UPDATE
     SET status='active', group_id=EXCLUDED.group_id, max_access_level=EXCLUDED.max_access_level,
@@ -26,57 +26,57 @@
   ]]></insert>
 
   <update id="expireOverdueForPair"><![CDATA[
-    UPDATE public.invitations SET status='expired', updated_at=now()
+    UPDATE invitations SET status='expired', updated_at=now()
     WHERE owner_email=#{ownerEmail} AND invitee_email=#{inviteeEmail}
       AND status='pending' AND expires_at<=now()
   ]]></update>
 
   <update id="expireOverdueForInvitee"><![CDATA[
-    UPDATE public.invitations SET status='expired', updated_at=now()
+    UPDATE invitations SET status='expired', updated_at=now()
     WHERE invitee_email=#{inviteeEmail} AND status='pending' AND expires_at<=now()
   ]]></update>
 
   <update id="updateInvitationResponse"><![CDATA[
-    UPDATE public.invitations
-    SET status=CAST(#{status} AS public.invitation_status), responded_at=now(), updated_at=now()
+    UPDATE invitations
+    SET status=CAST(#{status} AS invitation_status), responded_at=now(), updated_at=now()
     WHERE id=#{invitationId} AND status='pending'
   ]]></update>
 
   <select id="selectInvitation" resultType="map">
     SELECT <include refid="invitationColumns"/>
-    FROM public.invitations i JOIN public.member m ON m.email=i.owner_email
+    FROM invitations i JOIN member m ON m.email=i.owner_email
     WHERE i.id=#{invitationId}
   </select>
 
   <select id="selectInvitationForUpdate" resultType="map"><![CDATA[
     SELECT id, owner_email, invitee_email, group_id, max_access_level, status::text AS status,
            expires_at<=now() AS overdue
-    FROM public.invitations WHERE id=#{invitationId} FOR UPDATE
+    FROM invitations WHERE id=#{invitationId} FOR UPDATE
   ]]></select>
 
   <select id="selectInvitationsForInvitee" resultType="map">
     SELECT <include refid="invitationColumns"/>
-    FROM public.invitations i JOIN public.member m ON m.email=i.owner_email
+    FROM invitations i JOIN member m ON m.email=i.owner_email
     WHERE i.invitee_email=#{inviteeEmail}
     ORDER BY i.created_at DESC, i.id DESC
   </select>
 
   <select id="existsPendingInvitation" resultType="boolean"><![CDATA[
-    SELECT EXISTS(SELECT 1 FROM public.invitations
+    SELECT EXISTS(SELECT 1 FROM invitations
                   WHERE owner_email=#{ownerEmail} AND invitee_email=#{inviteeEmail} AND status='pending')
   ]]></select>
 
   <select id="existsActiveGrant" resultType="boolean"><![CDATA[
-    SELECT EXISTS(SELECT 1 FROM public.access_grants
+    SELECT EXISTS(SELECT 1 FROM access_grants
                   WHERE owner_email=#{ownerEmail} AND lower(viewer_email)=lower(#{viewerEmail}) AND status='active')
   ]]></select>
 
   <select id="existsActiveMember" resultType="boolean"><![CDATA[
-    SELECT EXISTS(SELECT 1 FROM public.member WHERE lower(email)=lower(#{email}) AND is_active=true)
+    SELECT EXISTS(SELECT 1 FROM member WHERE lower(email)=lower(#{email}) AND is_active=true)
   ]]></select>
 
   <select id="existsOwnerGroup" resultType="boolean"><![CDATA[
-    SELECT EXISTS(SELECT 1 FROM public.viewer_groups
+    SELECT EXISTS(SELECT 1 FROM viewer_groups
                   WHERE id=#{groupId} AND owner_email=#{ownerEmail} AND deleted_at IS NULL)
   ]]></select>
 </mapper>

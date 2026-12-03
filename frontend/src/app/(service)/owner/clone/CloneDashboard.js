@@ -2,7 +2,7 @@
 
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
-import { getMyAnalysisProfile, getMyProfileDomain, refreshMyAnalysis } from "@/app/apis/profileApi";
+import { getMyCloneDashboard, getMyDomainElementScores, refreshMyAnalysis } from "@/app/apis/profileApi";
 import Icon from "@/components/Icon";
 import Card from "@/components/Card";
 import Badge from "@/components/Badge";
@@ -82,7 +82,7 @@ export default function CloneDashboard() {
     useEffect(() => {
         if (!jwt || !activeDomain) return;
         const controller = new AbortController();
-        getMyProfileDomain(jwt, activeDomain, controller.signal).then(({ data }) => {
+        getMyDomainElementScores(jwt, activeDomain, controller.signal).then(({ data }) => {
             if (controller.signal.aborted) return;
             if (data.domain !== activeDomain || !Array.isArray(data.elements) || data.elements.length !== 20
                 || data.elements.some((element) => !element.code || !element.label
@@ -130,7 +130,7 @@ export default function CloneDashboard() {
         const controller = new AbortController(); // 진행 중 API 요청 취소하는 브라우저 객체 (페이지 떠나거나 JWT 바뀌면 이전 요청 취소)
         async function loadProfile() {
             try {
-                const { data } = await getMyAnalysisProfile(jwt, controller.signal);
+                const { data } = await getMyCloneDashboard(jwt, controller.signal);
                 const information = getInformation(data);
                 const statistics = data.statistics;
                 if (!Number.isSafeInteger(statistics?.userMessageCount) || statistics.userMessageCount < 0

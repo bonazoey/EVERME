@@ -11,39 +11,23 @@ import java.util.function.Consumer;
 import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 // 일반 사용자 메시지 저장 후 20쌍 분석·프로필 반영·대시보드 평가를 순서대로 실행한다.
 @Service
-@Profile("!clone-lab")
 public class OwnerDialogueService {
   private static final Logger log = LoggerFactory.getLogger(OwnerDialogueService.class);
   private final OwnerConversationService conversations;
   private final AnalysisService analysis;
-  private final DashboardAssessmentService assessments;
+  private final AssessmentService assessments;
 
-  public OwnerDialogueService(OwnerConversationService conversations, AnalysisService analysis, DashboardAssessmentService assessments) {
+  public OwnerDialogueService(OwnerConversationService conversations, AnalysisService analysis, AssessmentService assessments) {
     this.conversations = conversations;
     this.analysis = analysis;
     this.assessments = assessments;
   }
 
   // 저장된 메시지는 후속 분석 실패와 무관하게 반환하고 미완료 처리는 다음 메시지에서 재시도한다.
-  public Map<String, Object> message(String email, Sessions session, SessionMessages message) {
-    return message(email, session, message, null, null, () -> false);
-  }
-
-  public Map<String, Object> message(String email, Sessions session, SessionMessages message,
-      Consumer<String> onDelta) {
-    return message(email, session, message, null, onDelta, () -> false);
-  }
-
-  public Map<String, Object> message(String email, Sessions session, SessionMessages message,
-      Consumer<String> onDelta, BooleanSupplier cancelled) {
-    return message(email, session, message, null, onDelta, cancelled);
-  }
-
   public Map<String, Object> message(String email, Sessions session, SessionMessages message,
       String selectedQuestion, Consumer<String> onDelta, BooleanSupplier cancelled) {
     List<String> questions = assessments.suggestedQuestions(email);

@@ -4,7 +4,7 @@
 <mapper namespace="com.example.everme.dao.MemberDao">
 
     <insert id="insert" parameterType="com.example.everme.entity.Member">
-        INSERT INTO public.member (name, email, password, birth_date, nationality, phone, gender, is_active, created_at, information)
+        INSERT INTO member (name, email, password, birth_date, nationality, phone, gender, is_active, created_at, information)
         VALUES (#{name}, #{email}, #{password}, #{birthDate}, #{nationality}, #{phone},
                 #{gender}, #{isActive}, COALESCE(CAST(#{createdAt} AS timestamp), CURRENT_TIMESTAMP),
                 jsonb_build_object(
@@ -42,26 +42,26 @@
     </update>
 
     <update id="updatePassword">
-        UPDATE public.member SET password = #{password} WHERE email = #{email} AND is_active = true
+        UPDATE member SET password = #{password} WHERE email = #{email} AND is_active = true
     </update>
     <update id="updateProfile">
-        UPDATE public.member SET name = #{name}, birth_date = #{birthDate}, nationality = #{nationality},
+        UPDATE member SET name = #{name}, birth_date = #{birthDate}, nationality = #{nationality},
                           phone = #{phone}, gender = #{gender}
         WHERE email = #{email} AND is_active = true
     </update>
     <update id="updateProfileImage">
-        UPDATE public.member SET profile_image = #{image}, profile_image_content_type = #{contentType}
+        UPDATE member SET profile_image = #{image}, profile_image_content_type = #{contentType}
         WHERE email = #{email} AND is_active = true
     </update>
     <update id="updateTwoFactorEnabled">
-        UPDATE public.member SET two_factor_enabled = #{enabled}
+        UPDATE member SET two_factor_enabled = #{enabled}
         WHERE email = #{email} AND is_active = true
     </update>
     <update id="deactivate">
-        UPDATE public.member SET is_active = false WHERE email = #{email} AND is_active = true
+        UPDATE member SET is_active = false WHERE email = #{email} AND is_active = true
     </update>
     <update id="reactivate">
-        UPDATE public.member SET is_active = true WHERE email = #{email} AND is_active = false
+        UPDATE member SET is_active = true WHERE email = #{email} AND is_active = false
     </update>
     <select id="selectById" resultType="com.example.everme.entity.Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at
@@ -71,48 +71,42 @@
     </select>
     <select id="selectProfileImage" resultType="map">
         SELECT profile_image AS "image", profile_image_content_type AS "contentType"
-        FROM public.member WHERE email = #{email} AND is_active = true AND profile_image IS NOT NULL
+        FROM member WHERE email = #{email} AND is_active = true AND profile_image IS NOT NULL
     </select>
     <select id="hasProfileImage" resultType="boolean">
-        SELECT EXISTS(SELECT 1 FROM public.member
+        SELECT EXISTS(SELECT 1 FROM member
         WHERE email = #{email} AND is_active = true AND profile_image IS NOT NULL)
     </select>
     <select id="isTwoFactorEnabled" resultType="boolean">
-        SELECT two_factor_enabled FROM public.member WHERE email = #{email} AND is_active = true
+        SELECT two_factor_enabled FROM member WHERE email = #{email} AND is_active = true
     </select>
     <select id="selectForLogin" resultType="com.example.everme.entity.Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at
-        FROM public.member WHERE email = #{email}
+        FROM member WHERE email = #{email}
     </select>
 
    
 
-    <select id="selectMemberByEmail" resultType="com.example.everme.entity.Member">
-        SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at
-        FROM public.member
-        WHERE email = #{email}
-        and is_active  = true
-    </select>
 
 
 
 
   <select id="selectMember" resultType="map"><![CDATA[
-    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND is_active=true
+    SELECT email,name,information::text,profile_version FROM member WHERE email=#{email} AND is_active=true
   ]]></select>
 
   <select id="selectMemberForUpdate" resultType="map"><![CDATA[
-    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND is_active=true FOR UPDATE
+    SELECT email,name,information::text,profile_version FROM member WHERE email=#{email} AND is_active=true FOR UPDATE
   ]]></select>
 
 
   <update id="updateProfileVersion"><![CDATA[
-    UPDATE public.member SET profile_version=profile_version+1
+    UPDATE member SET profile_version=profile_version+1
     WHERE email=#{email} AND profile_version=#{profileVersion}
   ]]></update>
 
   <select id="selectNextSerialValue" resultType="long"><![CDATA[
-    SELECT nextval(pg_get_serial_sequence(#{schemaName} || '.' || #{tableName}, #{columnName}))
+    SELECT nextval(pg_get_serial_sequence(#{tableName}, #{columnName}))
   ]]></select>
 
 

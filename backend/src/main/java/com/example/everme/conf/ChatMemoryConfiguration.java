@@ -22,23 +22,23 @@ public class ChatMemoryConfiguration {
         .dialect(
             new JdbcChatMemoryRepositoryDialect() {
               public String getSelectMessagesSql() {
-                return "SELECT c.content,c.type FROM public.context c LEFT JOIN"
-                           + " public.session_messages m ON m.id=c.source_message_id WHERE"
+                return "SELECT c.content,c.type FROM context c LEFT JOIN"
+                           + " session_messages m ON m.id=c.source_message_id WHERE"
                            + " c.conversation_id=? AND c.is_active ORDER BY m.pair_no, CASE c.type"
                            + " WHEN 'USER' THEN 0 ELSE 1 END,c.timestamp,c.id";
               }
 
               public String getInsertMessageSql() {
-                return "INSERT INTO public.context(conversation_id,content,type,timestamp)"
+                return "INSERT INTO context(conversation_id,content,type,timestamp)"
                     + " VALUES(?,?,?,?)";
               }
 
               public String getSelectConversationIdsSql() {
-                return "SELECT DISTINCT conversation_id FROM public.context";
+                return "SELECT DISTINCT conversation_id FROM context";
               }
 
               public String getDeleteMessagesSql() {
-                return "UPDATE public.context SET is_active=false WHERE conversation_id=? AND"
+                return "UPDATE context SET is_active=false WHERE conversation_id=? AND"
                            + " is_active";
               }
             })

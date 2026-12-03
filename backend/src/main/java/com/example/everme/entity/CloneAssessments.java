@@ -7,7 +7,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-// public.clone_assessments
+// clone_assessments
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

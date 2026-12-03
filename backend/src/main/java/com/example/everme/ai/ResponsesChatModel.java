@@ -20,7 +20,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 // Responses API의 추론·도구 호출 항목을 보존하는 Spring AI 모델 어댑터다.
 public final class ResponsesChatModel implements ChatModel {
   // 필드
-  public static final String RAW_RESPONSE = "lab.responses.raw";
+  public static final String RAW_RESPONSE = "everme.responses.raw";
   private final AiTransport transport;
 
   // 생성자
@@ -37,25 +37,21 @@ public final class ResponsesChatModel implements ChatModel {
     Map<String, Object> body = JsonUtils.object();
     body.put("model", options.getModel());
     body.put("store", false);
-    if (!options.effort().isBlank()) {
-      JsonUtils.child(body, "reasoning").put("effort", options.effort());
+    if (!options.getEffort().isBlank()) {
+      JsonUtils.child(body, "reasoning").put("effort", options.getEffort());
     }
     body.put("instructions", prompt.getSystemMessage().getText());
-    body.put("input", options.input());
+    body.put("input", options.getInput());
     body.put(
         "text",
         Map.of(
             "format",
             Map.of(
-                "type",
-                "json_schema",
-                "name",
-                "clone_lab",
-                "strict",
-                true,
-                "schema",
-                options.schema())));
-    body.put("tools", options.tools());
+                "type", "json_schema",
+                "name", "everme",
+                "strict", true,
+                "schema", options.getSchema())));
+    body.put("tools", options.getTools());
     body.put("parallel_tool_calls", false);
     Map<String, Object> raw = transport.request("/responses", body);
     if (raw == null || !"completed".equals(JsonUtils.text(raw.get("status")))) {
