@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.everme.dao.CloneAccessHistoryDao">
+  <!-- hideRoutine이면 허용된 대화 시작·근거 조회(일상적인 기록)를 뺀다. 거부된 기록과 질문·음성 기록은 남긴다. -->
+  <sql id="hideRoutineCondition">
+    <if test="hideRoutine">AND NOT (result='allowed' AND action IN ('conversation.start','evidence.read'))</if>
+  </sql>
+
+  <!-- insert -->
+  <!-- 이력은 감사·조회용이며 권한 판단에 쓰지 않는다. 호출한 쪽 업무가 실패해도 남도록 별도 문장(자동 커밋)으로 저장한다. -->
+  <insert id="insertCloneAccessHistory"><![CDATA[
+    INSERT INTO public.clone_access_history(owner_email,viewer_email,session_id,action,result,reason_code,access_level)
+    VALUES(#{ownerEmail},#{viewerEmail},#{sessionId},#{action},CAST(#{result} AS public.access_result),#{reasonCode},#{accessLevel})
+  ]]></insert>
+
+  <!-- select -->
+  <select id="selectCloneAccessHistoryCount" resultType="long">
+    SELECT count(*) FROM public.clone_access_history
+    WHERE owner_email=#{ownerEmail}
+    <if test="viewerEmail != null">AND viewer_email=#{viewerEmail}</if>
+    <include refid="hideRoutineCondition"/>
+  </select>
+
+  <select id="selectCloneAccessViewerCount" resultType="long"><![CDATA[
+    SELECT count(DISTINCT viewer_email) FROM public.clone_access_history
+    WHERE owner_email=#{ownerEmail} AND viewer_email IS NOT NULL
+  ]]></select>
+
+  <!-- selectAll -->
+  <!-- 탈퇴 등으로 회원 행이 없으면 이름은 null이다(화면은 이메일로 대신 표시). 소유자 범위 안에서만 정보이용자로 거른다.
+       허용된 질문(message.send) 기록에는 그 질문 원문(question)을 붙인다. 이력은 답변 생성 직전에, 질문·답변 행은 답변 저장 때 생기므로
+       같은 세션에서 이 기록 뒤·다음 질문 기록 앞에 저장된 첫 메시지를 그 질문으로 본다. 답변 전에 중지돼 저장되지 않았으면 null이다. -->
+  <select id="selectAllCloneAccessHistoryForOwner" resultType="map">
+    SELECT h.id, h.viewer_email, vm.name AS viewer_name, h.session_id, h.action,
+           h.result::text AS result, h.reason_code, h.access_level, q.user_text AS question,
+           to_char(h.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+    FROM public.clone_access_history h
+    LEFT JOIN public.member vm ON lower(vm.email)=lower(h.viewer_email)
+    <![CDATA[
+    LEFT JOIN LATERAL (
+      SELECT m.user_text FROM public.session_messages m
+      WHERE h.action='message.send' AND h.result='allowed' AND m.session_id=h.session_id
+        AND m.created_at >= h.created_at
+        AND m.created_at < COALESCE((SELECT min(n.created_at) FROM public.clone_access_history n
+                                     WHERE n.session_id=h.session_id AND n.action='message.send' AND n.created_at > h.created_at),
+                                    'infinity'::timestamptz)
+      ORDER BY m.created_at, m.id
+      LIMIT 1
+    ) q ON true
+    ]]>
+    WHERE h.owner_email=#{ownerEmail}
+    <if test="viewerEmail != null">AND h.viewer_email=#{viewerEmail}</if>
+    <include refid="hideRoutineCondition"/>
+    ORDER BY h.created_at DESC, h.id DESC
+    LIMIT #{limit} OFFSET #{offset}
+  </select>
+
+  <!-- 정보이용자마다 이용 통계를 구해 최근 접근순으로 자른다.
+       최근 접근일시(last_access_at)는 펼친 목록과 맞추려고 허용된 대화 시작·근거 조회(일상 기록)를 뺀 마지막 질문·음성 이용·거부 시각이다.
+       그런 기록이 없으면(대화만 열고 질문하지 않음) null이고 목록 맨 아래에 둔다. 질문 수는 허용된 질문(message.send) 수다.
+       현재 등급·상태와 그룹은 지금의 권한(access_grants)과 삭제되지 않은 그룹에서 읽는다. 권한이 없으면 null이다. -->
+  <select id="selectAllCloneAccessViewersForOwner" resultType="map"><![CDATA[
+    WITH stats AS (
+      SELECT viewer_email, count(*) AS access_count,
+             count(*) FILTER (WHERE action='message.send' AND result='allowed') AS question_count,
+             max(created_at) FILTER (WHERE NOT (result='allowed' AND action IN ('conversation.start','evidence.read'))) AS last_key_at,
+             max(created_at) AS last_any_at
+      FROM public.clone_access_history
+      WHERE owner_email=#{ownerEmail} AND viewer_email IS NOT NULL
+      GROUP BY viewer_email
+    )
+    SELECT stats.viewer_email, vm.name AS viewer_name, stats.access_count, stats.question_count,
+           g.max_access_level AS current_level, g.status::text AS grant_status, vg.name AS group_name,
+           to_char(stats.last_key_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS last_access_at
+    FROM stats
+    LEFT JOIN public.member vm ON lower(vm.email)=lower(stats.viewer_email)
+    LEFT JOIN public.access_grants g ON g.owner_email=#{ownerEmail} AND lower(g.viewer_email)=lower(stats.viewer_email)
+    LEFT JOIN public.viewer_groups vg ON vg.id=g.group_id AND vg.deleted_at IS NULL
+    ORDER BY stats.last_key_at DESC NULLS LAST, stats.last_any_at DESC, stats.viewer_email
+    LIMIT #{limit} OFFSET #{offset}
+  ]]></select>
+</mapper>

@@ -38,17 +38,6 @@ export function getMembers() {
     .then(requireBody((data) => Array.isArray(data.items)));
 }
 
-// 정보이용자 한 명의 최대 접근 등급을 바꾼다. kind는 목록 행의 종류(grant: 이용 중, invitation: 수락 전 초대)다.
-export function changeMemberAccess(member, maxAccessLevel) {
-  return api
-    .patch(
-      `/api/me/members/${member.id}/access`,
-      { maxAccessLevel },
-      { params: { kind: member.kind } },
-    )
-    .then(requireBody((data) => data.id != null));
-}
-
 // 정보이용자를 삭제한다. 이용 중이면 권한을 철회하고, 수락 전 초대면 취소한다.
 export function deleteMember(member) {
   return api
@@ -56,11 +45,13 @@ export function deleteMember(member) {
     .then(requireBody((data) => data.id != null));
 }
 
-// 그룹 접근 범위를 바꾼다. 범위를 넘는 그룹원만 서버가 그룹 범위로 낮추고, 낮춘 인원(loweredCount)을 돌려준다.
-export function changeGroupAccess(groupId, maxAccessLevel) {
+// 화면에서 모아 둔 변경사항을 한 번에 저장한다. 서버가 한 트랜잭션으로 처리해 하나라도 실패하면 아무것도 저장하지 않는다.
+// changes: { deletedGroupIds: [id], groups: [{ id | tempId, name, maxAccessLevel }],
+//            members: [{ id, kind, groupId | groupTempId, maxAccessLevel }] }
+export function saveAccessChanges(changes) {
   return api
-    .patch(`/api/me/groups/${groupId}/access`, { maxAccessLevel })
-    .then(requireBody((data) => data.id != null));
+    .post("/api/me/members/changes", changes)
+    .then(requireBody((data) => data.createdGroupIds != null));
 }
 
 // 소유자가 만든 정보이용자 그룹 목록을 조회한다. 각 그룹의 maxAccessLevel은 그룹원 등급의 상한이다.

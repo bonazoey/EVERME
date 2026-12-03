@@ -1,7 +1,39 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.dao.AccessGrantDao">
+  <!-- insert -->
+  <select id="insertViewerGroup" resultType="long" flushCache="true"><![CDATA[
+    INSERT INTO public.viewer_groups(owner_email,name,max_access_level) VALUES(#{ownerEmail},#{name},#{maxAccessLevel})
+    RETURNING id
+  ]]></select>
+
   <!-- update -->
+  <!-- 삭제된 그룹은 이름을 바꿀 수 없다. -->
+  <update id="updateViewerGroupName"><![CDATA[
+    UPDATE public.viewer_groups SET name=#{name}, updated_at=now()
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND deleted_at IS NULL
+  ]]></update>
+
+  <!-- 이용 중 권한만 옮긴다. 그룹으로 옮길 때는 잠가 둔 그룹 범위 안의 등급만 허용한다
+       (확인 뒤 등급을 올린 경우도 0건이 된다). groupId가 NULL이면 그룹에서 뺀다. -->
+  <update id="updateAccessGrantGroup"><![CDATA[
+    UPDATE public.access_grants SET group_id=#{groupId}, updated_at=now()
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND status='active'
+      AND (#{groupId}::bigint IS NULL OR max_access_level <= #{groupLevel}::int)
+  ]]></update>
+
+  <!-- 일괄 저장에서 이용 중 권한의 최종 그룹·등급을 함께 쓴다. 그룹 범위는 서비스가 그룹 행을 잠그고 먼저 확인한다. -->
+  <update id="updateAccessGrantPlacement"><![CDATA[
+    UPDATE public.access_grants SET group_id=#{groupId}, max_access_level=#{maxAccessLevel}, updated_at=now()
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND status='active'
+  ]]></update>
+
+  <!-- 그룹 삭제 시 그룹원을 미분류로 옮긴다. 철회된 권한 행도 함께 비워 삭제된 그룹을 가리키지 않게 한다. 개인 등급은 그대로 둔다. -->
+  <update id="updateAccessGrantsLeaveGroup"><![CDATA[
+    UPDATE public.access_grants SET group_id=NULL, updated_at=now()
+    WHERE group_id=#{groupId} AND owner_email=#{ownerEmail}
+  ]]></update>
+
   <!-- 이용 중(active) 권한만 바꾼다. 대화는 질문마다 등급을 다시 읽으므로 다음 질문부터 바로 적용된다.
        그룹원은 그룹 접근 범위를 넘을 수 없다(동시에 그룹 범위를 낮춘 경우도 막는다). -->
   <update id="updateAccessGrantLevel"><![CDATA[
@@ -32,7 +64,44 @@
     WHERE id=#{id} AND owner_email=#{ownerEmail} AND status='active'
   ]]></update>
 
+  <!-- 그룹은 deleted_at만 기록한다(초대·권한의 복합 FK와 이력을 보존). 그룹원 정리는 같은 트랜잭션에서 따로 한다. -->
+  <update id="deleteViewerGroup"><![CDATA[
+    UPDATE public.viewer_groups SET deleted_at=now(), updated_at=now()
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND deleted_at IS NULL
+  ]]></update>
+
   <!-- select -->
+
+  <!-- 소유자별 그룹 생성·이름 변경을 한 번에 하나씩 처리해 같은 이름이 동시에 두 번 저장되지 않게 한다. 트랜잭션이 끝나면 풀린다. -->
+  <select id="lockViewerGroupNames" resultType="int"><![CDATA[
+    SELECT 1 FROM pg_advisory_xact_lock(hashtext('viewer_groups:' || #{ownerEmail}))
+  ]]></select>
+
+  <!-- 삭제되지 않은 그룹 중 같은 이름(대소문자 무시)이 있는지 본다. excludeId는 이름을 바꾸는 그룹 자신이다. -->
+  <select id="existsViewerGroupName" resultType="boolean"><![CDATA[
+    SELECT EXISTS (SELECT 1 FROM public.viewer_groups
+                   WHERE owner_email=#{ownerEmail} AND deleted_at IS NULL AND lower(name)=lower(#{name})
+                     AND (#{excludeId}::bigint IS NULL OR id <> #{excludeId}::bigint))
+  ]]></select>
+
+  <select id="selectViewerGroup" resultType="map"><![CDATA[
+    SELECT id, name, max_access_level, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at
+    FROM public.viewer_groups
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND deleted_at IS NULL
+  ]]></select>
+
+  <!-- 그룹원을 옮기는 동안 그룹 행을 잠가, 그 사이에 그룹 범위를 낮추거나 그룹을 삭제하는 요청이 이동이 끝날 때까지 기다리게 한다. -->
+  <select id="selectViewerGroupLevelForShare" resultType="java.lang.Integer"><![CDATA[
+    SELECT max_access_level FROM public.viewer_groups
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND deleted_at IS NULL
+    FOR SHARE
+  ]]></select>
+
+  <!-- 이용 중 권한 한 건의 등급. 철회됐거나 없으면 null이다. -->
+  <select id="selectActiveGrantLevel" resultType="java.lang.Integer"><![CDATA[
+    SELECT max_access_level FROM public.access_grants
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND status='active'
+  ]]></select>
 
   <!-- 철회(revoked)된 권한과 비활성 소유자의 클론은 이용할 수 없다. -->
   <select id="selectActiveLevel" resultType="java.lang.Integer"><![CDATA[

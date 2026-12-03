@@ -1,6 +1,5 @@
 import Notice from "@/components/Notice";
 import CloneDashboard from "./CloneDashboard";
-import AccessHistory from "./AccessHistory";
 
 export default function ClonePage() {
   return (
@@ -20,7 +19,6 @@ export default function ClonePage() {
       </header>
 
       <CloneDashboard />
-      <AccessHistory />
 
       <Notice>
         대화로 쌓인 정보가 클론의 이해도를 높여요. 새로운 대화가 쌓이면 나를

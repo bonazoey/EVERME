@@ -8,6 +8,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import com.example.everme.exception.ApiException;
 import com.example.everme.common.ApiMemberContext;
 import com.example.everme.support.ViewerAnswerControl;
+import com.example.everme.service.AccessHistoryService;
 import com.example.everme.service.CloneConversationService;
 import com.example.everme.service.ConversationAccessService;
 import com.example.everme.service.OwnerAudioService;
@@ -37,14 +38,44 @@ public class ViewerConversationController {
     private final ObjectProvider<OwnerRealtimeService> realtimeProvider;
     // 진행 중인 스트림 질문(requestId별). 중지 요청은 질문한 이용자 본인만 할 수 있다.
     private final ConcurrentHashMap<UUID, ViewerAnswerControl> activeAnswers = new ConcurrentHashMap<>();
+    // 클론 접근 이력(FR-078): 대화 시작·질문·근거 조회·음성 연결·답변 음성의 허용·거부를 남긴다.
+    private final AccessHistoryService accessHistory;
 
     public ViewerConversationController(ApiMemberContext members, ObjectProvider<CloneConversationService> conversations, ConversationAccessService access,
-            ObjectProvider<OwnerAudioService> audioProvider, ObjectProvider<OwnerRealtimeService> realtimeProvider) {
+            ObjectProvider<OwnerAudioService> audioProvider, ObjectProvider<OwnerRealtimeService> realtimeProvider,
+            AccessHistoryService accessHistory) {
         this.members = members;
         this.conversations = conversations;
         this.access = access;
         this.audioProvider = audioProvider;
         this.realtimeProvider = realtimeProvider;
+        this.accessHistory = accessHistory;
+    }
+
+    // 클론 이용 권한을 확인한다. 권한이 없으면 거부 이력을 남기고 403을 그대로 던진다. 허용 이력은 호출한 쪽이 남긴다.
+    private int checkAccess(String owner, String viewer, Long sessionId, String action) {
+        try {
+            return access.requireCloneAccess(owner, viewer);
+        } catch (ResponseStatusException denied) {
+            if (denied.getStatusCode().value() == HttpStatus.FORBIDDEN.value()) {
+                accessHistory.denied(owner, viewer, sessionId, action, AccessHistoryService.NO_ACTIVE_GRANT, null);
+            }
+            throw denied;
+        }
+    }
+
+    // 클론 이용 권한을 확인하고 허용 이력까지 남긴다.
+    private int checkAndRecord(String owner, String viewer, Long sessionId, String action) {
+        int accessLevel = checkAccess(owner, viewer, sessionId, action);
+        accessHistory.allowed(owner, viewer, sessionId, action, accessLevel, null);
+        return accessLevel;
+    }
+
+    // 지금 등급보다 높은 등급으로 받은 답변이라 거부(403)했으면 등급 초과 거부로 남긴다.
+    private void recordLevelDenied(ApiException failure, String owner, String viewer, Long sessionId, String action, int accessLevel) {
+        if (failure.status() == HttpStatus.FORBIDDEN.value()) {
+            accessHistory.denied(owner, viewer, sessionId, action, AccessHistoryService.LEVEL_EXCEEDED, accessLevel);
+        }
     }
 
     private OwnerAudioService audioService() {
@@ -80,10 +111,14 @@ public class ViewerConversationController {
     public ResponseEntity<ApiResponse> create(@RequestHeader(value = "Authorization", required = false) String authorization, @Valid @RequestBody ViewerConversationRequest request) {
         String viewer = members.email(authorization);
         if (request.getCloneId() != null) throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "클론 ID 조회는 아직 지원하지 않습니다. 소유자 이메일을 사용해 주세요.");
-        access.requireCloneAccess(request.getOwnerEmail(), viewer);
+        String owner = request.getOwnerEmail();
+        int accessLevel = checkAccess(owner, viewer, null, AccessHistoryService.CONVERSATION_START);
         Sessions session = new Sessions();
         session.setViewerEmail(viewer);
-        return ResponseEntity.status(HttpStatus.CREATED).body(new ApiResponse(service().start(request.getOwnerEmail(), session, null)));
+        Map<String, Object> started = service().start(owner, session, null);
+        Long sessionId = started.get("sessionId") == null ? null : Long.valueOf(String.valueOf(started.get("sessionId")));
+        accessHistory.allowed(owner, viewer, sessionId, AccessHistoryService.CONVERSATION_START, accessLevel, null);
+        return ResponseEntity.status(HttpStatus.CREATED).body(new ApiResponse(started));
     }
 
     // 본인 대변인 대화 한 건 조회: 이전 대화도 열 수 있다. 지금 권한을 다시 확인하고, 지금 등급보다 높은 등급으로 받은 답변은 가린다.
@@ -119,9 +154,9 @@ public class ViewerConversationController {
     @PostMapping("/{conversationId}/messages")
     public ResponseEntity<ApiResponse> send(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @Valid @RequestBody MessageRequest request) {
         String viewer = members.email(authorization);
-        String owner = access.ownerForViewer(viewer, conversationId);
+        String owner = access.participantOwner(viewer, conversationId);
         // 질문 시점의 활성 권한 등급으로 검색 범위와 답변 규칙을 정한다.
-        int accessLevel = access.requireCloneAccess(owner, viewer);
+        int accessLevel = checkAndRecord(owner, viewer, conversationId, AccessHistoryService.MESSAGE_SEND);
         SessionMessages message = new SessionMessages();
         message.setSessionId(conversationId);
         message.setUserText(request.getContent());
@@ -137,8 +172,8 @@ public class ViewerConversationController {
             @PathVariable("conversationId") Long conversationId, @RequestParam("requestId") UUID requestId,
             @Valid @RequestBody MessageRequest request) {
         String viewer = members.email(authorization);
-        String owner = access.ownerForViewer(viewer, conversationId);
-        int accessLevel = access.requireCloneAccess(owner, viewer);
+        String owner = access.participantOwner(viewer, conversationId);
+        int accessLevel = checkAndRecord(owner, viewer, conversationId, AccessHistoryService.MESSAGE_SEND);
         CloneConversationService service = service();
         SseEmitter emitter = new SseEmitter(180_000L);
         ViewerAnswerControl[] holder = new ViewerAnswerControl[1];
@@ -236,9 +271,18 @@ public class ViewerConversationController {
     @GetMapping("/{conversationId}/messages/{messageId}/evidence")
     public ResponseEntity<?> evidence(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
         String viewer = members.email(authorization);
-        String owner = access.ownerForViewer(viewer, conversationId);
-        int accessLevel = access.requireCloneAccess(owner, viewer);
-        return ResponseEntity.ok(new ApiResponse(service().evidence(owner, viewer, conversationId, messageId, accessLevel)));
+        String owner = access.participantOwner(viewer, conversationId);
+        int accessLevel = checkAccess(owner, viewer, conversationId, AccessHistoryService.EVIDENCE_READ);
+        Map<String, Object> evidence;
+        try {
+            evidence = service().evidence(owner, viewer, conversationId, messageId, accessLevel);
+        } catch (ApiException failure) {
+            recordLevelDenied(failure, owner, viewer, conversationId, AccessHistoryService.EVIDENCE_READ, accessLevel);
+            throw failure;
+        }
+        // 등급 밖이라 가린 출처가 있으면 '일부 가림'으로 남긴다.
+        accessHistory.evidenceRead(owner, viewer, conversationId, accessLevel, evidence);
+        return ResponseEntity.ok(new ApiResponse(evidence));
     }
 
     /** FR-059: 대변인 질문 음성 인식 요청. */
@@ -254,9 +298,16 @@ public class ViewerConversationController {
     public ResponseEntity<byte[]> audio(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
         String viewer = members.email(authorization);
-        String owner = access.ownerForViewer(viewer, conversationId);
-        int accessLevel = access.requireCloneAccess(owner, viewer);
-        String speech = service().speech(owner, viewer, conversationId, messageId, accessLevel);
+        String owner = access.participantOwner(viewer, conversationId);
+        int accessLevel = checkAccess(owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO);
+        String speech;
+        try {
+            speech = service().speech(owner, viewer, conversationId, messageId, accessLevel);
+        } catch (ApiException failure) {
+            recordLevelDenied(failure, owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO, accessLevel);
+            throw failure;
+        }
+        accessHistory.allowed(owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO, accessLevel, null);
         // OwnerAudioService는 첫 인자 회원의 설정으로 목소리를 고른다. 클론은 소유자가 고른 목소리로 말하므로 소유자 이메일을 넘긴다.
         byte[] wav = audioService().audio(owner, conversationId, messageId, speech);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
@@ -269,7 +320,7 @@ public class ViewerConversationController {
     public ResponseEntity<Map<String, String>> connectRealtime(@RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestParam("ownerEmail") String ownerEmail, @RequestBody String sdp) {
         String viewer = members.email(authorization);
-        access.requireCloneAccess(ownerEmail, viewer);
+        checkAndRecord(ownerEmail, viewer, null, AccessHistoryService.VOICE_CONNECT);
         return ResponseEntity.ok().header("Cache-Control", "no-store").body(realtimeService().connect(viewer, sdp));
     }
 
