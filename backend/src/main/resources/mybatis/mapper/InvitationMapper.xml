@@ -59,6 +59,27 @@
       AND max_access_level > #{maxAccessLevel}
   ]]></update>
 
+  <!-- 기한 내 대기 초대만 다른 그룹으로 옮긴다. 그룹으로 옮길 때는 잠가 둔 그룹 범위 안의 등급만 허용한다.
+       groupId가 NULL이면 그룹 없이 수락된다. -->
+  <update id="updateInvitationGroup"><![CDATA[
+    UPDATE public.invitations SET group_id=#{groupId}, updated_at=now()
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND status='pending' AND expires_at>now()
+      AND (#{groupId}::bigint IS NULL OR max_access_level <= #{groupLevel}::int)
+  ]]></update>
+
+  <!-- 일괄 저장에서 기한 내 대기 초대의 최종 그룹·등급을 함께 쓴다. 그룹 범위는 서비스가 그룹 행을 잠그고 먼저 확인한다. -->
+  <update id="updateInvitationPlacement"><![CDATA[
+    UPDATE public.invitations SET group_id=#{groupId}, max_access_level=#{maxAccessLevel}, updated_at=now()
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND status='pending' AND expires_at>now()
+  ]]></update>
+
+  <!-- 그룹 삭제 시 아직 수락되지 않은 초대를 그룹 없는 초대로 바꾼다. 수락된 초대는 이력이라 그대로 둔다.
+       수락 처리 중인 초대는 행 잠금이 풀린 뒤 accepted로 보여 건너뛰고, 그때 생긴 권한은 이어서 그룹원 정리에서 비운다. -->
+  <update id="updateInvitationsLeaveGroup"><![CDATA[
+    UPDATE public.invitations SET group_id=NULL, updated_at=now()
+    WHERE group_id=#{groupId} AND owner_email=#{ownerEmail} AND status <> 'accepted'
+  ]]></update>
+
   <!-- delete (논리 삭제 / 물리 삭제) -->
   <!-- 대기·만료·거절된 초대를 cancelled로 바꿔 목록에서 뺀다. 취소 상태는 응답 시각을 가질 수 없어(invitations_response_time) 거절 시각은 지운다. -->
   <update id="deleteInvitation"><![CDATA[
@@ -110,5 +131,11 @@
     SELECT vg.max_access_level
     FROM invitations i JOIN viewer_groups vg ON vg.id=i.group_id AND vg.deleted_at IS NULL
     WHERE i.id=#{id} AND i.owner_email=#{ownerEmail}
+  ]]></select>
+
+  <!-- 기한 내 대기 초대 한 건의 등급. 응답했거나 기한이 지났거나 없으면 null이다. -->
+  <select id="selectPendingInvitationLevel" resultType="java.lang.Integer"><![CDATA[
+    SELECT max_access_level FROM public.invitations
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND status='pending' AND expires_at>now()
   ]]></select>
 </mapper>

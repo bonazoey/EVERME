@@ -30,6 +30,7 @@
         <mapper resource="mybatis/mapper/InvitationMapper.xml" />
         <mapper resource="mybatis/mapper/AccessGrantMapper.xml" />
         <mapper resource="mybatis/mapper/EvidenceMapper.xml" />
+        <mapper resource="mybatis/mapper/CloneAccessHistoryMapper.xml" />
 
 
     </mappers>

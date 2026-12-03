@@ -40,6 +40,15 @@ public interface InvitationDao {
   // 그룹 접근 범위를 넘는 그룹 초대(응답 대기)만 그룹 범위로 낮춘다. 바뀐 행 수를 반환한다.
   int updateInvitationLevelsOverGroup(@Param("groupId") Long groupId, @Param("ownerEmail") String ownerEmail, @Param("maxAccessLevel") int maxAccessLevel);
 
+  // 기한 내 대기 초대 한 건을 그룹으로 옮긴다(groupId가 null이면 그룹에서 뺀다). 등급이 groupLevel을 넘으면 옮기지 않는다. 바뀐 행 수를 반환한다.
+  int updateInvitationGroup(@Param("id") Long id, @Param("ownerEmail") String ownerEmail, @Param("groupId") Long groupId, @Param("groupLevel") Integer groupLevel);
+
+  // 기한 내 대기 초대 한 건의 그룹과 등급을 함께 바꾼다(범위 확인은 호출하는 쪽에서 그룹 행을 잠그고 한다). 바뀐 행 수를 반환한다.
+  int updateInvitationPlacement(@Param("id") Long id, @Param("ownerEmail") String ownerEmail, @Param("groupId") Long groupId, @Param("maxAccessLevel") int maxAccessLevel);
+
+  // 그룹의 수락 전 초대(대기·만료·거절·취소)를 그룹 없는 초대로 바꾼다. 그룹 삭제에 쓴다. 바뀐 행 수를 반환한다.
+  int updateInvitationsLeaveGroup(@Param("groupId") Long groupId, @Param("ownerEmail") String ownerEmail);
+
   // ------------------------------------------------------------------------------------------------------------------
   // delete (논리 삭제 / 물리 삭제)
   // ------------------------------------------------------------------------------------------------------------------
@@ -74,4 +83,7 @@ public interface InvitationDao {
 
   // 소유자의 초대 한 건이 속한 그룹의 접근 범위를 조회한다. 그룹이 없거나 삭제됐으면 null이다.
   Integer selectInvitationGroupLevel(@Param("id") Long id, @Param("ownerEmail") String ownerEmail);
+
+  // 소유자의 기한 내 대기 초대 한 건의 등급을 조회한다. 응답했거나 기한이 지났거나 없으면 null이다.
+  Integer selectPendingInvitationLevel(@Param("id") Long id, @Param("ownerEmail") String ownerEmail);
 }

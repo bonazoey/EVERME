@@ -56,6 +56,15 @@ export function deleteMember(member) {
     .then(requireBody((data) => data.id != null));
 }
 
+// 화면에서 모아 둔 변경사항을 한 번에 저장한다. 서버가 한 트랜잭션으로 처리해 하나라도 실패하면 아무것도 저장하지 않는다.
+// changes: { deletedGroupIds: [id], groups: [{ id | tempId, name, maxAccessLevel }],
+//            members: [{ id, kind, groupId | groupTempId, maxAccessLevel }] }
+export function saveAccessChanges(changes) {
+  return api
+    .post("/api/access/members/changes", changes)
+    .then(requireBody((data) => data.createdGroupIds != null));
+}
+
 // 그룹 접근 범위를 바꾼다. 범위를 넘는 그룹원만 서버가 그룹 범위로 낮추고, 낮춘 인원(loweredCount)을 돌려준다.
 export function changeGroupAccess(groupId, maxAccessLevel) {
   return api

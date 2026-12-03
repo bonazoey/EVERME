@@ -3,6 +3,7 @@
 @theme inline {
   --color-green: var(--green);
   --color-green-light: var(--green-light);
+  --color-changed: var(--changed);
   --color-ink: var(--ink);
   --color-muted: var(--muted);
   --color-line: var(--line);
@@ -31,6 +32,8 @@
       #355441
     );
     --green-light: #eaf7ef;
+    /* 저장하지 않은 변경 표시: --green과 명도·채도가 같은 주황 계열(hsl 30° 19% 37%) */
+    --changed: #705e4c;
     --ink: #17212b;
     --muted: #526d5b;
     --line: #e0e7e4;

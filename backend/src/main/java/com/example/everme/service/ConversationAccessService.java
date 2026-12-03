@@ -60,8 +60,16 @@ public class ConversationAccessService {
     return result;
   }
 
-  // 로그인 이용자가 참여하는 대변인 대화인지 확인하고 소유자 이메일을 반환한다.
+  // 로그인 이용자가 참여하는 대변인 대화인지 확인하고 소유자 이메일을 반환한다. 지금 클론 이용 권한도 확인한다.
   public String ownerForViewer(String viewerEmail, Long conversationId) {
+    String ownerEmail = participantOwner(viewerEmail, conversationId);
+    requireCloneAccess(ownerEmail, viewerEmail);
+    return ownerEmail;
+  }
+
+  // 로그인 이용자가 참여하는 대변인 대화인지만 확인하고 소유자 이메일을 반환한다(권한은 확인하지 않음).
+  // 권한 거부도 접근 이력에 남겨야 하는 경로가 소유자를 먼저 알고 권한은 따로 확인할 때 쓴다.
+  public String participantOwner(String viewerEmail, Long conversationId) {
     SessionDao dao = sessions.getIfAvailable();
     if (dao == null) {
       throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "대화 서비스 이관이 필요합니다.");
@@ -71,9 +79,7 @@ public class ConversationAccessService {
         || !"viewer".equals(session.get("conversation_type"))) {
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, "대화를 찾을 수 없습니다.");
     }
-    String ownerEmail = (String) session.get("owner_email");
-    requireCloneAccess(ownerEmail, viewerEmail);
-    return ownerEmail;
+    return (String) session.get("owner_email");
   }
 
   private AccessGrantDao grantDao() {
