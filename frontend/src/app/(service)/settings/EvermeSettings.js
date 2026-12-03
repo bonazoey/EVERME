@@ -45,7 +45,7 @@ export default function EvermeSettings({ voice, onVoiceChange, onSave, onSetting
     setPreviewing(id);
     setPreviewError("");
     try {
-      const { data } = await api.get(`/owner/voices/${id}/preview`, {
+      const { data } = await api.get(`/api/owner/voices/${id}/preview`, {
         responseType: "blob", timeout: 100000, signal: controller.signal,
       });
       if (controller.signal.aborted) return;

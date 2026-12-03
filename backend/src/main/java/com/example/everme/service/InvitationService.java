@@ -7,14 +7,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 // 정보이용자 초대 발송·조회·수락·거절을 처리한다. 수락 시 같은 트랜잭션에서 이용 권한을 부여한다.
 @Service
-@Profile("!clone-lab")
 public class InvitationService {
   // 초대 유효기간(일)
   public static final int VALID_DAYS = 7;
@@ -38,8 +36,13 @@ public class InvitationService {
     if (maxAccessLevel == null || maxAccessLevel < MIN_LEVEL || maxAccessLevel > MAX_LEVEL) {
       throw ApiException.bad("접근 등급은 L1~L4 중에서 선택해 주세요.");
     }
-    if (groupId != null && !invitations.existsOwnerGroup(ownerEmail, groupId)) {
-      throw new ApiException(404, "그룹을 찾을 수 없습니다.");
+    if (groupId != null) {
+      Integer groupLevel = invitations.selectViewerGroupLevel(ownerEmail, groupId);
+      if (groupLevel == null) throw new ApiException(404, "그룹을 찾을 수 없습니다.");
+      // 그룹원은 그룹 접근 범위를 넘을 수 없다.
+      if (maxAccessLevel > groupLevel) {
+        throw ApiException.bad("그룹 접근 범위(L" + groupLevel + ")보다 높은 등급으로 초대할 수 없어요.");
+      }
     }
     Long id;
     try {

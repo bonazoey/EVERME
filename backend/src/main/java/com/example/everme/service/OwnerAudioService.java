@@ -32,13 +32,11 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 // 사용자 음성을 문자로 옮기고 저장된 AI 답변을 선택한 목소리로 읽는다.
 @Service
-@Profile("!clone-lab")
 public class OwnerAudioService {
   private static final List<String> VOICES = List.of("alloy", "ash", "ballad", "coral", "echo",
       "sage", "shimmer", "verse", "marin", "cedar");

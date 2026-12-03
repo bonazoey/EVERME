@@ -1,24 +1,24 @@
 package com.example.everme.service;
 
-import com.example.everme.support.Validation;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.example.everme.ai.Ai;
 import com.example.everme.ai.AiSchemas;
 import com.example.everme.common.JsonUtils;
-import com.example.everme.dao.SessionDao;
-import com.example.everme.exception.ApiException;
-import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.ContextDao;
-import com.example.everme.prompt.Prompts;
+import com.example.everme.dao.MessageDao;
+import com.example.everme.dao.SessionDao;
+import com.example.everme.entity.ContextSummaries;
+import com.example.everme.exception.ApiException;
+import com.example.everme.prompt.AnalysisPrompts;
+import com.example.everme.support.Validation;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.chat.messages.Message;
-
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /** 최근 20쌍 문맥을 JDBC에 보존하고 20쌍 단위 요약을 최근 5개로 제한한다. */
 @Service
@@ -59,18 +59,16 @@ public class ContextService {
     refresh(session);
     Map<String, Object> input = JsonUtils.object();
     List<Object> summaries = JsonUtils.childList(input, "summaries");
-    contextDao.selectAllContextSummaries(session)
-        .forEach(
-            row -> {
-              Map<String, Object> item = JsonUtils.object();
-              item.put("id", "summary:" + row.get("id"));
-              item.put("sessionId", session.toString());
-              item.put("startMessageId", row.get("start_message_id").toString());
-              item.put("endMessageId", row.get("end_message_id").toString());
-              item.put("segment", ((Number) row.get("segment_no")).intValue());
-              item.put("summary", row.get("content").toString());
-              summaries.add(item);
-            });
+    for (ContextSummaries summary : contextDao.selectAllContextSummaries(session)) {
+      Map<String, Object> item = JsonUtils.object();
+      item.put("id", "summary:" + summary.getId());
+      item.put("sessionId", session.toString());
+      item.put("startMessageId", summary.getStartMessageId().toString());
+      item.put("endMessageId", summary.getEndMessageId().toString());
+      item.put("segment", summary.getSegmentNo());
+      item.put("summary", summary.getContent());
+      summaries.add(item);
+    }
     List<Object> recent = JsonUtils.childList(input, "recent");
     List<Message> messages = memory.get(session.toString());
     List<Map<String, Object>> pairs = messageDao.selectAllSessionPairs(session);
@@ -106,13 +104,13 @@ public class ContextService {
     int start = Math.max(0, end - 20);
     Map<String, Object> input = JsonUtils.object();
     List<Object> summaries = JsonUtils.childList(input, "summaries");
-    for (Map<String, Object> row : contextDao.selectAllContextSummaries(session)) {
-      long firstId = ((Number) row.get("start_message_id")).longValue();
-      long lastId = ((Number) row.get("end_message_id")).longValue();
+    for (ContextSummaries summary : contextDao.selectAllContextSummaries(session)) {
+      long firstId = summary.getStartMessageId();
+      long lastId = summary.getEndMessageId();
       if (firstId <= messageId && messageId <= lastId)
         throw ApiException.conflict("이미 요약된 발언은 정정할 수 없습니다.");
       if (start > 0 && lastId < ((Number) pairs.get(start).get("id")).longValue())
-        summaries.add(Map.of("summary", row.get("content")));
+        summaries.add(Map.of("summary", summary.getContent()));
     }
     List<Object> recent = JsonUtils.childList(input, "recent");
     for (int i = start; i < end; i++) {
@@ -146,9 +144,9 @@ public class ContextService {
           int eligible = Math.max(0, (messageDao.selectAllSessionPairs(session).size() - 20) / 20);
           contextDao.deletePrematureSummaries(session, eligible);
         });
-    List<Map<String, Object>> summaries = contextDao.selectAllContextSummaries(session);
+    List<ContextSummaries> summaries = contextDao.selectAllContextSummaries(session);
     int latest =
-        summaries.isEmpty() ? 0 : ((Number) summaries.getLast().get("segment_no")).intValue();
+        summaries.isEmpty() ? 0 : summaries.getLast().getSegmentNo();
     for (int segment = latest + 1; segment <= blocks; segment++) {
       int number = segment;
       List<Map<String, Object>> selected = pairs.subList((segment - 1) * 20, segment * 20);
@@ -164,7 +162,7 @@ public class ContextService {
       Ai.Result result =
           ai.structured(
               "summary",
-              Prompts.CONTEXT_SUMMARY,
+              AnalysisPrompts.CONTEXT_SUMMARY,
               request,
               schemas.object(Map.of("summary", schemas.string())));
       String summary = JsonUtils.text(result.data().get("summary"));
@@ -176,8 +174,8 @@ public class ContextService {
             sessionDao.selectSessionForUpdate(session);
             if (messageDao.selectAllSessionPairs(session).size() != count)
               throw ApiException.conflict("요약 중 대화가 변경되었습니다. 다시 시도해 주세요.");
-            List<Map<String, Object>> now = contextDao.selectAllContextSummaries(session);
-            int high = now.isEmpty() ? 0 : ((Number) now.getLast().get("segment_no")).intValue();
+            List<ContextSummaries> now = contextDao.selectAllContextSummaries(session);
+            int high = now.isEmpty() ? 0 : now.getLast().getSegmentNo();
             if (high >= number) return;
             contextDao.insertContextSummary(
                     session,

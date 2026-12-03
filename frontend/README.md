@@ -1,95 +1,69 @@
-# EVERME 프론트엔드 목업
+﻿# EVERME 프론트엔드
 
-Penpot 디자인을 바탕으로 만든 Next.js App Router 목업입니다.
+Next.js App Router 기반 웹 클라이언트입니다. 인증·사용자 대화·음성·클론 대시보드·초대·대변인 API를 연결하고 있으며 일부 화면에는 예시 데이터가 남아 있습니다.
 
 ## 실행
 
+Node.js와 npm을 준비하고 잠금 파일 기준으로 설치합니다.
+
 ```powershell
-cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-시작 화면: http://localhost:3000
-사용자 대화: /owner/chat
-정보이용자 모드: /viewer/clones
+기본 주소는 http://localhost:3000 입니다. 백엔드는 별도로 8080에서 실행합니다. Axios 기본 주소는 `/backend`이며 `next.config.mjs`가 `/backend/:path*`를 `http://localhost:8080/:path*`로 전달합니다. 배포 시 백엔드 대상 주소를 환경에 맞게 조정합니다.
+
+## 화면과 연결 상태
+
+| 경로 | 내용 |
+| --- | --- |
+| /, /signup | 로그인·회원가입·동의 |
+| /oauth/google/callback, /oauth/google/signup | Google OAuth 결과·추가 가입 정보 |
+| /reset-password, /reset-password/new | 비밀번호 재설정 |
+| /recover-account, /recover-account/confirm | 계정 복구 |
+| /owner/chat | 텍스트·음성 대화와 기록 관리 |
+| /owner/clone | 분석·평가 대시보드. 접근 이력 API는 미구현 |
+| /owner/members | 초대 발송 연결. 사람·그룹 목록, 등급 변경·삭제는 예시 데이터·로컬 상태 |
+| /viewer/invitations | 받은 초대 조회·수락·거절 |
+| /viewer/clones | 이용 가능한 클론 조회 |
+| /viewer/chat | 현재 대변인 대화·질문·근거 확인 |
+| /settings | 프로필·개인정보·보안·AI 설정 |
+
+권한 관리 화면의 슬라이더·그룹 변경은 서버 권한을 변경하지 않습니다. 대변인 백엔드에도 미구현 API가 남아 있습니다.
 
 ## 구조
 
 ```text
 src/
   app/
-    layout.js                    # HTML·메타데이터·공통 스타일
-    globals.css
-    (auth)/                      # 인증 화면 그룹 (URL에는 포함되지 않음)
-      layout.js                  # 서비스 소개와 인증 폼 공통 틀
-      page.js                    # /
-      AuthForm.js                # 인증 화면이 공유하는 폼
-      signup/page.js
-      consent/page.js
-      reset-password/
-        page.js
-        new/page.js
-        sent/page.js
-    (service)/                   # 서비스 화면 그룹
-      layout.js                  # 공통 사이드바·헤더 및 현재 메뉴 표시
-      AppSidebar.js
-      owner/
-        chat/
-          page.js                # /owner/chat
-          ChatContent.js
-          ChatInput.js
-        clone/
-          page.js                # /owner/clone
-          CloneDashboard.js
-          AccessHistory.js
-        members/page.js          # /owner/members
-      settings/
-        page.js                  # /settings
-        BasicSettings.js
-        EvermeSettings.js
-        PrivacySettings.js
-      viewer/
-        chat/page.js
-        chat/park/page.js
-        clones/page.js
-        invitations/page.js
-    context/
-      ChatSessions.js
-      ServiceMode.js
-  components/                    # 여러 기능에서 공유하는 단일 파일 UI
-    Button.js
-    Field.js
-    Modal.js
-    ...
+    (auth)/        # 인증 화면·레이아웃
+    (service)/     # 사용자·정보이용자·설정 화면과 사이드바
+    apis/          # Axios와 기능별 API 호출
+    context/       # AuthContext, ChatSessions, ServiceMode
+    globals.css    # Tailwind·테마 토큰·기본 스타일
+  components/      # Button, Modal, Field 등 공용 UI
+  common/          # 공용 유틸리티
+  constants/       # 국가 등 상수
+  utils/           # 입력 보조 유틸리티
+tests/             # 음성 세션 테스트
 ```
 
-- 페이지는 경로별 폴더의 page.js로 정의합니다.
-- 화면 전용 컴포넌트는 해당 화면 폴더 근처에 둡니다.
-- 여러 화면이 공유하는 UI만 components 아래에 둡니다.
-- 레이아웃은 Next.js의 layout.js에서 한 번 적용합니다.
-- 사용자·정보이용자 대화와 설정은 같은 내용 컴포넌트를 재사용합니다.
-- 변형 화면은 기존 URL을 유지합니다. 예: /owner/members/invite, /viewer/chat/evidence.
-- 전체 화면 목록과 catch-all 라우트, 화면 대응표는 사용하지 않습니다.
+음성 세션 구현은 사용자 채팅 폴더의 `ownerVoiceSession.mjs`입니다. `AuthContext`는 JWT를 브라우저 `localStorage`에서 복원하고 Axios Authorization 헤더에 설정합니다. 실제 접근 허용 여부는 서버가 판단합니다. `(auth)`·`(service)` 라우트 그룹 자체는 접근 제어가 아닙니다.
 
-## 스타일 관리
+## 스타일과 상태 관리
 
-- globals.css에는 색상 변수, 폰트, 기본 태그 스타일만 둡니다.
-- 컴포넌트 스타일과 반응형 규칙은 같은 폴더의 .module.css에서 관리합니다.
-- 예: ChatInput.js → ChatInput.module.css, AppSidebar.js → AppSidebar.module.css.
-- 여러 화면이 공유하는 표현은 components/Common.module.css와 Page.module.css에 둡니다.
-- 부모가 공용 UI의 배치를 조정하는 일부 규칙은 :global 선택자로 한정합니다.
-- classNames 유틸리티는 동적 클래스와 모듈 클래스를 연결합니다.
-- Tailwind 로더는 globals.css에만 적용하며, CSS Modules는 Next.js 기본 처리를 사용합니다.
+- 스타일은 JSX의 Tailwind 유틸리티, 공통 색상은 `globals.css` 토큰을 사용합니다.
+- 모달·탭·알림은 화면 로컬 상태로 관리하고 페이지 이동·대화 식별에 URL을 사용합니다.
+- 화면 전용 컴포넌트는 페이지 근처, 공용 UI는 `src/components`에 둡니다.
+- 세부 컨벤션은 [AGENTS.md](AGENTS.md)를 따릅니다. 과거 목업 설명은 실제 코드 연결 상태와 함께 확인합니다.
 
-## 목업 범위
-
-Link로 화면을 전환하고, 모달·드로어·음성 화면·저장 알림도 URL로 재현합니다.
-입력값은 저장하지 않으며 실제 인증, 이메일 발송, AI 응답, 녹음·재생, 저장·삭제는 구현하지 않습니다.
-
-## 확인
+## 검증과 빌드
 
 ```powershell
 npm run lint
+node --test tests/ownerVoiceSession.test.mjs
 npm run build
+npm run start
 ```
+
+`start`는 빌드 결과를 실행합니다. 2026-12-03 점검에서 lint·프로덕션 빌드·음성 세션 테스트 9개가 통과했습니다. 실제 마이크·브라우저 통합 동작, 외부 AI 응답, 서버 권한 정책 전체는 별도 검증이 필요합니다.

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Button from "@/components/Button";
 import Badge from "@/components/Badge";
 import Card from "@/components/Card";
@@ -9,53 +9,50 @@ import Modal from "@/components/Modal";
 import Field from "@/components/Field";
 import Icon from "@/components/Icon";
 import {
+  accessLabel,
+  changeGroupAccess,
+  changeMemberAccess,
+  deleteMember,
+  getGroups,
+  getMembers,
   invitationErrorMessage,
   sendInvitation,
 } from "@/app/apis/invitationApi";
-const people = [
-  {
-    name: "김민수",
-    email: "minsu@email.com",
-    group: "가족",
-    status: "정상",
-    level: 2,
-  },
-  {
-    name: "이수진",
-    email: "sujin@email.com",
-    group: "가족",
-    status: "초대 중",
-    level: 2,
-  },
-  {
-    name: "박지은",
-    email: "jieun@email.com",
-    group: "친구",
-    status: "정상",
-    level: 1,
-  },
-  {
-    name: "최서연",
-    email: "seoyeon@email.com",
-    group: null,
-    status: "정상",
-    level: 1,
-  },
-  {
-    name: "정우진",
-    email: "woojin@email.com",
-    group: null,
-    status: "초대 거절",
-    level: 1,
-  },
-  {
-    name: "한도윤",
-    email: "doyun@email.com",
-    group: null,
-    status: "삭제",
-    level: 2,
-  },
-];
+// 서버 상태값을 화면 표기로 바꾼다. 삭제(철회)한 이용자는 서버 목록에 오지 않는다.
+const memberStatusLabels = {
+  active: "정상",
+  pending: "초대 중",
+  rejected: "초대 거절",
+  expired: "초대 만료",
+};
+// 이용 중이 아니어서 접근 범위를 바꿀 수 없는 상태
+const inactiveStatuses = ["초대 거절", "초대 만료"];
+// 슬라이더를 끄는 동안 요청이 몰리지 않도록 마지막 값만 이 시간 뒤에 저장한다.
+const ACCESS_SAVE_DELAY_MS = 400;
+// 정보이용자·그룹 목록을 함께 불러와 화면에서 쓰는 형태(그룹은 이름으로 연결)로 바꾼다.
+async function fetchMembers() {
+  const [memberResponse, groupResponse] = await Promise.all([
+    getMembers(),
+    getGroups(),
+  ]);
+  // 그룹 level은 그룹 접근 범위(그룹원 개인 등급의 상한)다.
+  const groups = groupResponse.data.items.map((group) => ({
+    id: group.id,
+    name: group.name,
+    level: group.maxAccessLevel ?? 1,
+  }));
+  const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+  const members = memberResponse.data.items.map((item) => ({
+    id: item.id,
+    kind: item.kind,
+    name: item.name || item.email.split("@")[0],
+    email: item.email,
+    group: groupNames.get(item.groupId) ?? null,
+    status: memberStatusLabels[item.status] ?? item.status,
+    level: item.maxAccessLevel,
+  }));
+  return { members, groups };
+}
 const accessLevels = [
   "취미 · 관심사",
   "가족관계 · 개인적인 경험",
@@ -66,16 +63,13 @@ function AccessSlider({
   value,
   label,
   disabled,
-  mixed,
   onChange,
   fullWidth = false,
 }) {
   return (
     <div className={`${fullWidth ? "w-full" : "w-60"} py-1`}>
       <div className="text-[12px] font-medium text-green">
-        {mixed
-          ? "개별 설정 · 변경 시 일괄 적용"
-          : `L${value} · ${accessLevels[value - 1]}`}
+        {`L${value} · ${accessLevels[value - 1]}`}
       </div>
       <div className={`relative h-4 ${disabled ? "opacity-40" : ""}`}>
         <div
@@ -97,11 +91,7 @@ function AccessSlider({
           value={value}
           disabled={disabled}
           aria-label={`${label} 접근 범위`}
-          aria-valuetext={
-            mixed
-              ? "구성원별 접근 범위가 다름"
-              : `L${value} ${accessLevels[value - 1]}`
-          }
+          aria-valuetext={`L${value} ${accessLevels[value - 1]}`}
           onChange={(event) => onChange(Number(event.target.value))}
           className="relative z-10 m-0 block h-4 w-full cursor-pointer appearance-none bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green disabled:cursor-not-allowed [&::-webkit-slider-runnable-track]:h-1.5 [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-thumb]:-mt-0.75 [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-green [&::-moz-range-track]:h-1.5 [&::-moz-range-track]:bg-transparent [&::-moz-range-thumb]:size-3 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-green"
         />
@@ -110,7 +100,9 @@ function AccessSlider({
   );
 }
 export default function MembersPage() {
-  const [members, setMembers] = useState(people);
+  const [members, setMembers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [inviteLevel, setInviteLevel] = useState(1);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteError, setInviteError] = useState("");
@@ -127,17 +119,8 @@ export default function MembersPage() {
     setInviteError("");
     try {
       const { data } = await sendInvitation(email, inviteLevel);
-      // 정보이용자 목록 API 연결 전까지는 화면 목록에 초대 중 상태로 추가한다.
-      setMembers((current) => [
-        ...current.filter((person) => person.email !== data.inviteeEmail),
-        {
-          name: data.inviteeEmail.split("@")[0],
-          email: data.inviteeEmail,
-          group: null,
-          status: "초대 중",
-          level: data.maxAccessLevel,
-        },
-      ]);
+      // 보낸 초대가 목록에 '초대 중'으로 보이도록 서버 목록을 다시 불러온다.
+      reloadMembers();
       setInviteNotice(
         data.inviteeRegistered === false
           ? {
@@ -158,13 +141,175 @@ export default function MembersPage() {
       setInviting(false);
     }
   }
-  const [groups, setGroups] = useState([
-    { name: "가족", level: 2 },
-    { name: "친구", level: 1 },
-  ]);
+  const [groups, setGroups] = useState([]);
   const [modal, setModal] = useState(null);
-  const [expandedGroups, setExpandedGroups] = useState(["가족", "친구"]);
-  const [selectedGroup, setSelectedGroup] = useState("가족");
+  const [expandedGroups, setExpandedGroups] = useState([]);
+  const [selectedGroup, setSelectedGroup] = useState("");
+  // 불러온 목록을 화면 상태에 반영한다. 그룹은 처음에 모두 펼친다.
+  function applyMembers(loaded) {
+    setMembers(loaded.members);
+    setGroups(loaded.groups);
+    setExpandedGroups(loaded.groups.map((group) => group.name));
+  }
+  useEffect(() => {
+    let cancelled = false;
+    fetchMembers()
+      .then((loaded) => {
+        if (cancelled) return;
+        setMembers(loaded.members);
+        setGroups(loaded.groups);
+        setExpandedGroups(loaded.groups.map((group) => group.name));
+      })
+      .catch((error) => {
+        if (!cancelled) setLoadError(invitationErrorMessage(error));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  // 초대를 보낸 뒤처럼 목록이 바뀌었을 때 다시 불러온다. 실패하면 기존 목록을 유지하고 안내만 보여준다.
+  function reloadMembers() {
+    fetchMembers()
+      .then((loaded) => {
+        applyMembers(loaded);
+        setLoadError("");
+      })
+      .catch((error) => setLoadError(invitationErrorMessage(error)));
+  }
+  // 이용자별 등급 저장 대기 타이머
+  const accessTimers = useRef(new Map());
+  useEffect(() => {
+    const timers = accessTimers.current;
+    return () => timers.forEach((timer) => clearTimeout(timer));
+  }, []);
+  // 개인 등급 슬라이더를 움직이면 화면에 바로 반영하고, 마지막 값을 서버에 저장한다.
+  // 저장에 실패하면 안내를 보여 주고 서버 목록으로 되돌린다.
+  // key(이용자 이메일 또는 group:그룹명)별로 마지막 저장만 실행되게 예약한다.
+  function scheduleSave(key, save) {
+    clearTimeout(accessTimers.current.get(key));
+    accessTimers.current.set(
+      key,
+      setTimeout(() => {
+        accessTimers.current.delete(key);
+        save();
+      }, ACCESS_SAVE_DELAY_MS),
+    );
+  }
+  function changePersonLevel(person, level) {
+    // 그룹원은 그룹 접근 범위보다 높게 설정할 수 없다. 범위까지만 올리고 안내한다(서버도 같은 규칙으로 거부).
+    const limit = groups.find((group) => group.name === person.group)?.level;
+    if (person.group && limit && level > limit) {
+      setInviteNotice({
+        tone: "warning",
+        text: `${person.group} 그룹의 접근 범위(${accessLabel(limit)})보다 높게 설정할 수 없어요. 그룹 범위를 먼저 올려 주세요.`,
+      });
+      level = limit;
+      if (person.level === limit) return;
+    }
+    // 그룹 슬라이더를 끄는 중이면 이 구성원의 기준 등급도 새 값으로 바꾼다.
+    groupBaselines.current.get(person.group)?.set(person.email, level);
+    setMembers((current) =>
+      current.map((member) =>
+        member.email === person.email ? { ...member, level } : member,
+      ),
+    );
+    scheduleSave(person.email, () =>
+      changeMemberAccess(person, level)
+        .then(() =>
+          setInviteNotice({
+            tone: "success",
+            text: `${person.name}님의 접근 범위를 ${accessLabel(level)}로 바꿨어요.`,
+          }),
+        )
+        .catch((error) => {
+          setInviteNotice({
+            tone: "warning",
+            text: invitationErrorMessage(error),
+          });
+          reloadMembers();
+        }),
+    );
+  }
+  // 그룹 슬라이더를 끄는 동안 구성원의 원래 등급. 범위를 낮췄다가 다시 올리면 원래 등급까지만 돌아간다. 저장하면 지운다.
+  const groupBaselines = useRef(new Map());
+  // 그룹 슬라이더는 그룹 접근 범위(그룹원 등급의 상한)를 바꾼다. 범위를 넘는 구성원만 범위로 낮추고 나머지는 그대로 둔다.
+  // 거절·만료된 초대는 개인 슬라이더와 같이 건너뛴다. 아직 서버에 없는 그룹(화면에서 만든 그룹)은 화면에만 반영한다.
+  function changeGroupLevel(group, groupMembers, level) {
+    const setting = groups.find((item) => item.name === group);
+    if (!groupBaselines.current.has(group)) {
+      groupBaselines.current.set(
+        group,
+        new Map(
+          groupMembers
+            .filter((person) => !inactiveStatuses.includes(person.status))
+            .map((person) => [person.email, person.level]),
+        ),
+      );
+    }
+    const baseline = groupBaselines.current.get(group);
+    setGroups((current) =>
+      current.map((item) => (item.name === group ? { ...item, level } : item)),
+    );
+    setMembers((current) =>
+      current.map((person) =>
+        baseline.has(person.email)
+          ? { ...person, level: Math.min(baseline.get(person.email), level) }
+          : person,
+      ),
+    );
+    scheduleSave(`group:${group}`, () => {
+      groupBaselines.current.delete(group);
+      if (!setting?.id) return;
+      changeGroupAccess(setting.id, level)
+        .then(({ data }) =>
+          setInviteNotice({
+            tone: "success",
+            text: `${group} 그룹의 접근 범위를 ${accessLabel(level)}로 바꿨어요.${
+              data.loweredCount
+                ? ` 범위를 넘던 구성원 ${data.loweredCount}명은 ${accessLabel(level)}로 낮췄어요.`
+                : ""
+            }`,
+          }),
+        )
+        .catch((error) => {
+          setInviteNotice({ tone: "warning", text: invitationErrorMessage(error) });
+          reloadMembers();
+        });
+    });
+  }
+  const [deleting, setDeleting] = useState(false);
+  // 이용 중이면 권한을 철회하고, 수락 전 초대면 취소한다. 삭제한 이용자는 화면에서 바로 빼고 서버 목록을 다시 불러온다.
+  async function removePerson(person) {
+    setDeleting(true);
+    try {
+      await deleteMember(person);
+      clearTimeout(accessTimers.current.get(person.email));
+      accessTimers.current.delete(person.email);
+      setMembers((current) =>
+        current.filter((member) => member.email !== person.email),
+      );
+      setInviteNotice({
+        tone: "success",
+        text:
+          person.kind === "invitation"
+            ? person.status === "초대 거절"
+              ? `${person.name}님의 거절된 초대를 목록에서 삭제했어요.`
+              : `${person.name}님에게 보낸 초대를 취소했어요.`
+            : `${person.name}님은 이제 내 클론을 이용할 수 없어요.`,
+      });
+      closeModal();
+      reloadMembers();
+    } catch (error) {
+      setInviteNotice({ tone: "warning", text: invitationErrorMessage(error) });
+      closeModal();
+      reloadMembers();
+    } finally {
+      setDeleting(false);
+    }
+  }
   const [groupName, setGroupName] = useState("");
   const [selectedEmail, setSelectedEmail] = useState(null);
   const [destination, setDestination] = useState("");
@@ -270,6 +415,19 @@ export default function MembersPage() {
               ＋ 그룹 만들기
             </Button>
           </div>
+          {(loading || loadError) && (
+            <p
+              role={loadError ? "alert" : "status"}
+              className="m-[0_0_16px] text-center text-muted"
+            >
+              {loadError || "정보이용자를 불러오는 중이에요..."}
+            </p>
+          )}
+          {!loading && !loadError && members.length === 0 && (
+            <p className="m-[0_0_16px] text-center text-muted">
+              아직 초대한 정보이용자가 없어요. 정보이용자 초대로 시작해 보세요.
+            </p>
+          )}
           <div className="overflow-auto">
             <table className="min-w-190 [&_td]:py-2 [&_th]:py-3">
               <thead className="[&_th]:bg-green [&_th]:text-green-light">
@@ -288,11 +446,6 @@ export default function MembersPage() {
                     (person) => person.group === group,
                   );
                   const setting = groups.find((item) => item.name === group);
-                  const mixed = groupMembers.some(
-                    (person) =>
-                      person.level !==
-                      (groupMembers[0]?.level ?? setting?.level),
-                  );
                   return (
                     <Fragment key={group ?? "ungrouped"}>
                       {group && (
@@ -318,24 +471,10 @@ export default function MembersPage() {
                             <td>
                               <AccessSlider
                                 label={group}
-                                value={groupMembers[0]?.level ?? setting.level}
-                                mixed={mixed}
-                                onChange={(level) => {
-                                  setGroups((current) =>
-                                    current.map((item) =>
-                                      item.name === group
-                                        ? { ...item, level }
-                                        : item,
-                                    ),
-                                  );
-                                  setMembers((current) =>
-                                    current.map((person) =>
-                                      person.group === group
-                                        ? { ...person, level }
-                                        : person,
-                                    ),
-                                  );
-                                }}
+                                value={setting?.level ?? 1}
+                                onChange={(level) =>
+                                  changeGroupLevel(group, groupMembers, level)
+                                }
                               />
                             </td>
                             <td />
@@ -374,18 +513,11 @@ export default function MembersPage() {
                               <AccessSlider
                                 label={person.name}
                                 value={person.level}
-                                disabled={
-                                  person.status === "삭제" ||
-                                  person.status === "초대 거절"
-                                }
+                                disabled={inactiveStatuses.includes(
+                                  person.status,
+                                )}
                                 onChange={(level) =>
-                                  setMembers((current) =>
-                                    current.map((member) =>
-                                      member.email === person.email
-                                        ? { ...member, level }
-                                        : member,
-                                    ),
-                                  )
+                                  changePersonLevel(person, level)
                                 }
                               />
                             </td>
@@ -548,7 +680,6 @@ export default function MembersPage() {
             </Button>
             <Button
               variant="danger"
-              disabled={selectedPerson.status === "삭제"}
               onClick={() => setModal("person-delete")}
             >
               이용자 삭제
@@ -617,16 +748,8 @@ export default function MembersPage() {
             </Button>
             <Button
               variant="danger"
-              onClick={() => {
-                setMembers((current) =>
-                  current.map((person) =>
-                    person.email === selectedEmail
-                      ? { ...person, status: "삭제" }
-                      : person,
-                  ),
-                );
-                closeModal();
-              }}
+              disabled={deleting}
+              onClick={() => removePerson(selectedPerson)}
             >
               이용자 삭제
             </Button>

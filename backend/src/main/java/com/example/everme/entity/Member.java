@@ -11,8 +11,9 @@ import lombok.Data;
 @lombok.NoArgsConstructor
 @lombok.AllArgsConstructor
 public class Member {
-    // 실험 인물 설정과 누적 분석 프로필 버전. 인증 응답에는 노출하지 않는다.
-    private String persona;
+    // 회원 기본 정보와 주요 기록을 담는 JSON 문자열. 인증 응답에는 노출하지 않는다.
+    private String information;
+    // 누적 분석 프로필 버전
     private Long profileVersion = 0L;
     // 사용자 이름
     private String name;

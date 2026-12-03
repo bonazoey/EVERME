@@ -9,8 +9,8 @@
 - Spring MVC의 기본 흐름은 Controller → Service → Dao로 구성한다.
 - Controller는 HTTP 요청·응답과 입력 검증 및 DTO↔Entity 필드 변환, Service는 업무 처리·트랜잭션, Dao는 DB 접근을 담당한다.
 - 일반 백엔드는 `com.example.everme` 하위의 `controller`, `service`, `dao`, `dto` 패키지에 배치한다.
-- Clone Lab은 `com.example.everme.lab` 내부에서 같은 계층을 구분한다. 실험 코드와 API의 `clone-lab` 프로필 조건을 유지한다.
-- Clone Lab의 `service`에는 업무 처리·트랜잭션을 담당하는 `XxxService`를 둔다. 업무에 종속된 카탈로그·검증·원문 저장·답변 근거·파이프라인 협력 객체는 형제 `support`에 둔다. Spring 설정은 형제 `config`, AI 통신·도구·출력 스키마는 형제 `ai`, 공통 예외·JSON 처리·시간 측정은 형제 `common`에 둔다. 고정 프롬프트는 기존 `prompt`를 유지한다.
+- `service`에는 업무 처리·트랜잭션을 담당하는 `XxxService`를 둔다. 카탈로그·검증·원문 저장·답변 근거 객체는 `support`, Spring 설정은 `conf`, AI 통신·도구·출력 스키마는 `ai`, 공통 처리는 `common`, 고정 프롬프트는 `prompt`에 둔다.
+- `legacy/`는 과거 실험 코드의 보관 경로이며 일반 빌드 대상이 아니다. 일반 서비스에 실험 실행용 프로필이나 의존성을 추가하지 않는다.
 - 패키지 이동으로 서비스 필드를 공개하지 않는다. 다른 패키지에서 필요한 업무 처리는 서비스의 명시적인 메소드로 호출한다.
 - 클래스명은 `XxxController`, `XxxService`, `XxxDao`를 사용한다. MyBatis 매퍼 인터페이스도 `XxxDao`로 명명한다.
 - 설정·검증·카탈로그 등 별도 책임의 클래스는 역할에 맞는 이름을 사용한다. 모든 클래스를 억지로 Service 또는 Dao로 명명하지 않는다.
@@ -95,7 +95,7 @@
 - 클래스·인터페이스는 PascalCase, 메소드·변수는 camelCase, 상수는 UPPER_SNAKE_CASE로 작성한다.
 - 의존성은 생성자로 주입하고, 변경할 필요가 없는 의존성 필드는 `final`로 선언한다.
 - 클래스 내부는 필드 → 생성자 → 기능별 메소드 순서로 배치한다.
-- 들여쓰기·중괄호·줄바꿈은 수정하는 파일의 기존 스타일을 따른다. 새 일반 Java 클래스는 Lab의 기존 2칸 들여쓰기를 기준으로 하되, 기존 4칸 파일은 그 형식을 유지한다.
+- 들여쓰기·중괄호·줄바꿈은 수정하는 파일의 기존 스타일을 따른다. 새 일반 Java 클래스는 2칸 들여쓰기를 기준으로 하되, 기존 4칸 파일은 그 형식을 유지한다.
 - import는 명시적으로 작성하고 사용하지 않는 import를 제거한다. 기존 파일의 import 그룹을 따른다.
 - 메소드에는 역할을 드러내는 이름을 사용하고, 복잡한 조건·반복·단계 처리는 이해할 수 있는 단위로 나눈다.
 - 예외·응답·트랜잭션 처리는 해당 기능의 기존 계약을 따른다. 컨벤션 정리만으로 동작이나 API 계약을 변경하지 않는다.
@@ -108,11 +108,11 @@
 
 ```java
 // 필드
-private final LabMemberService labUserService;
+private final MemberService memberService;
 
 // 생성자
-public LabController(LabMemberService labUserService) {
-  this.labUserService = labUserService;
+public MemberController(MemberService memberService) {
+  this.memberService = memberService;
 }
 ```
 
@@ -129,11 +129,11 @@ public LabController(LabMemberService labUserService) {
 
 ## LLM 프롬프트와 카탈로그
 
-- Clone Lab의 고정 프롬프트는 `lab/prompt/LabPrompts.java`에서 관리한다. 서비스 안에 고정 지침 문자열을 분산하지 않는다.
+- 고정 프롬프트는 `prompt/`의 `AnalysisPrompts`, `OwnerPrompts`, `ViewerPrompts`, `AssessmentPrompts`에서 기능별로 관리한다. 서비스 안에 고정 지침 문자열을 분산하지 않는다.
 - 각 프롬프트 상수 위에는 사용 단계와 목적을 설명하는 한국어 Javadoc을 작성한다.
 - 프롬프트는 Java 텍스트 블록(`"""`)으로 표현한다. 줄마다 문자열을 `+`로 연결하지 않는다.
 - 공통 지침 삽입은 텍스트 블록과 `.formatted(...)`를 사용한다. 줄바꿈은 문장의 의미를 기준으로 나눈다.
-- 프롬프트 지침, 요소 카탈로그, 출력 JSON Schema의 책임을 구분한다. 카탈로그는 `LabCatalog`, 출력 Schema는 `LabSchemas`에서 관리한다.
+- 프롬프트 지침, 요소 카탈로그, 출력 JSON Schema의 책임을 구분한다. 카탈로그는 `Catalog`, 출력 Schema는 `AiSchemas`에서 관리한다.
 - 분석용 축소 카탈로그는 공통 앵커를 `anchorDefinitions`에 한 번 정의하고, 각 요소의 `anchorRef`로 참조한다.
 - 축소 과정에서 140개 요소의 의미·점수 해석·예시·경계를 잃지 않는다. 화면·내보내기용 전체 카탈로그와 분석용 입력을 구분한다.
 - LLM 요청·응답 로그는 기존 `SimpleLoggerAdvisor`와 포매터를 사용한다. 업무 단계·처리 시간 로그는 SLF4J를 사용한다.

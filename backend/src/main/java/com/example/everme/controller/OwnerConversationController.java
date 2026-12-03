@@ -21,7 +21,6 @@ import com.example.everme.support.ActiveConversationStream;
 import com.example.everme.support.OwnerSseEvents;
 import com.example.everme.service.OwnerConversationStreamService;
 import jakarta.validation.Valid;
-import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -41,8 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 // 대화 관리는 대화 서비스에, 메시지 전송과 후속 분석은 대화 조율 서비스에 연결한다.
 @RestController
-@Profile("!clone-lab")
-@RequestMapping(value = "/owner", produces = "application/json")
+@RequestMapping(value = "/api/owner", produces = "application/json")
 public class OwnerConversationController {
     private final ApiMemberContext members;
     private final OwnerConversationService conversationService;

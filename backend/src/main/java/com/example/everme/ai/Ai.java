@@ -57,14 +57,6 @@ public interface Ai {
       return retries;
     }
 
-    public Result(
-        Map<String, Object> data,
-        String model,
-        long inputTokens,
-        long outputTokens,
-        long elapsedMs) {
-      this(data, model, inputTokens, outputTokens, elapsedMs, 0, 0);
-    }
   }
 
   Result structured(

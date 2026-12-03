@@ -53,18 +53,6 @@ public class AiSchemas {
     return Map.of("type", "string", "enum", List.copyOf(values));
   }
 
-  public Map<String, Object> persona(Catalog catalog) {
-    LinkedHashMap<String, Map<String, Object>> scores =
-        new LinkedHashMap<String, Map<String, Object>>();
-    catalog.codes().forEach(c -> scores.put(c, number()));
-    return object(
-        Map.of("biography", string(), "scores", object(scores), "facts", array(string())));
-  }
-
-  public Map<String, Object> turns() {
-    return object(Map.of("turns", array(object(Map.of("user", string(), "assistant", string())))));
-  }
-
   public Map<String, Object> ownerReplyWithClassification() {
     // 사용자에게 보여줄 답변을 먼저 생성해 분류·메모 처리보다 먼저 스트리밍한다.
     Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
@@ -84,9 +72,9 @@ public class AiSchemas {
 
   public Map<String, Object> dashboardAssessment(Catalog catalog, Map<String, List<String>> allowedEvidence) {
     Map<String, Map<String, Object>> domains = new LinkedHashMap<>();
-    for (String domain : catalog.domains().keySet()) {
+    for (String domain : catalog.getElementCodesByDomain().keySet()) {
       List<Map<String, Object>> alternatives = new ArrayList<>();
-      for (String code : catalog.domains().get(domain)) {
+      for (String code : catalog.getElementCodesByDomain().get(domain)) {
         List<String> ids = allowedEvidence.getOrDefault(code, List.of());
         if (!ids.isEmpty()) {
           alternatives.add(object(Map.of("code", enumeration(List.of(code)),
@@ -119,7 +107,7 @@ public class AiSchemas {
         object(
             Map.of(
                 "code",
-                enumeration(catalog.codes()),
+                enumeration(catalog.getElementCodes()),
                 "score",
                 number(),
                 "strength",

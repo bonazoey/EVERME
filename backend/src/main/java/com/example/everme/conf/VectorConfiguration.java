@@ -52,7 +52,6 @@ public class VectorConfiguration {
           }
         };
     return PgVectorStore.builder(jdbc, embeddings)
-        .schemaName("public")
         .vectorTableName(table)
         .idType(PgVectorStore.PgIdType.BIGSERIAL)
         .dimensions(1536)

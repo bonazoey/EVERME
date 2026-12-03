@@ -2,10 +2,8 @@ package com.example.everme.ai;
 
 import com.fasterxml.jackson.core.JsonParser;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map.Entry;
 import java.util.Map;
@@ -25,7 +23,6 @@ import org.springframework.beans.factory.annotation.Value;
 
 import com.example.everme.common.JsonUtils;
 import com.example.everme.common.LogFormatter;
-import com.example.everme.conf.AiConfiguration;
 import com.example.everme.exception.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -78,35 +75,6 @@ public class OpenAiClient implements Ai {
     this.models =
         Map.of(
             "generation", generation, "summary", analysis, "analysis", analysis, "answer", answer);
-  }
-
-  // 테스트용 클라이언트를 만드는 메소드
-  // 가짜 HTTP 서버 주소(base)로 Spring과 같은 모델 구성을 직접 만든다. effort는 설정 기본값을 쓴다.
-  public static OpenAiClient standalone(
-      ObjectMapper json,
-      String key,
-      String base,
-      String generation,
-      String analysis,
-      String answer,
-      String embedding) {
-    AiTransport transport = new AiTransport(json, key, base);
-    return new OpenAiClient(
-        json,
-        key,
-        generation,
-        analysis,
-        answer,
-        embedding,
-        "low",
-        "medium",
-        "medium",
-        "",
-        transport,
-        AiConfiguration.createChatModel(AiConfiguration.api(transport, key, base)),
-        new ResponsesChatModel(json, transport),
-        AiConfiguration.createEmbeddingModel(AiConfiguration.api(transport, key, base), embedding),
-        new LogFormatter(json));
   }
 
   // 단계별 reasoning effort를 검증해 설정하는 메소드
@@ -167,14 +135,13 @@ public class OpenAiClient implements Ai {
         dynamic.remove("catalog");
       }
       final String variable = JsonUtils.write(json, dynamic);
-      final int fixedCharacters = fixed.length();
       String effort = efforts.getOrDefault(stage, "");
       ResponseFormat format =
           ResponseFormat.builder()
               .type(ResponseFormat.Type.JSON_SCHEMA)
               .jsonSchema(
                   ResponseFormat.JsonSchema.builder()
-                      .name("clone_lab")
+                      .name("everme")
                       .strict(true)
                       .schema(JsonUtils.write(json, schema))
                       .build())
@@ -194,12 +161,6 @@ public class OpenAiClient implements Ai {
               .system(fixed)
               .user(variable)
               .options(options)
-              .advisors(
-                  advisor ->
-                      advisor
-                          .param("labStage", stage)
-                          .param("fixedCharacters", fixedCharacters)
-                          .param("variableCharacters", variable.length()))
               .call()
               .chatResponse();
       timing.mark("complete");
@@ -249,7 +210,7 @@ public class OpenAiClient implements Ai {
       String effort = efforts.getOrDefault(stage, "");
       ResponseFormat format = ResponseFormat.builder()
           .type(ResponseFormat.Type.JSON_SCHEMA)
-          .jsonSchema(ResponseFormat.JsonSchema.builder().name("clone_lab").strict(true)
+          .jsonSchema(ResponseFormat.JsonSchema.builder().name("everme").strict(true)
               .schema(JsonUtils.write(json, schema)).build())
           .build();
       OpenAiChatOptions options = OpenAiChatOptions.builder().model(models.get(stage)).store(false)
@@ -260,9 +221,6 @@ public class OpenAiClient implements Ai {
       timing.mark("prepared");
       timing.input(instructions, variable, schema, List.of(), effort);
       chatClient.prompt().system(instructions).user(variable).options(options)
-          .advisors(advisor -> advisor.param("labStage", stage)
-              .param("fixedCharacters", instructions.length())
-              .param("variableCharacters", variable.length()))
           .stream().chatResponse().doOnNext(chunk -> {
             last[0] = chunk;
             if (chunk.getMetadata() != null && chunk.getMetadata().getUsage() != null) {
@@ -325,7 +283,6 @@ public class OpenAiClient implements Ai {
               .prompt()
               .system(instructions)
               .options(options)
-              .advisors(advisor -> advisor.param("labStage", "answer"))
               .call()
               .chatResponse();
       timing.mark("complete");
@@ -405,32 +362,4 @@ public class OpenAiClient implements Ai {
     return result;
   }
 
-  // 모델 접근 권한을 확인하는 메소드
-  public List<String> checkModels() {
-    transport.begin();
-    try {
-      List<String> result = new ArrayList<String>();
-      LinkedHashSet<String> names = new LinkedHashSet<>(models.values());
-      names.add(embedding);
-      for (String name : names) {
-        transport.request("/models/" + name, null);
-        result.add(name);
-      }
-      return result;
-    } catch (ApiException failure) {
-      throw failure;
-    } catch (Exception failure) {
-      throw providerFailure(failure);
-    } finally {
-      transport.end();
-    }
-  }
-
-  static boolean retryableConnection(IOException failure) {
-    return AiTransport.retryableConnection(failure);
-  }
-
-  static long retryAfter(String value) {
-    return AiTransport.retryAfter(value);
-  }
 }

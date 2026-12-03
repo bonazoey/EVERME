@@ -6,8 +6,6 @@ import java.util.Set;
 public final class SqlIdentifiers {
   private static final Set<String> SEQUENCES =
       Set.of("sessions.session_id", "session_messages.id");
-  private static final Set<String> DOMAINS =
-      Set.of("emotion", "values", "interests", "decision", "habits", "relations", "expression");
 
   private SqlIdentifiers() {}
 
@@ -15,13 +13,6 @@ public final class SqlIdentifiers {
     if (!SEQUENCES.contains(table + "." + column)) {
       throw new IllegalArgumentException("허용되지 않은 시퀀스");
     }
-  }
-
-  public static String profileTable(String domain) {
-    if (!DOMAINS.contains(domain)) {
-      throw new IllegalArgumentException("Unknown profile table");
-    }
-    return "public.profile_" + domain;
   }
 
   public static void profileColumns(Set<String> columns) {

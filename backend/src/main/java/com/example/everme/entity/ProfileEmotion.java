@@ -7,7 +7,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-// public.profile_emotion
+// profile_emotion
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

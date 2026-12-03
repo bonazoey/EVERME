@@ -29,12 +29,12 @@
 
   <!-- insert -->
   <insert id="insertProfileDecisionRow">
-    INSERT INTO public.profile_decision(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
+    INSERT INTO profile_decision(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
   </insert>
 
   <!-- update -->
   <update id="updateProfileDecisionRow">
-    UPDATE public.profile_decision SET
+    UPDATE profile_decision SET
     <foreach collection="scores" index="column" item="score" separator=",">
       ${column}=#{score}
     </foreach>, metadata=#{metadata,jdbcType=OTHER,typeHandler=com.example.everme.common.JsonbTypeHandler} WHERE member_email=#{email}
@@ -43,7 +43,7 @@
   <!-- select -->
   <select id="selectProfileDecisionRow" resultMap="profileDecisionResult">
     SELECT id, member_email, research_depth, source_verification, alternative_breadth, quantitative_reasoning, intuition, consultation, deliberation_time, risk_taking, loss_aversion, long_term, reversibility, small_experiments, explicit_criteria, context_adaptation, belief_revision, satisficing, default_retention, opportunity_cost, tradeoffs, contingency, metadata
-    FROM public.profile_decision
+    FROM profile_decision
     WHERE member_email=#{email}
   </select>
 </mapper>

@@ -19,7 +19,7 @@ import com.example.everme.ai.ResponsesChatModel;
 import com.example.everme.common.LogFormatter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-// 일반 백엔드 AI 통신과 단계별 모델을 구성한다. Lab 설정은 별도 프로필로 유지한다.
+// AI 통신과 생성·분석·답변 단계별 모델을 구성한다.
 @Configuration(proxyBeanMethods = false)
 public class AiConfiguration {
   // 일반 패키지의 AI 구현에 단계별 모델과 추론 강도를 전달한다.
@@ -65,7 +65,7 @@ public class AiConfiguration {
 
   public static OpenAiApi api(AiTransport transport, String key, String base) {
     return OpenAiApi.builder()
-        .apiKey(key.isBlank() ? "lab-not-configured" : key)
+        .apiKey(key.isBlank() ? "api-key-not-configured" : key)
         .baseUrl(base.replaceAll("/+$", ""))
         .completionsPath("/chat/completions")
         .embeddingsPath("/embeddings")

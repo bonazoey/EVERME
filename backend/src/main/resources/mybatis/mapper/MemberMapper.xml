@@ -4,7 +4,7 @@
 <mapper namespace="com.example.everme.dao.MemberDao">
 
     <insert id="insert" parameterType="com.example.everme.entity.Member">
-        INSERT INTO public.member (name, email, password, birth_date, nationality, phone, gender, is_active, created_at, information)
+        INSERT INTO member (name, email, password, birth_date, nationality, phone, gender, is_active, created_at, information)
         VALUES (#{name}, #{email}, #{password}, #{birthDate}, #{nationality}, #{phone},
                 #{gender}, #{isActive}, COALESCE(CAST(#{createdAt} AS timestamp), CURRENT_TIMESTAMP),
                 jsonb_build_object(
@@ -41,15 +41,15 @@
     <select id="selectRequestedMemoriesForUpdate" resultType="string">
         SELECT CASE WHEN jsonb_typeof(information-&gt;'keyMemories') = 'array'
                     THEN (information-&gt;'keyMemories')::text ELSE '[]' END
-        FROM public.member WHERE email = #{email} AND is_active = true FOR UPDATE
+        FROM member WHERE email = #{email} AND is_active = true FOR UPDATE
     </select>
     <select id="selectRequestedMemories" resultType="string">
         SELECT CASE WHEN jsonb_typeof(information-&gt;'keyMemories') = 'array'
                     THEN (information-&gt;'keyMemories')::text ELSE '[]' END
-        FROM public.member WHERE email = #{email} AND is_active = true
+        FROM member WHERE email = #{email} AND is_active = true
     </select>
     <update id="updateRequestedMemories">
-        UPDATE public.member
+        UPDATE member
         SET information = jsonb_set(
             COALESCE(information, '{}'::jsonb) - 'keyFacts' - 'recurringTopics',
             '{keyMemories}',
@@ -61,13 +61,13 @@
     <select id="selectMemoryBasicFacts" resultType="string">
         SELECT jsonb_build_object('name', name, 'birthDate', birth_date,
             'nationality', nationality, 'gender', gender)::text
-        FROM public.member WHERE email = #{email} AND is_active = true
+        FROM member WHERE email = #{email} AND is_active = true
     </select>
     <select id="selectRequestedMemorySources" resultType="map">
         SELECT m.id::text AS "sourceMessageId",
             COALESCE(NULLIF(m.metadata-&gt;'response'-&gt;&gt;'requestedMemory', ''), m.user_text) AS text,
             'L' || COALESCE(m.access_level, 4)::text AS level, m.created_at::text AS "createdAt"
-        FROM public.session_messages m JOIN public.sessions s ON s.session_id = m.session_id
+        FROM session_messages m JOIN sessions s ON s.session_id = m.session_id
         WHERE s.owner_email = #{email} AND s.conversation_type = 'owner' AND s.is_active = true
             AND m.metadata-&gt;&gt;'deleted_at' IS NULL
             AND COALESCE((m.metadata-&gt;&gt;'synthetic')::boolean, false) = false
@@ -76,7 +76,7 @@
         ORDER BY m.created_at, m.id
     </select>
     <update id="updateMemoryInformation">
-        UPDATE public.member
+        UPDATE member
         SET information = (COALESCE(information, '{}'::jsonb) - 'keyFacts' - 'recurringTopics')
             || jsonb_build_object('keyMemories', CAST(#{memories} AS jsonb), 'overview', #{overview},
                 'overviewLevel', #{overviewLevel}, 'updatedAt', CURRENT_TIMESTAMP,
@@ -86,10 +86,10 @@
     </update>
 
     <update id="updatePassword">
-        UPDATE public.member SET password = #{password} WHERE email = #{email} AND is_active = true
+        UPDATE member SET password = #{password} WHERE email = #{email} AND is_active = true
     </update>
     <update id="updateProfile">
-        UPDATE public.member SET name = #{name}, birth_date = #{birthDate}, nationality = #{nationality},
+        UPDATE member SET name = #{name}, birth_date = #{birthDate}, nationality = #{nationality},
                           phone = #{phone}, gender = #{gender},
             information = COALESCE(information, '{}'::jsonb)
                 || jsonb_build_object(
@@ -108,18 +108,18 @@
         WHERE email = #{email} AND is_active = true
     </update>
     <update id="updateProfileImage">
-        UPDATE public.member SET profile_image = #{image}, profile_image_content_type = #{contentType}
+        UPDATE member SET profile_image = #{image}, profile_image_content_type = #{contentType}
         WHERE email = #{email} AND is_active = true
     </update>
     <update id="updateTwoFactorEnabled">
-        UPDATE public.member SET two_factor_enabled = #{enabled}
+        UPDATE member SET two_factor_enabled = #{enabled}
         WHERE email = #{email} AND is_active = true
     </update>
     <update id="deactivate">
-        UPDATE public.member SET is_active = false WHERE email = #{email} AND is_active = true
+        UPDATE member SET is_active = false WHERE email = #{email} AND is_active = true
     </update>
     <update id="reactivate">
-        UPDATE public.member SET is_active = true WHERE email = #{email} AND is_active = false
+        UPDATE member SET is_active = true WHERE email = #{email} AND is_active = false
     </update>
     <select id="selectById" resultType="com.example.everme.entity.Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at
@@ -129,54 +129,44 @@
     </select>
     <select id="selectProfileImage" resultType="map">
         SELECT profile_image AS "image", profile_image_content_type AS "contentType"
-        FROM public.member WHERE email = #{email} AND is_active = true AND profile_image IS NOT NULL
+        FROM member WHERE email = #{email} AND is_active = true AND profile_image IS NOT NULL
     </select>
     <select id="hasProfileImage" resultType="boolean">
-        SELECT EXISTS(SELECT 1 FROM public.member
+        SELECT EXISTS(SELECT 1 FROM member
         WHERE email = #{email} AND is_active = true AND profile_image IS NOT NULL)
     </select>
     <select id="isTwoFactorEnabled" resultType="boolean">
-        SELECT two_factor_enabled FROM public.member WHERE email = #{email} AND is_active = true
+        SELECT two_factor_enabled FROM member WHERE email = #{email} AND is_active = true
     </select>
     <select id="selectForLogin" resultType="com.example.everme.entity.Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at
-        FROM public.member WHERE email = #{email}
+        FROM member WHERE email = #{email}
     </select>
 
    
 
     <select id="selectMemberByEmail" resultType="com.example.everme.entity.Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at
-        FROM public.member
+        FROM member
         WHERE email = #{email}
         and is_active  = true
     </select>
 
-
-
-<select id="selectAllMembers" resultType="map"><![CDATA[
-    SELECT email,name,profile_version,created_at FROM public.member WHERE is_active=true ORDER BY created_at DESC
-  ]]></select>
-
   <select id="selectMember" resultType="map"><![CDATA[
-    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND is_active=true
+    SELECT email,name,information::text,profile_version FROM member WHERE email=#{email} AND is_active=true
   ]]></select>
 
   <select id="selectMemberForUpdate" resultType="map"><![CDATA[
-    SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND is_active=true FOR UPDATE
+    SELECT email,name,information::text,profile_version FROM member WHERE email=#{email} AND is_active=true FOR UPDATE
   ]]></select>
 
-  <insert id="insertLabMember"><![CDATA[
-    INSERT INTO public.member(email,name,persona,is_active) VALUES(#{email},#{name},CAST(#{persona} AS jsonb),true)
-  ]]></insert>
-
   <update id="updateProfileVersion"><![CDATA[
-    UPDATE public.member SET profile_version=profile_version+1
+    UPDATE member SET profile_version=profile_version+1
     WHERE email=#{email} AND profile_version=#{profileVersion}
   ]]></update>
 
   <select id="selectNextSerialValue" resultType="long"><![CDATA[
-    SELECT nextval(pg_get_serial_sequence(#{schemaName} || '.' || #{tableName}, #{columnName}))
+    SELECT nextval(pg_get_serial_sequence(#{tableName}, #{columnName}))
   ]]></select>
 
 

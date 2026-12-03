@@ -1,8 +1,9 @@
 "use client";
 
-import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
-import { getMyAnalysisProfile, getMyProfileDomain, refreshMyAnalysis } from "@/app/apis/profileApi";
+import { getMyCloneDashboard, getMyDomainElementScores } from "@/app/apis/profileApi";
+import { useAnalysisRefresh } from "@/app/context/AnalysisRefresh";
 import Icon from "@/components/Icon";
 import Card from "@/components/Card";
 import Badge from "@/components/Badge";
@@ -69,7 +70,9 @@ function formatUpdatedTime(completedAt, currentMinute) {
 export default function CloneDashboard() {
     const { jwt, isInitialized, user } = useContext(AuthContext);
     const [profile, setProfile] = useState(null);
-    const [retryCount, setRetryCount] = useState(0);
+    const [localRetryCount, setRetryCount] = useState(0);
+    const { refreshing, refreshPercent, refreshVersion, refreshAnalysis } = useAnalysisRefresh();
+    const retryCount = `${localRetryCount}:${refreshVersion}`;
     const [selectedDomain, setSelectedDomain] = useState(null);
     const [elementResult, setElementResult] = useState(null);
     const [elementRetry, setElementRetry] = useState(0);
@@ -82,7 +85,7 @@ export default function CloneDashboard() {
     useEffect(() => {
         if (!jwt || !activeDomain) return;
         const controller = new AbortController();
-        getMyProfileDomain(jwt, activeDomain, controller.signal).then(({ data }) => {
+        getMyDomainElementScores(jwt, activeDomain, controller.signal).then(({ data }) => {
             if (controller.signal.aborted) return;
             if (data.domain !== activeDomain || !Array.isArray(data.elements) || data.elements.length !== 20
                 || data.elements.some((element) => !element.code || !element.label
@@ -95,42 +98,12 @@ export default function CloneDashboard() {
         });
         return () => controller.abort();
     }, [jwt, activeDomain, elementKey]);
-    const [refreshing, setRefreshing] = useState(false);
-    const [refreshNotice, setRefreshNotice] = useState(null);
-    const refreshRequestRef = useRef(false);
-    const currentJwtRef = useRef(jwt);
-    useEffect(() => { currentJwtRef.current = jwt; }, [jwt]);
-
-    async function refreshAnalysis() {
-        if (!jwt || refreshRequestRef.current) return;
-        refreshRequestRef.current = true;
-        setRefreshing(true);
-        setRefreshNotice(null);
-        try {
-            const { data } = await refreshMyAnalysis(jwt);
-            if (currentJwtRef.current !== jwt) return;
-            const failed = data.failedSessions > 0 || data.assessmentFailed;
-            setRefreshNotice({
-                jwt, error: failed, text: failed
-                    ? `${data.analyzedSessions}개 대화를 분석했어요. ${data.failedSessions > 0 ? `${data.failedSessions}개 대화 분석에 실패했어요. ` : ""}${data.assessmentFailed ? "대시보드 평가에 실패했어요. " : ""}다시 시도해 주세요.`
-                    : data.analyzedSessions > 0 ? `${data.analyzedSessions}개 대화 분석과 대시보드 업데이트를 마쳤어요.` : "미분석 대화가 없어요. 최신 평가를 확인했어요."
-            });
-            setRetryCount((count) => count + 1);
-        } catch (failure) {
-            if (currentJwtRef.current !== jwt) return;
-            setRefreshNotice({ jwt, error: true, text: failure.response?.data?.message ?? "분석 요청에 실패했어요. 다시 시도해 주세요." });
-        } finally {
-            refreshRequestRef.current = false;
-            setRefreshing(false);
-        }
-    }
-
     useEffect(() => {
         if (!isInitialized || !jwt) return; // context가 비거나, jwt가 없으면 리턴
         const controller = new AbortController(); // 진행 중 API 요청 취소하는 브라우저 객체 (페이지 떠나거나 JWT 바뀌면 이전 요청 취소)
         async function loadProfile() {
             try {
-                const { data } = await getMyAnalysisProfile(jwt, controller.signal);
+                const { data } = await getMyCloneDashboard(jwt, controller.signal);
                 const information = getInformation(data);
                 const statistics = data.statistics;
                 if (!Number.isSafeInteger(statistics?.userMessageCount) || statistics.userMessageCount < 0
@@ -183,28 +156,46 @@ export default function CloneDashboard() {
                         isReady ? formatUpdatedTime(assessment?.completedAt, currentMinute) : placeholder,
                     ],
                 ].map(([label, value]) => (
-                    <Card key={label}>
+                    <Card key={label} className="flex flex-col">
                         <div className="flex min-h-8 items-center justify-between gap-3 mb-4">
-                            <p className="text-[13px] text-muted m-0">{label}</p>
+                            <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px] text-muted m-0">
+                                <span>{label}</span>
+                            </p>
                             {label === "최근 업데이트" && (
                                 <button type="button" onClick={refreshAnalysis}
                                     disabled={!isInitialized || !jwt || refreshing}
-                                    aria-label={refreshing ? "미분석 대화 분석 중" : "미분석 대화 분석 및 대시보드 새로고침"}
+                                    aria-label={refreshing ? "분석 중" : "새로고침"}
                                     title="미분석 대화 분석 및 새로고침" aria-busy={refreshing}
                                     className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-green hover:bg-green-light focus-visible:outline-2 focus-visible:outline-green disabled:opacity-50 disabled:cursor-not-allowed">
-                                    <span className={refreshing ? "inline-flex motion-safe:animate-spin" : "inline-flex"}>
-                                        <Icon name="refresh-single" size={17} />
+                                    <span className="relative inline-flex size-8 items-center justify-center">
+                                        {refreshing && <svg viewBox="0 0 32 32" className="absolute inset-0 size-full -rotate-90"
+                                            role="progressbar" aria-label="대화 분석 진행률" aria-valuemin={0} aria-valuemax={100}
+                                            aria-valuenow={refreshPercent}>
+                                            <circle cx="16" cy="16" r="14" fill="none" strokeWidth="2.5" className="stroke-green-light" />
+                                            <circle cx="16" cy="16" r="14" fill="none" strokeWidth="2.5" pathLength="100"
+                                                strokeDasharray={`${refreshPercent} ${100 - refreshPercent}`} strokeLinecap="round"
+                                                className="stroke-green transition-[stroke-dasharray] duration-300 motion-reduce:transition-none" />
+                                        </svg>}
+                                        <span className={refreshing ? "inline-flex motion-safe:animate-spin" : "inline-flex"}>
+                                            <Icon name="refresh-single" size={17} />
+                                        </span>
                                     </span>
                                 </button>
                             )}
                         </div>
-                        <strong className="block text-[28px] leading-tight tabular-nums mb-3 [@media(max-width:_760px)]:text-[24px]">
-                            {value}
-                        </strong>
-                        {label === "최근 업데이트" && refreshing && <p role="status" className="text-[12px] text-muted mt-3 mb-0">미분석 대화를 분석하고 있어요…</p>}
-                        {label === "최근 업데이트" && refreshNotice?.jwt === jwt && (
-                            <p role={refreshNotice.error ? "alert" : "status"} className="text-[12px] text-muted mt-3 mb-0">{refreshNotice.text}</p>
-                        )}
+                        <div className="flex items-end justify-between gap-3 mb-3">
+                            {label === "최근 업데이트" && <span className="min-w-0 text-[11px] text-muted tabular-nums">
+                                {isReady && assessment?.completedAt && !Number.isNaN(new Date(assessment.completedAt).getTime())
+                                    ? new Intl.DateTimeFormat("ko-KR", {
+                                        timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
+                                        hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+                                    }).format(new Date(assessment.completedAt))
+                                    : isReady ? "평가 전" : placeholder}
+                            </span>}
+                            <strong className="ml-auto block shrink-0 text-right text-[28px] leading-tight tabular-nums [@media(max-width:_760px)]:text-[24px]">
+                                {value}
+                            </strong>
+                        </div>
                     </Card>
                 ))}
             </div>
@@ -219,7 +210,7 @@ export default function CloneDashboard() {
                         <div
                             className="relative size-40 shrink-0"
                             role="img"
-                            aria-label={completeness === null ? "정보 충분성 불러오는 중" : `정보 충분성 ${completeness}%`}
+                            aria-label={completeness === null ? "불러오는 중" : `${completeness}%`}
                         >
                             <svg
                                 viewBox="0 0 128 128"
@@ -254,7 +245,6 @@ export default function CloneDashboard() {
                                     {completeness ?? "—"}
                                     {completeness !== null && <span className="text-[17px]">%</span>}
                                 </strong>
-                                <span className="text-[11px] text-muted">정보 충분성</span>
                             </div>
                         </div>
                         <div className="min-w-0">
@@ -297,9 +287,6 @@ export default function CloneDashboard() {
                         <strong className="mb-2 block text-green">{activeKeyword?.label ?? "발견한 키워드가 없어요"}</strong>
                         {activeKeyword?.description ?? "대화를 나누며 나의 관심사와 성향을 알아가 봐요."}
                     </p>
-                    <p className="text-[12px] text-muted m-0">
-                        대화가 쌓이면 나의 모습도 함께 업데이트돼요.
-                    </p>
                 </Card>
 
                 <Card>
@@ -317,7 +304,7 @@ export default function CloneDashboard() {
                                 className="text-green underline cursor-pointer">다시 시도</button>
                         </div>
                     )}
-                    <div className="space-y-5">
+                    <div className="space-y-2">
                         {information.map(([label, value, domain], index) => (
                             <div key={label}>
                                 <button type="button" onClick={() => setSelectedDomain({ jwt, code: profileDomains[index][0] })}

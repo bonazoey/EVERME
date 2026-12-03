@@ -5,6 +5,7 @@ import com.example.everme.support.Catalog;
 import com.example.everme.support.Validation;
 import com.example.everme.support.AnswerEvidence;
 import com.example.everme.support.AnswerClaims;
+import com.example.everme.support.ViewerAnswerControl;
 
 import com.example.everme.ai.Ai;
 import com.example.everme.ai.CloneTools;
@@ -16,13 +17,15 @@ import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.EvidenceDao;
 import com.example.everme.entity.SessionMessages;
 import com.example.everme.exception.ApiException;
-import com.example.everme.prompt.Prompts;
+import com.example.everme.prompt.ViewerPrompts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
@@ -47,8 +50,9 @@ public class CloneConversationService {
   private final MemoryService memory;
   private final CloneTools cloneTools;
   private final EvidenceDao evidenceDao;
+  private final NeighborContextService neighborContext;
 
-  public CloneConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, ContextService contexts, MessageWriter messages, Ai ai, Catalog catalog, AiSchemas schemas, MemoryService memory, CloneTools cloneTools, EvidenceDao evidenceDao) {
+  public CloneConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, ContextService contexts, MessageWriter messages, Ai ai, Catalog catalog, AiSchemas schemas, MemoryService memory, CloneTools cloneTools, EvidenceDao evidenceDao, NeighborContextService neighborContext) {
     this.sessionDao = sessionDao;
     this.messageDao = messageDao;
     this.records = records;
@@ -62,25 +66,26 @@ public class CloneConversationService {
     this.memory = memory;
     this.cloneTools = cloneTools;
     this.evidenceDao = evidenceDao;
+    this.neighborContext = neighborContext;
   }
 
   private static final Logger log = LoggerFactory.getLogger(CloneConversationService.class);
 
   // 현재 문맥과 검색 도구를 이용해 정보이용자 접근 등급 안에서 대변인 답변을 생성하고 원문을 보존한다.
   public Map<String, Object> answer(String ownerEmail, String viewerEmail, SessionMessages message, int maxAccessLevel) {
-    return answer(ownerEmail, viewerEmail == null ? ownerEmail : viewerEmail, message.getSessionId(), message.getUserText(), maxAccessLevel);
+    return answer(ownerEmail, viewerEmail, message, maxAccessLevel, ViewerAnswerControl.none());
   }
 
-  // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
-  public Map<String, Object> start(String owner, Long batch) {
-    return start(owner, owner, batch);
+  // 스트림 질문: control로 진행 단계를 알리고, 저장 전에 중지되면 CancellationException을 던진다(아무것도 저장하지 않음).
+  public Map<String, Object> answer(String ownerEmail, String viewerEmail, SessionMessages message, int maxAccessLevel, ViewerAnswerControl control) {
+    return answer(ownerEmail, viewerEmail == null ? ownerEmail : viewerEmail, message.getSessionId(), message.getUserText(), maxAccessLevel, control);
   }
 
   // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
   public Map<String, Object> start(String owner, String actor, Long batch) {
     records.requireMember(owner);
     records.requireMember(actor);
-    if (batch != null) records.requireBatch(owner, batch);
+    if (batch != null) records.requireOwnerSession(owner, batch);
     Long session = records.nextId("sessions", "session_id");
     Map<String, Object> details = JsonUtils.object();
     details.put("version", 0);
@@ -98,11 +103,28 @@ public class CloneConversationService {
     return history(owner, owner);
   }
 
-  // 선택한 소유자·정보이용자의 현재 대화 이력을 조회한다.
+  // 선택한 소유자·정보이용자의 현재(최신) 대화 이력을 조회한다. 방금 만든 빈 대화처럼 등급 판단이 필요 없는 경우에 쓴다.
   public Map<String, Object> history(String owner, String actor) {
+    return history(owner, actor, ConversationAccessService.OWNER_LEVEL);
+  }
+
+  // 선택한 소유자·정보이용자의 현재(최신) 대화 이력을 지금 접근 등급 기준으로 조회한다.
+  public Map<String, Object> history(String owner, String actor, int maxAccessLevel) {
     records.requireMember(owner);
     records.requireMember(actor);
-    Map<String, Object> selected = sessionDao.selectCurrentViewerSession(owner, actor);
+    return history(owner, actor, sessionDao.selectCurrentViewerSession(owner, actor), maxAccessLevel);
+  }
+
+  // 지정한 대변인 대화의 이력을 지금 접근 등급 기준으로 조회한다. 본인의 대화가 아니면 빈 결과다.
+  public Map<String, Object> history(String owner, String actor, Long sessionId, int maxAccessLevel) {
+    records.requireMember(owner);
+    records.requireMember(actor);
+    return history(owner, actor, sessionDao.selectViewerSession(sessionId, owner, actor), maxAccessLevel);
+  }
+
+  // 대화 이력을 조립한다. 답변 당시 등급이 지금 등급보다 높았던 답변은 내용을 가리고(hidden),
+  // 그런 답변이 있는 대화는 이어서 질문할 수 없게(continuable=false) 한다. 이어서 물으면 가린 답변이 대화 문맥으로 다시 쓰이기 때문이다.
+  private Map<String, Object> history(String owner, String actor, Map<String, Object> selected, int maxAccessLevel) {
     Map<String, Object> result = JsonUtils.object();
     if (selected == null) return result;
     Long session = (Long) selected.get("session_id");
@@ -111,15 +133,53 @@ public class CloneConversationService {
     result.put("viewerEmail", actor.toString());
     result.put("version", JsonUtils.longValue(details.get("version")));
     result.put("batchId", details.get("batchId"));
+    boolean continuable = true;
     List<Object> messages = JsonUtils.childList(result, "messages");
     for (Map<String, Object> turn : messageDao.selectAllViewerMessages(owner, actor, session)) {
       Map<String, Object> metadata = JsonUtils.parseMap(json, turn.get("metadata"));
       Map<String, Object> message = JsonUtils.object();
       message.put("messageId", String.valueOf(turn.get("id")));
       message.put("question", JsonUtils.text(metadata.get("user_text")));
-      message.put("response", withoutSourceContent(metadata.get("response")));
+      Object response = metadata.get("response");
+      if (answerVisible(response, maxAccessLevel)) {
+        message.put("response", withoutSourceContent(response));
+      } else {
+        continuable = false;
+        Map<String, Object> hidden = JsonUtils.object();
+        hidden.put("hidden", true);
+        message.put("response", hidden);
+      }
       messages.add(message);
     }
+    result.put("continuable", continuable);
+    return result;
+  }
+
+  // 저장된 답변이 지금 등급으로 볼 수 있는지 확인한다. 답변 당시 등급(accessLevel)이 없으면 L4만 볼 수 있다.
+  private static boolean answerVisible(Object response, int maxAccessLevel) {
+    if (maxAccessLevel >= ConversationAccessService.OWNER_LEVEL) return true;
+    Object level = JsonUtils.path(response, "accessLevel");
+    return level instanceof Number number && number.intValue() <= maxAccessLevel;
+  }
+
+  // 정보이용자의 대변인 대화 목록을 마지막 질문 순으로 조회한다. 권한이 철회된 클론과의 대화와 빈 대화는 뺀다.
+  // 대화 제목은 따로 저장하지 않아 첫 질문 앞부분을 쓴다.
+  public Map<String, Object> conversations(String viewer) {
+    records.requireMember(viewer);
+    List<Object> items = JsonUtils.array();
+    for (Map<String, Object> row : sessionDao.selectAllViewerSessions(viewer)) {
+      Map<String, Object> item = JsonUtils.object();
+      String question = JsonUtils.text(row.get("first_question")).strip();
+      item.put("id", String.valueOf(row.get("session_id")));
+      item.put("ownerEmail", row.get("owner_email"));
+      item.put("ownerName", row.get("owner_name"));
+      item.put("title", question.length() > 30 ? question.substring(0, 30) : question);
+      item.put("messageCount", ((Number) row.get("message_count")).intValue());
+      item.put("lastMessageAt", row.get("last_message_at"));
+      items.add(item);
+    }
+    Map<String, Object> result = JsonUtils.object();
+    result.put("items", items);
     return result;
   }
 
@@ -144,11 +204,11 @@ public class CloneConversationService {
   // FR-069: 저장된 답변의 출처를 현재 접근 등급으로 다시 확인한다. 소유자 기록은 원문 전체 문장·날짜와 함께 돌려주고,
   // 등급 밖이거나 확인할 수 없는 기록은 내용 없이 hidden=true로 가린다. 정보이용자 본인 대화 출처는 저장된 내용을 그대로 쓴다.
   public Map<String, Object> evidence(String owner, String viewer, Long sessionId, Long messageId, int maxAccessLevel) {
-    Map<String, Object> turn = messageDao.selectAllViewerMessages(owner, viewer, sessionId).stream()
-        .filter(row -> row.get("id") instanceof Number id && id.longValue() == messageId)
-        .findFirst()
-        .orElseThrow(() -> new ApiException(404, "답변을 찾을 수 없습니다."));
-    Map<String, Object> response = JsonUtils.map(JsonUtils.parseMap(json, turn.get("metadata")).get("response"));
+    Map<String, Object> response = storedResponse(owner, viewer, sessionId, messageId);
+    // 대화 이력에서 가린 답변(답변 당시 등급이 지금보다 높음)은 근거도 보여주지 않는다.
+    if (!answerVisible(response, maxAccessLevel)) {
+      throw new ApiException(403, "현재 접근 범위로는 볼 수 없는 답변이에요.");
+    }
     List<Object> sources = JsonUtils.array();
     for (Object stored : JsonUtils.list(JsonUtils.path(response, "provenance", "sources"))) {
       sources.add(sourceRecord(owner, JsonUtils.map(stored), maxAccessLevel));
@@ -158,6 +218,28 @@ public class CloneConversationService {
     result.put("accessLevel", maxAccessLevel);
     result.put("sources", sources);
     return result;
+  }
+
+  // FR-059: 저장된 답변을 음성으로 읽을 문장을 만든다. 지금 등급으로 가린 답변은 읽지 않는다.
+  // 문장 규칙(추론 앞 "제 추측으로는", 불확실 안내)은 AnswerClaims.speech가 정한다.
+  public String speech(String owner, String viewer, Long sessionId, Long messageId, int maxAccessLevel) {
+    Map<String, Object> response = storedResponse(owner, viewer, sessionId, messageId);
+    if (!answerVisible(response, maxAccessLevel)) {
+      throw new ApiException(403, "현재 접근 범위로는 들을 수 없는 답변이에요.");
+    }
+    String speech = AnswerClaims.speech(response);
+    if (speech.isBlank()) throw new ApiException(404, "읽을 답변이 없어요.");
+    return speech;
+  }
+
+  // 이용자 본인 대화방에 저장된 답변 한 건을 찾는다. 다른 대화방의 답변 ID면 404다.
+  private Map<String, Object> storedResponse(String owner, String viewer, Long sessionId, Long messageId) {
+    for (Map<String, Object> row : messageDao.selectAllViewerMessages(owner, viewer, sessionId)) {
+      if (row.get("id") instanceof Number id && id.longValue() == messageId) {
+        return JsonUtils.map(JsonUtils.parseMap(json, row.get("metadata")).get("response"));
+      }
+    }
+    throw new ApiException(404, "답변을 찾을 수 없습니다.");
   }
 
   // 출처 한 건을 경로별로 다시 확인해 화면에 보낼 형태로 만든다.
@@ -181,7 +263,7 @@ public class CloneConversationService {
         return source;
       }
       case "PROFILE" -> {
-        if (!CloneTools.profileVisible(id, maxAccessLevel)) {
+        if (!CloneTools.isProfileElementVisible(id, maxAccessLevel)) {
           source.put("hidden", true);
           return source;
         }
@@ -193,6 +275,18 @@ public class CloneConversationService {
     Map<String, Object> copy = JsonUtils.copy(stored);
     copy.putAll(source);
     return copy;
+  }
+
+  // 앞뒤 문맥 원문의 근거 상세. 검색 점수가 아니라 문맥으로 붙은 원문이라 similarity를 넣지 않고 기준 원문(contextOf)을 남긴다.
+  private static Map<String, Object> neighborDetail(Map<String, Object> neighbor, String anchorId) {
+    Map<String, Object> detail = JsonUtils.object();
+    detail.put("content", JsonUtils.text(neighbor.get("content")));
+    detail.put("sessionId", JsonUtils.text(neighbor.get("sessionId")));
+    detail.put("messageId", JsonUtils.text(neighbor.get("id")));
+    detail.put("scope", "OWNER_FACT");
+    detail.put("position", JsonUtils.text(neighbor.get("position")));
+    detail.put("contextOf", anchorId);
+    return detail;
   }
 
   // SESSION_RAG는 원문 ID, MEMORY는 'memory:' 접두사 뒤의 장기기억 ID로 소유자 기록을 조회한다.
@@ -216,34 +310,49 @@ public class CloneConversationService {
     }
   }
 
-  // 소유자 본인이 자기 클론에 묻는 경우로, 모든 등급(L4)의 자료를 사용한다.
-  public Map<String, Object> answer(String user, Long sessionId, String question) {
-    return answer(user, user, sessionId, question, ConversationAccessService.OWNER_LEVEL);
-  }
-
   // 현재 문맥과 검색 도구를 이용해 대변인 답변을 생성하고 원문을 보존한다.
   // maxAccessLevel(1~4)보다 높은 등급이나 등급 미분류 자료는 검색·프로필 조회 단계에서 제외하고, 답변 규칙에도 전달한다.
   public Map<String, Object> answer(String user, String actor, Long sessionId, String question, int maxAccessLevel) {
+    return answer(user, actor, sessionId, question, maxAccessLevel, ViewerAnswerControl.none());
+  }
+
+  // control이 알리는 진행 단계: searching(답변 전 검색) → thinking(AI 판단) → viewer_history·memory·profile(도구 검색) → checking(검증·저장).
+  // 중지 여부는 AI 호출·도구 실행 사이와 저장 직전에 확인한다. 저장을 시작한 뒤에는 중지되지 않는다.
+  public Map<String, Object> answer(String user, String actor, Long sessionId, String question, int maxAccessLevel, ViewerAnswerControl control) {
     Instant receivedAt = Instant.now();
     Validation.text(question, 4000, "질문");
     if (maxAccessLevel < 1 || maxAccessLevel > ConversationAccessService.OWNER_LEVEL) {
       throw ApiException.invalid("접근 등급이 올바르지 않습니다.");
     }
     Map<String, Object> row = records.requireMember(user);
-    Map<String, Object> context = history(user, actor);
+    // 최신 대화뿐 아니라 본인의 이전 대화에도 이어서 질문할 수 있다.
+    Map<String, Object> context = history(user, actor, sessionId, maxAccessLevel);
     if (!sessionId.toString().equals(JsonUtils.text(context.get("sessionId"))))
-      throw ApiException.conflict("대화가 변경되었습니다. 현재 대화를 다시 불러오세요.");
+      throw new ApiException(404, "대화를 찾을 수 없습니다.");
+    if (!JsonUtils.bool(context.get("continuable")))
+      throw ApiException.conflict("접근 범위가 바뀌어 이 대화는 이어갈 수 없어요. 새 대화를 시작해 주세요.");
     long version = JsonUtils.longValue(context.get("version"));
     List<Object> input = JsonUtils.array();
     List<Object> sources = JsonUtils.array();
     HashSet<String> allowed = new HashSet<String>();
+    // 답변 전 검색으로 제공한 최근 원문 id. 기억 검색 도구가 같은 원문을 다시 싣지 않도록 넘긴다.
+    HashSet<String> sessionSourceIds = new HashSet<String>();
     AnswerEvidence evidence = new AnswerEvidence();
     evidence.checked("SESSION_RAG");
-    for (Document document : memory.context(user, null, question, maxAccessLevel)) {
+    control.status("searching");
+    List<Document> sessionDocuments = memory.context(user, null, question, maxAccessLevel);
+    List<String> anchorIds = new ArrayList<String>();
+    for (Document document : sessionDocuments) {
+      anchorIds.add(document.getId());
+      sessionSourceIds.add(document.getId());
+    }
+    // 검색된 원문마다 같은 대화방의 바로 앞뒤 원문을 함께 준다. 검색된 원문끼리 겹치면 다시 싣지 않는다.
+    Map<String, List<Map<String, Object>>> neighbors =
+        neighborContext.neighbors(user, anchorIds, maxAccessLevel, sessionSourceIds);
+    for (Document document : sessionDocuments) {
       Map<String, Object> source = JsonUtils.object();
       source.put("id", document.getId());
       source.put("userText", String.valueOf(document.getMetadata().get("user_text")));
-      sources.add(source);
       allowed.add(document.getId());
       Map<String, Object> detail = JsonUtils.object();
       detail.put("content", String.valueOf(document.getMetadata().get("user_text")));
@@ -252,6 +361,22 @@ public class CloneConversationService {
       detail.put("scope", "OWNER_FACT");
       if (document.getScore() != null) detail.put("similarity", document.getScore());
       evidence.add("SESSION_RAG", document.getId(), detail);
+      List<Map<String, Object>> neighborList = neighbors.get(document.getId());
+      if (neighborList != null) {
+        List<Object> contextSources = JsonUtils.array();
+        for (Map<String, Object> neighbor : neighborList) {
+          String neighborId = JsonUtils.text(neighbor.get("id"));
+          Map<String, Object> contextSource = JsonUtils.object();
+          contextSource.put("id", neighborId);
+          contextSource.put("position", neighbor.get("position"));
+          contextSource.put("userText", neighbor.get("content"));
+          contextSources.add(contextSource);
+          allowed.add(neighborId);
+          evidence.add("SESSION_RAG", neighborId, neighborDetail(neighbor, document.getId()));
+        }
+        source.put("context", contextSources);
+      }
+      sources.add(source);
     }
     Map<String, Object> request = JsonUtils.object();
     request.put("cloneName", row.get("name").toString());
@@ -273,23 +398,28 @@ public class CloneConversationService {
     input.add(Map.of("role", "user", "content", JsonUtils.write(json, request)));
     List<Object> trace = JsonUtils.array();
     HashSet<String> memoryIds = new HashSet<String>();
+    // 기억 검색 도구가 최근 원문에서 찾은 id. 장기 기억이 아니므로 근거 경로는 SESSION_RAG로 표시한다.
+    HashSet<String> toolSessionIds = new HashSet<String>();
     HashSet<String> profileIds = new HashSet<String>();
     boolean memoryUsed = false, profileUsed = false, viewerUsed = false;
     long inTokens = 0, outTokens = 0, start = System.nanoTime();
     Map<String, Object> finalAnswer = null;
     for (int step = 0; step < 6; step++) {
+      requireNotCancelled(control);
+      control.status("thinking");
       LinkedHashMap<String, ToolCallback> callbacks = new LinkedHashMap<String, ToolCallback>();
       if (!viewerUsed)
         callbacks.put("searchViewerHistory", cloneTools.viewerHistory(user, actor, sessionId));
       if (!memoryUsed) {
-        callbacks.put("searchLongTermMemory", cloneTools.memory(user, maxAccessLevel));
+        callbacks.put("searchLongTermMemory", cloneTools.memory(user, maxAccessLevel, sessionSourceIds));
       } else if (!profileUsed) {
-        callbacks.put("getAnalysisProfile", cloneTools.profile(user, maxAccessLevel));
+        callbacks.put("getAnalysisProfile", cloneTools.createProfileElementScoresTool(user, maxAccessLevel));
       }
       List<Map<String, Object>> tools =
           callbacks.values().stream().map(cloneTools::descriptor).toList();
       Map<String, Object> response =
-          ai.respond(Prompts.CLONE_ANSWER, input, schemas.answer(), tools);
+          ai.respond(ViewerPrompts.CLONE_ANSWER, input, schemas.answer(), tools);
+      requireNotCancelled(control);
       if (!"completed".equals(JsonUtils.text(response.get("status")))) {
         throw ApiException.invalid("도구 응답이 완료되지 않았습니다.");
       }
@@ -305,7 +435,7 @@ public class CloneConversationService {
       if (!called) {
         Map<String, Object> candidate = OpenAiClient.output(json, response);
         if ("INSUFFICIENT".equals(JsonUtils.text(candidate.get("stage"))) && !memoryUsed) {
-          input.add(Map.of("role", "user", "content", Prompts.REQUIRE_MEMORY_TOOL));
+          input.add(Map.of("role", "user", "content", ViewerPrompts.REQUIRE_MEMORY_TOOL));
           continue;
         }
         finalAnswer = candidate;
@@ -334,6 +464,9 @@ public class CloneConversationService {
               || ("getAnalysisProfile".equals(tool) && (!memoryUsed || profileUsed))) {
             throw ApiException.invalid("이미 실행했거나 순서가 잘못된 도구입니다.");
           }
+          control.status(
+              "searchViewerHistory".equals(tool) ? "viewer_history"
+                  : "searchLongTermMemory".equals(tool) ? "memory" : "profile");
           Object data;
           try {
             data = json.readValue(callback.call(JsonUtils.write(json, args)), Object.class);
@@ -355,8 +488,21 @@ public class CloneConversationService {
             for (Object item : JsonUtils.list(data)) {
               String id = JsonUtils.text(JsonUtils.path(item, "id"));
               allowed.add(id);
-              memoryIds.add(id);
-              evidence.add("MEMORY", id, item);
+              // 최근 원문은 답변 전 검색과 같은 경로(기록된 대화)로, 장기 기억만 MEMORY로 표시한다.
+              if ("SESSION_RAG".equals(JsonUtils.text(JsonUtils.path(item, "route")))) {
+                toolSessionIds.add(id);
+                evidence.add("SESSION_RAG", id, item);
+                // 도구가 붙인 앞뒤 원문도 같은 경로의 인용 가능한 근거로 등록한다.
+                for (Object neighbor : JsonUtils.list(JsonUtils.path(item, "context"))) {
+                  String neighborId = JsonUtils.text(JsonUtils.path(neighbor, "id"));
+                  allowed.add(neighborId);
+                  toolSessionIds.add(neighborId);
+                  evidence.add("SESSION_RAG", neighborId, neighborDetail(JsonUtils.map(neighbor), id));
+                }
+              } else {
+                memoryIds.add(id);
+                evidence.add("MEMORY", id, item);
+              }
             }
             memoryUsed = true;
           } else {
@@ -388,6 +534,8 @@ public class CloneConversationService {
     if (finalAnswer == null) {
       throw ApiException.invalid("도구 호출 한도를 초과했습니다.");
     }
+    requireNotCancelled(control);
+    control.status("checking");
     // 문장별 사실·추론과 불확실성을 검증하고 answer·evidenceIds·inferred를 계산한 뒤 기존 단계 검증을 적용한다.
     finalAnswer = AnswerClaims.normalize(finalAnswer, evidence);
     String stage = JsonUtils.text(finalAnswer.get("stage"));
@@ -406,13 +554,15 @@ public class CloneConversationService {
         throw ApiException.invalid("답변이 제공되지 않은 근거를 참조했습니다.");
       }
     }
-    boolean citesMemory = false, citesProfile = false;
+    boolean citesMemory = false, citesToolSession = false, citesProfile = false;
     for (Object id : evidenceIds) {
       citesMemory |= memoryIds.contains(JsonUtils.text(id));
+      citesToolSession |= toolSessionIds.contains(JsonUtils.text(id));
       citesProfile |= profileIds.contains(JsonUtils.text(id));
     }
+    // MEMORY 단계는 기억 검색 도구로 찾은 자료(장기 기억 또는 도구가 찾은 최근 원문)를 인용해야 한다.
     if (("CONTEXT".equals(stage) && (citesMemory || citesProfile))
-        || ("MEMORY".equals(stage) && (!citesMemory || citesProfile))
+        || ("MEMORY".equals(stage) && ((!citesMemory && !citesToolSession) || citesProfile))
         || ("PROFILE".equals(stage) && !citesProfile)) {
       throw ApiException.invalid("답변 단계와 실제 인용 근거가 일치하지 않습니다.");
     }
@@ -436,20 +586,21 @@ public class CloneConversationService {
       prepared = ai.embed(List.of(MessageWriter.content(question, answerText))).getFirst();
     } catch (ApiException failure) {
       log.warn(
-          "lab_viewer_embedding_deferred sessionId={} status={}", sessionId, failure.getMessage());
+          "viewer_embedding_deferred sessionId={} status={}", sessionId, failure.getMessage());
     }
     float[] vector = prepared;
     // 화면이 출처 원문(FR-069)을 다시 조회할 수 있도록 저장 전에 답변 ID를 정해 응답에 싣는다.
     Long messageId = records.nextId("session_messages", "id");
     result.put("messageId", messageId.toString());
+    // 여기서부터는 중지 요청을 받지 않는다. 이미 중지됐으면 질문·답변을 저장하지 않고 끝낸다.
+    if (!control.beginSave()) throw new CancellationException("답변 생성을 중지했습니다.");
     tx.executeWithoutResult(
         transaction -> {
           records.lockMember(user);
-          Map<String, Object> now = history(user, actor);
-          if (!sessionId.toString().equals(JsonUtils.text(now.get("sessionId")))
-              || JsonUtils.longValue(now.get("version")) != version)
+          Map<String, Object> selected = sessionDao.selectViewerSession(sessionId, user, actor);
+          if (selected == null
+              || JsonUtils.longValue(JsonUtils.parseMap(json, selected.get("analysis")).get("version")) != version)
             throw ApiException.conflict("대화가 변경되었습니다. 다시 질문해 주세요.");
-          Map<String, Object> selected = sessionDao.selectCurrentViewerSession(user, actor);
           Map<String, Object> next = JsonUtils.parseMap(json, selected.get("analysis"));
           next.put("version", version + 1);
           messages.turn(
@@ -471,5 +622,10 @@ public class CloneConversationService {
         });
     contexts.recorded(sessionId);
     return result;
+  }
+
+  // 스트림 질문이 중지됐으면 남은 AI 호출·도구 실행을 하지 않고 끝낸다.
+  private static void requireNotCancelled(ViewerAnswerControl control) {
+    if (control.isCancelled()) throw new CancellationException("답변 생성을 중지했습니다.");
   }
 }

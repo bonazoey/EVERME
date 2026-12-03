@@ -60,7 +60,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 
 @RestController
-@RequestMapping(value = "/member", produces = "application/json")
+@RequestMapping(value = "/api/member", produces = "application/json")
 @Slf4j
 public class MemberController {
 
@@ -412,7 +412,7 @@ public class MemberController {
         profile.put("nationality", member.getNationality());
         profile.put("phone", member.getPhone());
         profile.put("gender", member.getGender());
-        profile.put("profileImageUrl", memberService.hasProfileImage(email) ? "/member/image" : "");
+        profile.put("profileImageUrl", memberService.hasProfileImage(email) ? "/api/member/image" : "");
         return ResponseEntity.ok(profile);
     }
 
@@ -439,7 +439,7 @@ public class MemberController {
             @Valid @ModelAttribute FileUploadRequest request) {
         String email = apiMemberContext.email(authorization);
         memberService.saveProfileImage(email, request.getFile());
-        return ResponseEntity.ok(Map.of("profileImageUrl", "/member/image"));
+        return ResponseEntity.ok(Map.of("profileImageUrl", "/api/member/image"));
     }
 
     @GetMapping(value = "/image", produces = {"image/png", "image/jpeg"})

@@ -1,0 +1,904 @@
+// EVERME 일반 백엔드 이관 DBML — 2026-11-30
+// Java·MyBatis가 사용하는 DB 구조를 정리한다. 과거 실험 자료는 legacy에 보관한다.
+// 2026-11-30: everme.sql 생성 후 everme 컨테이너의 localhost:5432/everme DB에 24개 테이블 적용·검증.
+// 추가 테이블의 대응 Java·API 구현은 별도 작업이다.
+// 실행 코드는 public 스키마를 사용한다. 보관된 실험 코드와 매퍼는 실행 대상이 아니다.
+// 기존 everme.dbdiagram은 이전 설계의 배치 설정이며 이 DBML의 테이블 목록과 다를 수 있다.
+Project EvermeBackend {
+  database_type: 'PostgreSQL'
+  Note: '''
+    범위: 일반 백엔드로 이관한 대화·분석·RAG와 초대·접근 권한·그룹·소셜 계정 연결 설계.
+    24개 테이블은 backend/design/everme.sql로 생성하고 로컬 everme DB에 적용했다. 추가 기능의 Java·API 구현은 별도다.
+    SQL은 DBML 변환 결과에 vector 확장·memory_key 생성 컬럼·HNSW·부분 UNIQUE 인덱스를 보완한 최초 생성용이다.
+    runs는 테스트 전용 자동 실행 테이블이며 코드 보존을 위해 포함한다. RunService·Pipeline은 migration-test 프로필에서만 활성화한다.
+    member.infomation은 사용자 기본정보·핵심정보·핵심기억·반복적으로 언급한 내용을 보존하는 메모리 캐시다. 갱신·조회 로직은 후속 구현한다.
+    24개 테이블: 기존 대화·분석 14개와 접근·소셜 5개, 클론 평가용 3개, everme_settings 1개, conversation_starters 1개.
+    sessions는 대화방, session_messages는 질문·답변 한 쌍의 영구 원문·벡터 저장소다.
+    context는 JDBC ChatMemory의 최근 20쌍을 활성 상태로 조회하며 오래된 메시지는 논리 삭제한다. 임베딩은 없다.
+    context_summaries는 대화방별 최근 5개 요약만 보존한다. 요약 생성은 최근 원문 창을 비우지 않는다.
+    화면 이력은 session_messages 전체를 읽는다. context 정리·요약 삭제로 영구 원문을 삭제하지 않는다.
+    최근 RAG는 owner의 전체 주제를 통합한 최신 100쌍을 먼저 선정하고 그 안에서 유사도 검색한다.
+    최근 검색으로 부족하면 owner의 vector_store를 검색한다. 추론 질문에는 profile_*를 보완적으로 활용한다.
+    viewer 대화·요약·AI의 추측은 owner 사실·장기 기억·성향 분석 근거로 사용하지 않는다.
+    member의 PK는 이메일이다. 그 외 테이블의 PK는 테이블별 bigint 시퀀스다. profile_*의 사용자별 한 행·140개 점수·가중치와 profile_version은 유지한다.
+    VectorStore의 bigint 문서 ID 발급·매핑, metadata 필터, HNSW 부분 인덱스와 JDBC dialect를 Java·SQL에 반영한다.
+    문맥 전환·행 수 제한·범위 검증은 서버 책임이며 DBML의 CHECK만으로 실행되지 않는다.
+  '''
+}
+
+Enum public.conversation_type {
+  owner [note: '사용자가 자기 클론을 만들기 위해 나누는 대화']
+  viewer [note: '정보이용자가 선택한 클론에게 질문하는 대화']
+}
+
+Enum public.message_status {
+  pending [note: '아직 분석하지 않은 원문']
+  analyzed [note: '분석 초안 보존 완료. 프로필·장기 기억 반영 전']
+  saved [note: '처리 결과 저장 완료. owner는 프로필 반영, viewer는 이용자 문맥 처리이며 소유자 프로필을 갱신하지 않음']
+  archived [note: 'owner 장기 기억 복사 완료 또는 viewer 문맥 처리 완료. 영구 원문은 유지하며 최근 100쌍은 sequence_no로 별도 선정']
+}
+
+Enum public.run_status {
+  running [note: '생성·분석·저장을 진행 중']
+  stopping [note: '새 작업은 시작하지 않고 이미 시작한 작업을 정리 중']
+  paused [note: '현재 작업 정리 후 일시 중단. 같은 실행에서 재개 가능']
+  failed [note: '오류로 중단. 체크포인트부터 재개하거나 취소 가능']
+  completed [note: '목표 대화의 생성·분석·저장과 결과 보존을 완료']
+  cancelled [note: '현재 작업 정리 후 실행 종료. 이미 반영한 프로필·기억을 되돌리지는 않음']
+}
+
+// JSON metadata.kind에서 허용하는 분류. 실제 독립 enum 컬럼은 없고 SQL CHECK로 검사한다.
+Enum public.memory_kind {
+  FACT [note: '직업·거주지 등 확인된 속성이나 사실']
+  EXPERIENCE [note: '특정 시점의 사건·경험']
+  PREFERENCE [note: '조건이 없는 대상·활동의 선호·기피']
+  CONDITIONAL_PREFERENCE [note: '상황·상대 등 조건이 명시된 선호']
+  VALUE [note: '중요하게 여기는 원칙·가치']
+  HABIT [note: '실제로 반복하는 행동. 계획·희망과 구분']
+  GOAL [note: '앞으로의 목표·의도·계획. 실현된 사실과 구분']
+  RELATIONSHIP [note: '특정 인물과의 관계 정보']
+}
+
+Table public.member {
+  email varchar(254) [pk, not null]
+  profile_image bytea [note: '최대 2MB의 PNG 또는 JPEG 이미지']
+  profile_image_content_type varchar(20) [note: 'image/png 또는 image/jpeg']
+  two_factor_enabled boolean [not null, default: false]
+  password text
+  birth_date date
+  nationality text
+  phone text
+  gender text
+  is_active boolean [not null, default: true]
+  name text [not null, note: '표시 이름']
+  infomation jsonb [note: '사용자 overview 메모리 캐시: 기본정보·핵심정보·핵심기억·반복 언급 내용과 출처·조건·시점·갱신 시각. 근거가 충분하면 이 캐시에서 확인하고 부족한 내용만 RAG로 보완. 미생성 시 NULL']
+  profile_version bigint [not null, default: 0, note: '소유자 프로필 반영 시 증가. 낙관적 충돌 검사와 사용자 행 잠금을 함께 사용']
+  created_at timestamp [not null, default: `now()`]
+
+  Note: '''
+    infomation은 원문을 대체하지 않는 재구성 가능한 사용자 메모리다. 합성 인물 정답을 이 컬럼으로 옮기지 않는다.
+    항목별 출처·조건·시점을 보존하고 수정·삭제·반대 근거 발생 시 갱신 또는 무효화한다. 항목 수·길이에 상한을 둔다.
+    정보이용자에게 제공할 때는 현재 접근 권한을 검사한다. 메모리 캐시 갱신·RAG 보완은 후속 Java 구현 대상이다.
+    profile_version을 유지한다. viewer 대화 처리로 다른 사람의 프로필 버전을 올리지 않는다.
+    자동 실행 이력과 체크포인트는 runs에 저장한다. 사용자 행에는 run_state를 두지 않는다.
+    viewer_context는 제거한다. 정보이용자 채팅은 sessions/session_messages/context/context_summaries를 사용하며 vector_store에는 저장하지 않는다.
+    사용자 프로필 7개 영역의 행은 소유자 분석이 필요한 사용자에게 생성한다.
+  '''
+}
+
+// 추가 설계: 회원이 자신과 대화하는 AI의 목소리·응대 스타일을 선택한다.
+Table public.auth_sessions {
+  id uuid [pk]
+  member_email varchar(254) [not null, ref: > public.member.email]
+  device_id uuid [note: '브라우저 쿠키 식별자. 회원·브라우저별 종료되지 않은 세션은 최대 1개. 기존 세션은 NULL 허용']
+  user_agent varchar(500) [not null, default: '']
+  ip_address varchar(45) [not null, default: '']
+  created_at timestamptz [not null, default: `now()`]
+  expires_at timestamptz [not null]
+  revoked_at timestamptz
+}
+
+Table public.everme_settings {
+  id bigint [pk, increment]
+  member_email varchar(254) [not null, unique, ref: > public.member.email]
+  voice_code varchar(80) [not null, default: 'male-calm', note: '화면의 목소리 선택 코드. TTS 제공자의 실제 음성 ID는 서버에서 매핑']
+  updated_at timestamptz [not null, default: `now()`]
+
+  checks {
+    `voice_code IN ('male-calm','male-warm','male-bright','male-clear','female-calm','female-warm','female-bright')` [name: 'everme_settings_voice_code']
+  }
+  Note: '''
+    회원당 설정 한 행을 유지한다. 기본값은 현재 계정 설정 화면의 초기 선택과 맞춘 설계 기본값이다.
+    회원가입 시 초기 행을 생성하거나 최초 설정 저장 시 생성한다. 행이 없는 회원에게는 서버가 같은 기본값을 적용한다.
+    updated_at의 DEFAULT는 INSERT에만 적용되므로 변경 시 서버 또는 후속 SQL 트리거에서 갱신한다.
+    목소리 선택 코드와 TTS 음성의 매핑은 서버가 관리한다. 이 테이블에는 음성 설정만 보관한다.
+    분석된 profile_* 성향과 클론 persona는 별도 데이터로 유지한다.
+    선택지 추가 시 서버 허용 목록·화면·DB CHECK를 함께 변경한다. 관리자 편집이 필요해지면 템플릿 테이블 분리를 검토한다.
+    실제 제공자 음성 지원 여부와 API의 voice 필드 연결은 후속 구현에서 확인한다.
+  '''
+}
+
+Enum public.invitation_status {
+  pending [note: '응답 대기']
+  accepted [note: '수락하고 접근 권한 반영 완료']
+  rejected [note: '정보이용자가 거절']
+  expired [note: '유효 기간 만료']
+  cancelled [note: '소유자가 초대 취소']
+}
+
+Enum public.access_grant_status {
+  active [note: '현재 이용 가능한 권한']
+  revoked [note: '소유자가 철회한 권한']
+}
+
+Enum public.access_result {
+  allowed [note: '접근 허용']
+  denied [note: '권한 부족 등으로 접근 거부']
+  error [note: '접근 처리 중 오류']
+}
+
+// 추가 설계: 소유자별 정보이용자 그룹. 이용자는 소유자별 한 그룹에만 속한다.
+Table public.viewer_groups {
+  id bigint [pk, increment]
+  owner_email varchar(254) [not null, ref: > public.member.email]
+  name varchar(80) [not null]
+  max_access_level int [not null, default: 1, note: '그룹 접근 범위. 그룹원의 개인 최대 접근 등급은 이 값을 넘을 수 없다']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  deleted_at timestamptz [note: '그룹 해제 시 기록. 구성원의 접근 권한 자체는 유지']
+
+  indexes {
+    (id, owner_email) [unique, name: 'viewer_groups_owner_ref']
+    (owner_email, created_at)
+  }
+  checks {
+    `length(trim(name)) > 0` [name: 'viewer_groups_name_not_blank']
+    `max_access_level BETWEEN 1 AND 4` [name: 'viewer_groups_max_access_level_range']
+  }
+  Note: '''
+    그룹 이동·해제는 access_grants.group_id 변경으로 처리하므로 별도 그룹 구성원 테이블은 두지 않는다.
+    그룹 등급 일괄 변경은 현재 구성원의 access_grants.max_access_level을 같은 트랜잭션에서 갱신한다.
+    그룹 삭제 시 구성원의 group_id와 미응답 초대의 group_id를 NULL로 변경하고 deleted_at을 기록한다.
+    삭제된 그룹으로 이동·초대할 수 없도록 서버가 검증한다. updated_at은 서버 또는 후속 SQL 트리거에서 갱신한다.
+  '''
+}
+
+// 추가 설계: 초대 대상은 아직 가입하지 않았을 수 있어 invitee_email에는 회원 FK를 두지 않는다.
+Table public.invitations {
+  id bigint [pk, increment]
+  owner_email varchar(254) [not null, ref: > public.member.email]
+  invitee_email varchar(254) [not null, note: '초대를 받을 이메일. 수락 시 인증된 회원 이메일과 일치해야 함']
+  group_id bigint [note: '수락 후 배치할 그룹. 복합 FK로 같은 소유자의 그룹만 허용']
+  max_access_level int [not null, check: `max_access_level >= 0`, note: '허용 등급 상한. 실제 등급 범위·자료별 공개 등급 정책은 후속 확정']
+  status public.invitation_status [not null, default: 'pending']
+  expires_at timestamptz [not null]
+  responded_at timestamptz [note: '수락·거절 시각']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (owner_email, status, created_at)
+    (invitee_email, status, created_at)
+  }
+  checks {
+    `expires_at > created_at` [name: 'invitations_valid_expiry']
+    `(status IN ('accepted','rejected')) = (responded_at IS NOT NULL)` [name: 'invitations_response_time']
+  }
+  Note: '''
+    수락은 pending이며 아직 만료되지 않은 초대만 허용한다. 로그인 회원과 수신 이메일 일치를 검증한다.
+    초대 행 잠금 안에서 상태 변경과 access_grants 생성·갱신을 같은 트랜잭션으로 처리한다.
+    수락·거절 완료 후 동일 초대의 반복 요청은 기존 결과를 유지하며 권한을 재반영하지 않는다.
+    동일 소유자·수신자에 대한 pending 초대 중복은 후속 SQL의 부분 UNIQUE 인덱스로 제한한다.
+    만료 행을 expired로 정리한 뒤 재초대한다. 만료 여부는 상태뿐 아니라 expires_at도 검사한다.
+    이미 active인 권한을 다시 초대할 때 자동으로 등급을 올리지 않는다. 권한 변경은 소유자의 별도 변경 요청으로 처리한다.
+  '''
+}
+
+// 추가 설계: 실제 이용 권한의 기준. 초대 기록과 분리해 변경·철회·재부여를 처리한다.
+Table public.access_grants {
+  id bigint [pk, increment, note: '현재 /api/me/members/{memberId}의 관계 식별자로 사용할 증가형 ID']
+  owner_email varchar(254) [not null, ref: > public.member.email]
+  viewer_email varchar(254) [not null, ref: > public.member.email]
+  group_id bigint [note: '현재 소속 그룹. NULL이면 그룹 없음']
+  max_access_level int [not null, check: `max_access_level >= 0`]
+  status public.access_grant_status [not null, default: 'active']
+  granted_at timestamptz [not null, default: `now()`]
+  revoked_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (owner_email, viewer_email) [unique]
+    (owner_email, status, created_at)
+    (viewer_email, status, created_at)
+    (group_id, owner_email)
+  }
+  checks {
+    `(status = 'revoked') = (revoked_at IS NOT NULL)` [name: 'access_grants_revocation_time']
+  }
+  Note: '''
+    소유자·이용자 한 쌍당 한 행을 유지한다. 재부여는 기존 행을 active로 갱신하고 granted_at을 변경하며 revoked_at을 비운다.
+    철회된 이용자도 기존 대화 이력을 이유로 접근을 허용하지 않는다. 각 질문·자료 조회에서 현재 권한을 검증한다.
+    자료별 공개 등급이 없는 현재 session_messages/vector_store/profile_*에 등급 값만으로 공개 필터가 구현되지는 않는다.
+    자료별 등급 매핑·RAG 필터·응답 노출 검증은 후속 설계와 구현이 필요하다.
+    기존 UUID 기반 memberId/groupId/invitationId API 파라미터는 후속 Java 작업에서 bigint에 맞는 Long으로 변경한다.
+  '''
+}
+
+Ref: public.invitations.(group_id, owner_email) > public.viewer_groups.(id, owner_email)
+Ref: public.access_grants.(group_id, owner_email) > public.viewer_groups.(id, owner_email)
+
+// 추가 설계: 클론 접근·이용 이력. 권한 판정은 이력 대신 현재 access_grants를 사용한다.
+Table public.clone_access_history {
+  id bigint [pk, increment]
+  owner_email varchar(254) [not null, ref: > public.member.email]
+  viewer_email varchar(254) [ref: > public.member.email, note: '인증되지 않은 접근은 NULL. 본문·인증 토큰은 기록하지 않음']
+  session_id bigint [ref: > public.sessions.session_id, note: '대화 관련 접근일 때만 설정']
+  action varchar(80) [not null, note: '예: clone.open / conversation.start / message.send / evidence.read']
+  result public.access_result [not null]
+  reason_code varchar(80) [note: '거부·오류 원인 코드. 질문·답변 본문이나 비밀 값은 제외']
+  access_level int [check: `access_level >= 0`, note: '접근 시 적용한 등급의 스냅샷. 권한 없음·본인 접근 등은 NULL 가능']
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (owner_email, created_at)
+    (viewer_email, created_at)
+    (session_id, created_at)
+  }
+  Note: '''
+    조회는 인증된 소유자 범위로 제한한다. session_id가 있으면 그 세션의 소유자·참여자 일치를 서버가 검사한다.
+    거부 이력은 실패한 업무 트랜잭션에 함께 롤백되지 않도록 별도 저장 경계를 사용한다.
+    이력은 감사·조회 용도이며 권한 허용 근거로 사용하지 않는다. 일반 접근 이력 삭제·보존 기간 정책은 후속 확정한다.
+  '''
+}
+
+// 추가 설계: 소셜 제공자의 고유 사용자와 기존 이메일 기반 회원을 연결한다.
+Table public.social_identities {
+  id bigint [pk, increment]
+  member_email varchar(254) [not null, ref: > public.member.email]
+  provider varchar(40) [not null, note: '예: google / kakao / naver']
+  provider_user_id varchar(255) [not null, note: '제공자가 발급한 안정적인 사용자 식별자. 제공자 이메일로 대체하지 않음']
+  created_at timestamptz [not null, default: `now()`]
+  last_login_at timestamptz
+
+  indexes {
+    (provider, provider_user_id) [unique]
+    (member_email, provider)
+  }
+  Note: '''
+    서로 다른 제공자의 계정은 한 회원에 연결할 수 있다. 같은 소셜 계정은 한 회원에만 연결한다.
+    제공자 이메일이 기존 이메일과 같다는 이유만으로 자동 연결하지 않는다. 본인 확인 후 연결한다.
+    OAuth state·PKCE 같은 일시 상태는 별도 만료 가능한 저장소에서 관리한다. 이 테이블은 로그인 JWT 저장소가 아니다.
+    로그인에 불필요한 제공자 access_token·refresh_token은 저장하지 않는다.
+  '''
+}
+
+Enum public.clone_assessment_status {
+  pending
+  running
+  completed
+  failed
+}
+
+Enum public.analysis_domain {
+  emotion
+  values
+  interests
+  decision
+  habits
+  relations
+  expression
+}
+
+Enum public.clone_validation_status {
+  pending [note: '사용자·클론 답변 수집 대기']
+  answered [note: '양측 답변 수집 완료. 비교 평가 전']
+  evaluated [note: '비교 평가 완료']
+  excluded [note: '문항 오류·조건 불명확 등으로 평가 제외']
+}
+
+// 추가 설계: 성향 점수와 분리한 클론 준비도 평가 이력. 산식·기준은 후속 확정한다.
+Table public.clone_assessments {
+  id bigint [pk, increment]
+  member_email varchar(254) [not null, ref: > public.member.email]
+  source_profile_version bigint [not null, check: `source_profile_version >= 0`]
+  policy_version varchar(80) [not null, note: '서버 계산식과 LLM 판정 기준의 버전']
+  status public.clone_assessment_status [not null, default: 'pending']
+  overall_readiness_score decimal(5,2) [check: `overall_readiness_score BETWEEN 0 AND 100`, note: '서버 계산 준비도. 복제 정확도·확률을 뜻하지 않으며 평가 전 NULL']
+  reproduction_score decimal(5,2) [check: `reproduction_score BETWEEN 0 AND 100`, note: '사용자 비교 문항의 재현 성능. 미검증은 NULL이며 준비도와 별도로 표시']
+  evaluated_case_count int [not null, default: 0, check: `evaluated_case_count >= 0`]
+  input_snapshot jsonb [not null, default: '{}', note: '당시 요소 값·근거 ID·입력 범위·모델 설정·판정 입력. 프로필 버전만으로 과거 입력을 복원하지 않음']
+  metrics jsonb [not null, default: '{}', note: '기준별 집계·사용량·전체/평가/제외 문항 수']
+  error_code varchar(80)
+  created_at timestamptz [not null, default: `now()`]
+  completed_at timestamptz
+
+  indexes {
+    (member_email, status, created_at)
+    (member_email, source_profile_version)
+  }
+  checks {
+    `(status = 'completed') = (completed_at IS NOT NULL)` [name: 'clone_assessments_completion_time']
+    `status <> 'completed' OR overall_readiness_score IS NOT NULL` [name: 'clone_assessments_completed_score']
+    `evaluated_case_count > 0 OR reproduction_score IS NULL` [name: 'clone_assessments_no_unverified_score']
+    `jsonb_typeof(input_snapshot) = 'object' AND jsonb_typeof(metrics) = 'object'` [name: 'clone_assessments_json_objects']
+  }
+  Note: '''
+    LLM은 출처를 포함한 기준별 판정만 수행하고 최종 점수는 서버가 검증 후 계산한다.
+    초기 50·근거 미확인·프로필 가중치 상한 도달을 준비 완료로 해석하지 않는다.
+    최신 완료 평가를 조회하며 실패·진행 중 평가가 기존 완료 결과를 덮어쓰지 않는다.
+    7개 분야 결과와 전체 완료 상태는 같은 트랜잭션으로 확정한다. 분야 행 개수는 서버가 검증한다.
+    source_profile_version이 현재와 다르면 과거 결과로 표시한다. 근거 수정·삭제 시 무효화 기준도 후속 구현한다.
+    평가 입력과 완료 결과는 고정한다. 새로운 프로필·모델·정책·검증 문항으로 평가할 때 새 평가를 생성한다.
+    프로필 버전이 같아도 평가 설정이 다를 수 있으므로 회원·프로필 버전만 UNIQUE로 제한하지 않는다.
+    owner 원문과 저장 완료 프로필만 평가하며 viewer 발언·AI 추측·요약을 새로운 소유자 근거로 사용하지 않는다.
+  '''
+}
+
+// 추가 설계: 평가 하나당 분야별 결과 7행. 영역별 별도 테이블을 만들지 않는다.
+Table public.clone_assessment_domains {
+  id bigint [pk, increment]
+  assessment_id bigint [not null, ref: > public.clone_assessments.id]
+  domain public.analysis_domain [not null]
+  score decimal(5,2) [not null, check: `score BETWEEN 0 AND 100`]
+  covered_element_count int [not null, check: `covered_element_count BETWEEN 0 AND 20`, note: '근거 확보 요소 수. 분야 준비도와 구분']
+  criterion_results jsonb [not null, default: '{}', note: '근거 범위·충분성·상황 다양성·모순 판정과 서버 계산 입력']
+  evidence jsonb [not null, default: '[]', note: '요소 코드·영구 원문 ID·독립 사례·조건·미해결 모순의 근거']
+  explanation text [not null]
+  missing_information jsonb [not null, default: '[]', note: '추가로 확인할 근거·상황과 질문 후보']
+
+  indexes {
+    (assessment_id, domain) [unique]
+  }
+  checks {
+    `jsonb_typeof(criterion_results) = 'object' AND jsonb_typeof(evidence) = 'array' AND jsonb_typeof(missing_information) = 'array'` [name: 'clone_assessment_domains_json_types']
+  }
+  Note: '''
+    서버는 evidence의 요소 코드·영역·원문 존재·소유자 범위·독립 근거 중복을 검증한다.
+    원문 출처는 session_messages.id를 사용하고 ChatMemory의 임시 context.id를 사용하지 않는다.
+    evidence JSON의 ID에는 일반 FK가 적용되지 않으므로 검증을 생략하지 않는다.
+    140개 요소 상세 판정은 JSON으로 보존하며 요소별 SQL 분석이 필요해지면 후속 정규화를 검토한다.
+  '''
+}
+
+// 추가 설계: 사용자 정답을 대화·RAG 저장소와 격리한 별도 검증 문항.
+Table public.clone_validation_cases {
+  id bigint [pk, increment]
+  assessment_id bigint [not null, ref: > public.clone_assessments.id]
+  domain_code public.analysis_domain [not null, note: '주 평가 분야. 복합 분야 세부 태그는 result에 보존 가능']
+  question text [not null]
+  owner_answer text [note: '실제 사용자의 비교 답변. 클론 생성 입력에 전달하지 않음']
+  clone_answer text [note: '고정한 프로필·모델과 허용한 기존 자료로 생성한 답변']
+  status public.clone_validation_status [not null, default: 'pending']
+  result jsonb [not null, default: '{}', note: '루브릭별 점수·사실 오류·추정 여부·사용자 피드백·비교 이유']
+  exclusion_reason text
+  model_config jsonb [not null, default: '{}', note: '답변·평가 모델, 프롬프트 버전, 생성 설정']
+  created_at timestamptz [not null, default: `now()`]
+  evaluated_at timestamptz
+
+  indexes {
+    (assessment_id, status)
+    (assessment_id, domain_code)
+  }
+  checks {
+    `status NOT IN ('answered','evaluated') OR (owner_answer IS NOT NULL AND clone_answer IS NOT NULL)` [name: 'clone_validation_cases_answers_ready']
+    `status <> 'evaluated' OR evaluated_at IS NOT NULL` [name: 'clone_validation_cases_evaluated_time']
+    `status <> 'excluded' OR (exclusion_reason IS NOT NULL AND length(trim(exclusion_reason)) > 0)` [name: 'clone_validation_cases_exclusion_reason']
+    `jsonb_typeof(result) = 'object' AND jsonb_typeof(model_config) = 'object'` [name: 'clone_validation_cases_json_objects']
+  }
+  Note: '''
+    사용자는 assessment_id가 가리키는 회원이다. 별도 member_email 중복 컬럼은 두지 않는다.
+    owner_answer·문항 결과를 session_messages/vector_store/분석 입력에 자동 적재하지 않는다.
+    클론 답변 모델은 정답·합성 persona를 보지 않으며 평가 모델만 비교를 위해 양측 답변을 읽을 수 있다.
+    excluded 문항은 성공으로 세지 않고 평가 문항 수·제외 문항 수를 구분한다.
+    평가 결과는 해당 프로필·정책 버전에 한정한다. 검증 이후 결과 수정은 새 평가에서 수행한다.
+  '''
+}
+
+Enum public.conversation_starter_status {
+  available [note: '현재 화면에 추천 가능한 질문']
+  selected [note: '사용자가 선택한 질문. 답변·분석·수집 완료를 뜻하지 않음']
+  expired [note: '새 평가·추천 교체 등으로 더 이상 추천하지 않는 질문']
+}
+
+// 추가 설계: 클론 준비도의 부족한 근거를 보완하는 첫 대화 캡슐 질문을 미리 생성·저장한다.
+Table public.conversation_starters {
+  id bigint [pk, increment]
+  member_email varchar(254) [not null, ref: > public.member.email]
+  assessment_id bigint [ref: > public.clone_assessments.id, note: '생성에 사용한 완료 평가. 평가 없는 신규 사용자는 NULL']
+  domain_code public.analysis_domain [not null, note: '주로 보완할 분야']
+  question text [not null, note: '캡슐 버튼에 표시할 자연스러운 시작 질문']
+  reason text [not null, note: '부족한 근거와 질문 생성 이유. 개발·평가용이며 사용자 화면에 반드시 노출하지는 않음']
+  target_elements jsonb [not null, default: '[]', note: '보완할 실제 카탈로그 요소 코드 목록']
+  status public.conversation_starter_status [not null, default: 'available']
+  selected_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (member_email, status, created_at)
+    (assessment_id)
+  }
+  checks {
+    `length(trim(question)) > 0 AND length(trim(reason)) > 0` [name: 'conversation_starters_nonempty_text']
+    `jsonb_typeof(target_elements) = 'array'` [name: 'conversation_starters_elements_array']
+    `(status = 'selected') = (selected_at IS NOT NULL)` [name: 'conversation_starters_selection_time']
+  }
+  Note: '''
+    서버가 해당 회원의 최신 완료 평가에서 부족한 분야·상황·근거를 선정하고 LLM으로 열린 질문을 생성한다.
+    신규 회원은 assessment_id 없이 기본 질문을 생성할 수 있다. 기본 질문도 회원별 범위로 저장한다.
+    assessment_id가 해당 회원 소유이며 완료된 평가인지, 요소 코드가 실제 존재하고 해당 분야에 속하는지 서버가 검증한다.
+    중복·유도 질문을 검증하고 추천을 미리 저장한다. 화면 조회마다 LLM을 호출하지 않는다.
+    새 추천 묶음 저장 성공 후 기존 available 질문을 expired로 변경한다. 실패 시 기존 추천을 유지한다.
+    생성 중 평가가 바뀌면 오래된 결과를 현재 추천으로 공개하지 않는다. 질문 선택 시 회원·상태·평가의 현재성을 다시 검사한다.
+    선택은 available에서 selected로 조건부 갱신하며 같은 요청의 반복으로 중복 대화가 생성되지 않도록 후속 구현에서 처리한다.
+    선택된 질문은 이력으로 유지하며 평가 갱신 시 available 질문만 만료시킨다.
+    질문 클릭 자체는 근거 확보나 준비도 상승으로 계산하지 않는다. 실제 사용자 답변의 분석·저장 후 다시 평가한다.
+    질문·생성 이유·대상 요소를 사용자의 사실·성향 근거로 자동 반영하지 않는다.
+  '''
+}
+
+Table public.sessions {
+  session_id bigint [pk, increment, note: '주제별 대화방 ID. 정보이용자는 서버가 소유자·이용자 조합으로 현재 대화방을 선택']
+  memory_key varchar(36) [not null, unique, note: 'GENERATED ALWAYS AS (session_id::varchar(36)) STORED 예정. JDBC conversation_id의 문자열 FK 대상']
+  owner_email varchar(254) [not null, ref: > public.member.email, note: '클론 소유자']
+  viewer_email varchar(254) [not null, ref: > public.member.email, note: '실제 참여자. owner 대화에서는 owner_email와 동일']
+  conversation_type public.conversation_type [not null]
+  topic text [not null, default: '', note: '미입력 시 첫 10쌍으로 확정']
+  analysis jsonb [not null, default: '{}', note: '고정 분석 구간·session_messages ID·분석 초안·저장 결과·중복 반영 방지 기록. context.id는 영구 근거로 사용하지 않음']
+  created_at timestamptz [not null, default: `now()`]
+  is_active boolean [not null, default: true, note: '대화방 활성 여부. 삭제 시 false']
+
+  indexes {
+    (owner_email, viewer_email, conversation_type)
+  }
+  checks {
+    `conversation_type <> 'owner' OR owner_email = viewer_email` [name: 'owner_session_viewer_matches']
+  }
+  Note: '''
+    세션 전체 status는 없다. 분석 구간 상태는 analysis, 원문 처리 상태는 session_messages.status에 기록한다.
+    문맥 요약은 context_summaries에서만 관리한다. 기존 분석용 요약을 유지하는 경우 문맥 요약과 별도로 구분한다.
+    owner 분석·기억·완료 기록·profile_version·runs 저장 진행률은 같은 짧은 트랜잭션으로 반영한다.
+    viewer 대화방은 owner_email+viewer_email로 격리하며 새 대화는 새 session_id로 구분한다.
+    memory_key는 DBML에서 생성 표현식을 실행하지 않는다. 후속 SQL에서 생성 컬럼으로 구현한다.
+    원문 pair_no 할당과 요약 전환은 세션별로 직렬화한다. LLM 호출은 DB 잠금 밖에서 수행하고 저장 시 경계를 재검증한다.
+  '''
+}
+
+// 테스트 전용: 1000쌍 자동 생성·분석·저장의 진행 상태와 재개 정보를 보존한다.
+Table public.runs {
+  run_id bigint [pk, increment, note: 'DB 시퀀스로 발급하는 자동 실행 ID']
+  owner_email varchar(254) [not null, ref: > public.member.email, note: '프로필을 생성·갱신할 클론 소유자']
+  session_id bigint [not null, unique, ref: > public.sessions.session_id, note: '실행 하나가 이어 쓰는 owner 세션. 재개 시 동일 실행·세션을 사용']
+  mode text [not null, default: 'single-session-pipeline-v1', note: '실행 방식의 버전. 실행 시작 후 변경하지 않음']
+  topic text [not null, note: '실행 시작 시 주제 스냅샷']
+  status public.run_status [not null, default: 'paused']
+  error text [note: '실패·중단 원인. 비밀 키 등 민감 정보를 포함하지 않음']
+  target_pairs int [not null, default: 1000, note: '목표 대화 쌍 수. 현재 10쌍 구간 처리에 맞춰 10의 배수']
+  generated_pairs int [not null, default: 0, note: 'DB에 원문·구간 등록을 완료한 누적 쌍 수. 생성 예약은 포함하지 않음']
+  analyzed_pairs int [not null, default: 0, note: '분석 초안을 저장한 누적 쌍 수']
+  saved_pairs int [not null, default: 0, note: '프로필·기억·구간 처리를 저장 완료한 누적 쌍 수. 최종 진행률 기준']
+  input_tokens bigint [not null, default: 0]
+  output_tokens bigint [not null, default: 0]
+  cached_tokens bigint [not null, default: 0, note: '입력 토큰 중 캐시된 토큰. input_tokens에 별도로 더하지 않음']
+  llm_elapsed_ms bigint [not null, default: 0, note: '텍스트 LLM 호출 시간 합계. 병행 실행으로 실제 활성 시간보다 클 수 있음']
+  wall_elapsed_ms bigint [not null, default: 0, note: '지난 활성 구간의 누적 실제 경과 시간. 조회 시 현재 활성 구간 시간을 추가 계산']
+  retry_count int [not null, default: 0]
+  config jsonb [not null, default: `'{}'::jsonb`, note: '시작 시 고정한 단계별 모델·추론 강도·프롬프트/카탈로그/갱신 정책 버전·데이터셋 식별자 등 비교 조건']
+  state jsonb [not null, default: `'{}'::jsonb`, note: 'generation/analysis 단계·생성 예약 범위·고정 구간 ID 등 복구 부가 정보. 상태·진행 수·사용량 컬럼을 중복 저장하지 않음']
+  result jsonb [not null, default: `'{}'::jsonb`, note: '완료 당시 140개 점수·가중치·프로필 버전·근거 확보율·평가 결과. 이후 사용자 프로필이 바뀌어도 유지']
+  created_at timestamptz [not null, default: `now()`]
+  active_since timestamptz [note: '현재 활성 구간 시작 시각. running/stopping에서만 존재하며 재개 시 새로 설정']
+  heartbeat_at timestamptz [note: '마지막 진행 체크포인트 시각. 재시작 복구 시 비활성 시간을 실행 시간에 포함하지 않도록 사용']
+  finished_at timestamptz [note: 'completed 또는 cancelled가 확정된 시각. paused/failed는 재개할 수 있어 종료 시각을 두지 않음']
+
+  indexes {
+    (owner_email, created_at) [name: 'runs_owner_history_idx']
+    (status, heartbeat_at) [name: 'runs_recovery_idx']
+    (owner_email, status) [name: 'runs_owner_unfinished_lookup_idx']
+  }
+  checks {
+    `target_pairs > 0 AND target_pairs % 10 = 0` [name: 'runs_target_full_segments']
+    `0 <= saved_pairs AND saved_pairs <= analyzed_pairs AND analyzed_pairs <= generated_pairs AND generated_pairs <= target_pairs` [name: 'runs_progress_order']
+    `status <> 'completed' OR saved_pairs = target_pairs` [name: 'runs_completed_target']
+    `(status IN ('running','stopping')) = (active_since IS NOT NULL)` [name: 'runs_active_clock']
+    `(status IN ('completed','cancelled')) = (finished_at IS NOT NULL)` [name: 'runs_finished_clock']
+    `input_tokens >= 0 AND output_tokens >= 0 AND cached_tokens >= 0 AND cached_tokens <= input_tokens` [name: 'runs_token_counts']
+    `llm_elapsed_ms >= 0 AND wall_elapsed_ms >= 0 AND retry_count >= 0` [name: 'runs_usage_nonnegative']
+    `jsonb_typeof(config) = 'object' AND jsonb_typeof(state) = 'object' AND jsonb_typeof(result) = 'object'` [name: 'runs_json_objects']
+  }
+
+  Note: '''
+    소유자당 미완료 실행은 하나만 허용한다. DBML의 일반 인덱스만으로는 이 규칙을 강제하지 않는다.
+    보완 SQL에 UNIQUE INDEX ON runs(owner_email) WHERE status IN ('running','stopping','paused','failed')를 추가해야 한다.
+    복구 대상은 running/stopping이다. heartbeat_at까지의 활성 시간을 합산하고 paused로 변경한 뒤 재개한다.
+    진행률은 컬럼이 기준이다. state에 같은 값의 별도 사본을 만들지 않는다. 예약을 포함한 미저장 구간 최대 2개 규칙은 서버에서 검증한다.
+    session_id가 가리키는 세션이 owner 종류이고 owner_email와 소유자가 같은지는 서버에서 검증한다.
+    단순 진행률 변경은 runs 행만 잠근다. 프로필 저장은 member → runs → sessions 순으로 잠그고 모든 경로가 같은 순서를 따른다.
+    외부 LLM·임베딩 호출은 트랜잭션 밖에서 수행한다. 최종 프로필·기억·구간 완료·실행 진행률은 하나의 짧은 트랜잭션으로 반영한다.
+    stopping은 현재 작업을 마친 뒤 paused 또는 cancelled로 확정한다. 취소 의도는 state의 종료 요청으로 구분한다.
+    cancelled는 이후 처리를 중단하는 기능이며 이미 반영한 점수·기억의 롤백을 의미하지 않는다.
+    config는 실행 시작 후 고정한다. result는 완료 시 프로필과 평가 결과를 동결하며 이후 프로필에서 다시 계산하지 않는다.
+    토큰·LLM 시간은 현재 텍스트 단계 집계다. 임베딩·실패 요청의 공급자 청구액 전체를 나타내는 비용 장부는 아니다.
+    반복 실행은 같은 사용자 프로필에 누적된다. 독립 비교 실험은 동일 persona를 가진 별도 사용자와 동일 대화 데이터셋을 사용하는 방식이 적절하다.
+    진행 중 설정 변경·완료 실행 재개는 허용하지 않는다. API·Java·실행 SQL 반영은 후속 작업이다.
+  '''
+}
+
+Table public.session_messages {
+  id bigint [pk, increment, note: '영구 대화 쌍 ID. 분석·요약·장기 기억의 출처']
+  session_id bigint [not null, ref: > public.sessions.session_id]
+  content text [not null, note: 'USER/ASSISTANT 역할이 구분된 질문·응답 전체 원문']
+  embedding vector(1536) [note: 'owner는 사용자 발언, viewer는 질문·응답 쌍을 임베딩. viewer 검색은 해당 대화방으로 제한. 미준비 시 NULL']
+  metadata jsonb [not null, default: '{}', note: 'VectorStore 검색용 owner_email/viewer_email은 이메일 문자열, session_id/message_id는 10진 ID 문자열. conversation_type은 owner/viewer. 서버가 sessions 기준으로 설정. 선택: synthetic·시각 의미·응답 부가 정보']
+  user_text text [not null]
+  assistant_text text [not null]
+  user_received_at timestamptz [not null, note: '질문 수신 시각. 합성 데이터는 요청 시각과 synthetic 표시를 함께 기록']
+  assistant_received_at timestamptz [not null, note: '응답 수신 시각. 질문·응답의 실제 사건 발생 시각을 뜻하지 않음']
+  created_at timestamptz [not null, default: `clock_timestamp()`]
+  sequence_no bigint [not null, increment, unique, note: '소유자 전체 세션의 최근 100쌍 선정용 전역 증가 순번. 공백 허용']
+  pair_no bigint [not null, note: '대화방 내 1부터 시작하는 완료 대화 쌍 순번. 서버가 세션 잠금으로 할당']
+  status public.message_status [not null, default: 'pending']
+  access_level int [not null, default: 4, note: '사용자 원문 공개 등급 1~4. 기존 미등급은 L1 이관, 신규 미판정은 L4']
+
+  indexes {
+    (session_id, pair_no) [unique]
+    (session_id, sequence_no)
+    (status, sequence_no)
+  }
+  checks {
+    `pair_no > 0` [name: 'message_pair_positive']
+  }
+  Note: '''
+    화면은 세션별 전체 원문을 조회한다. archived여도 삭제하지 않는다. 처리된 원문을 같은 ID로 수정하지 않는다.
+    소유자·참여자·대화 종류는 sessions에서만 관리하고 session_id FK로 연결한다. 권한 검증의 기준은 sessions다.
+    metadata의 검색용 사본은 서버가 sessions 기준으로 설정·검증한다. metadata만으로 접근 권한을 판단하지 않는다.
+    최신 100쌍은 sessions를 JOIN해 sessions.owner_email와 sessions.conversation_type='owner'로 필터하고 sequence_no 역순으로 먼저 선정한다.
+    그 후보 안에서 embedding이 있는 문서만 유사도 검색한다. 세션 JOIN에는 (session_id, sequence_no) 인덱스를 사용한다.
+    viewer는 질문·응답을 임베딩하고 최초 상태 saved다. 검색은 owner/viewer/session 범위를 모두 고정한다.
+    최신 범위 판단에 status를 사용하지 않는다. 임베딩 누락을 오래된 대화로 채워 100쌍 범위를 넓히지 않는다.
+    owner 분석 저장·embedding 준비 후 최신 100쌍 밖 원문을 vector_store에 복사하고 status를 archived로 원자 갱신한다.
+    viewer는 이력·해당 대화방 문맥 검색에만 사용한다. 분석·owner 검색·장기 기억에서 제외한다.
+    후속 SQL에 embedding IS NOT NULL 조건의 HNSW 인덱스를 추가한다. 기본 PgVectorStore만으로 최근 후보 제한이 자동 적용되지는 않는다.
+    실제 수신 시각은 여기 보존한다. ChatMemory의 재작성 timestamp나 sequence_no를 실제 발화 시각으로 해석하지 않는다.
+  '''
+}
+
+Table public.context {
+  id bigint [pk, increment, note: '문맥 메시지 내부 ID. 영구 분석 출처는 source_message_id 사용']
+  conversation_id varchar(36) [not null, ref: > public.sessions.memory_key]
+  source_message_id bigint [ref: > public.session_messages.id, note: '영구 질문·답변 쌍의 ID']
+  is_active boolean [not null, default: true, note: '최근 20쌍만 true. 창에서 밀려나면 false로 논리 삭제']
+  content text [not null, note: '한 메시지의 원문. 질문·답변 한 쌍은 두 행']
+  type varchar(10) [not null, note: 'JDBC 호환 타입. 고정 SYSTEM 지침·요약은 실제 메모리 창에 넣지 않음']
+  timestamp timestamp [not null, note: 'Spring AI 1.1.8 JDBC 저장소 정렬용. 실제 수신 시각은 session_messages에 보존']
+
+  indexes {
+    (source_message_id, type) [unique]
+    (conversation_id, timestamp)
+  }
+  checks {
+    `type IN ('USER','ASSISTANT','SYSTEM','TOOL')` [name: 'context_message_type_allowed']
+  }
+  Note: '''
+    JdbcChatMemoryRepository용 사용자 정의 dialect로 활성 메시지만 조회한다. 창 정리는 물리 삭제 대신 비활성화한다. 임베딩은 없다.
+    ChatMemory maxMessages=40은 일반 user/assistant 20쌍의 상한이다. 도구 중간 메시지는 이 창에 축적하지 않는다.
+    최근 20쌍을 유지하며 오래된 쌍만 is_active=false로 전환한다. 요약 저장이 원문 창을 비우지 않는다.
+    21쌍: 요약 없음·활성 2~21·비활성 1 / 40쌍: 요약 1~20·활성 21~40 / 60쌍: 요약 2개·활성 41~60.
+    비활성 20쌍의 요약 저장에 성공하면 해당 context 행만 삭제한다. session_messages 원문은 유지한다.
+    요약 실패 시 원문·이전 블록을 유지하고 다음 질문 처리를 재시도한다. 입력을 먼저 추가해 오래된 원문을 밀어내지 않는다.
+    새 요약 저장·초과 요약 삭제·해당 메모리 블록 초기화는 같은 DB 트랜잭션으로 처리하며 실패 시 모두 롤백한다.
+    서버 재시작 시 JDBC 메시지와 완료 pair_no·요약 경계로 복구한다. 세션별 전환 재검증으로 같은 구간 재삽입을 막는다.
+    프롬프트는 고정 지침 → 이전 요약 최대 5개 → 현재 블록 원문 → 현재 질문 순서다. 현재 질문을 이중 추가하지 않는다.
+  '''
+}
+
+Table public.context_summaries {
+  id bigint [pk, increment]
+  session_id bigint [not null, ref: > public.sessions.session_id]
+  segment_no int [not null, note: '구간 k는 pair_no (k-1)*20+1부터 k*20까지의 완료 20쌍']
+  start_message_id bigint [not null, ref: > public.session_messages.id]
+  end_message_id bigint [not null, ref: > public.session_messages.id]
+  content text [not null, note: '해당 구간의 독립 문맥 요약. embedding 없음']
+  created_at timestamptz [not null, default: `clock_timestamp()`]
+
+  indexes {
+    (session_id, segment_no) [unique]
+  }
+  checks {
+    `segment_no > 0` [name: 'summary_segment_positive']
+  }
+  Note: '''
+    대화방별 최근 5개만 보존한다. 여섯 번째 새 요약 INSERT 성공 후 가장 작은 segment_no를 삭제한다.
+    새 요약·초과분 삭제를 같은 짧은 트랜잭션으로 처리한다. 실패하면 기존 5개와 context를 그대로 유지한다.
+    5개 제한은 세션 잠금 아래 서버가 처리하며 일반 CHECK로 행 개수를 제한하지 않는다. UNIQUE 인덱스로 최근 구간 조회도 지원한다.
+    경계 메시지가 같은 session_id이며 pair_no가 구간 시작·끝과 일치하고 정확히 20쌍인지 서버가 검증한다.
+    삭제된 예전 요약을 재시도가 다시 삽입하지 않도록 최신 완료 구간·현재 원문 경계를 저장 전 재검증한다.
+    요약 원본은 context와 동일한 session_messages 원문이다. 복구 시 영구 원문에서 다시 읽는다.
+    사용자 발언과 AI 반응을 구분한다. AI 추측을 사용자 사실로 바꾸지 않고 요약을 새 분석·장기 기억 근거로 재반영하지 않는다.
+    viewer 요약은 해당 owner·viewer·session 문맥으로만 사용하며 owner RAG와 프로필에는 사용하지 않는다.
+  '''
+}
+
+Table public.vector_store {
+  id bigint [pk, increment, note: '장기 기억 문서 ID. 재시도 시 source_session_record_id로 기존 행 재사용']
+  owner_email varchar(254) [not null, ref: > public.member.email]
+  source_session_record_id bigint [not null, unique, ref: > public.session_messages.id, note: '원문 한 쌍당 한 번만 장기 복사']
+  content text [not null, note: 'session_messages.content 원값. 역할 구분과 사용자·AI 원문 보존']
+  embedding vector(1536) [not null, note: 'session_messages.embedding 원값. 재임베딩하지 않음']
+  metadata jsonb [not null, default: '{}', note: 'owner_email/viewer_email/session_id/message_id/conversation_type/record_type 및 사용자·AI 원문·출처·수신 시각. 선택: kind·occurred_at']
+  conversation_type public.conversation_type [not null, default: 'owner']
+  kind public.memory_kind [note: '전체 원문 복사는 NULL 허용. 대화 전체를 FACT로 단정하지 않음']
+  created_at timestamptz [not null, default: `clock_timestamp()`]
+
+  indexes {
+    (owner_email, created_at)
+  }
+  checks {
+    `conversation_type = 'owner'` [name: 'long_term_owner_only']
+  }
+  Note: '''
+    최신 100쌍 밖 owner 대화만 conversation_archive로 저장한다. viewer 대화·요약은 저장하지 않는다.
+    서버는 출처가 같은 owner의 owner 대화인지, 분석 저장·embedding 준비가 완료됐는지 확인한다.
+    content·embedding 복사와 원문 archived 갱신은 원자적이다. 실패 시 원문 상태를 유지하며 영구 원문은 삭제하지 않는다.
+    metadata.record_type=conversation_archive, owner_email 검색 필터와 원문 ID·내용·수신 시각을 서버가 설정한다.
+    kind는 독립 nullable enum 컬럼이다. 복사 시 NULL이며 향후 사실 분류를 붙이더라도 AI 답변을 소유자 사실 근거로 사용하지 않는다.
+    occurred_at은 명시된 실제 사건 시점이며 최초 저장·질문·응답 수신 시각과 다르다. 근거 없이 날짜를 만들지 않는다.
+    최근 session_messages 후보 검색으로 부족할 때 owner_email 범위에서 검색한다. 후속 SQL에 embedding HNSW 인덱스를 추가한다.
+    profile_*는 추론·선택을 보완할 뿐 사건·날짜·인물의 사실을 만들어내는 근거가 아니다.
+  '''
+}
+
+// 프로필 7개 × 요소 20개는 유지한다. metadata의 근거 ID는 session_messages.id이며 context.id·요약은 새 분석 근거가 아니다.
+// 프로필 저장은 사용자 행 잠금·profile_version 검사·고정 구간 ID의 중복 반영 검사를 함께 사용한다.
+
+Table public.profile_emotion {
+  id bigint [pk, increment]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
+  uncertainty_anxiety decimal(5,2) [check: `uncertainty_anxiety BETWEEN 0 AND 100`, note: '불확실한 상황에서의 불안; 0~100 / NULL=미확인']
+  threat_fear decimal(5,2) [check: `threat_fear BETWEEN 0 AND 100`, note: '위협·위험에 대한 두려움; 0~100 / NULL=미확인']
+  blocked_frustration decimal(5,2) [check: `blocked_frustration BETWEEN 0 AND 100`, note: '목표가 막혔을 때의 좌절 반응; 0~100 / NULL=미확인']
+  injustice_anger decimal(5,2) [check: `injustice_anger BETWEEN 0 AND 100`, note: '부당한 대우에 대한 분노 반응; 0~100 / NULL=미확인']
+  loss_sadness decimal(5,2) [check: `loss_sadness BETWEEN 0 AND 100`, note: '상실 상황에서의 슬픔 반응; 0~100 / NULL=미확인']
+  positive_joy decimal(5,2) [check: `positive_joy BETWEEN 0 AND 100`, note: '긍정적 사건에 대한 기쁨 반응; 0~100 / NULL=미확인']
+  anticipation decimal(5,2) [check: `anticipation BETWEEN 0 AND 100`, note: '결과를 기다릴 때의 기대·흥분; 0~100 / NULL=미확인']
+  public_embarrassment decimal(5,2) [check: `public_embarrassment BETWEEN 0 AND 100`, note: '공개적인 실수에 대한 당혹감; 0~100 / NULL=미확인']
+  evaluation_sensitivity decimal(5,2) [check: `evaluation_sensitivity BETWEEN 0 AND 100`, note: '타인의 평가에 대한 정서적 민감성; 0~100 / NULL=미확인']
+  emotional_contagion decimal(5,2) [check: `emotional_contagion BETWEEN 0 AND 100`, note: '타인의 감정에 영향받는 정도; 0~100 / NULL=미확인']
+  emotion_duration decimal(5,2) [check: `emotion_duration BETWEEN 0 AND 100`, note: '감정의 지속 시간; 0~100 / NULL=미확인']
+  mood_amplitude decimal(5,2) [check: `mood_amplitude BETWEEN 0 AND 100`, note: '감정 변화의 폭; 0~100 / NULL=미확인']
+  recovery_speed decimal(5,2) [check: `recovery_speed BETWEEN 0 AND 100`, note: '스트레스 후 회복 속도; 0~100 / NULL=미확인']
+  monotony_boredom decimal(5,2) [check: `monotony_boredom BETWEEN 0 AND 100`, note: '반복되는 단조로움에 대한 지루함; 0~100 / NULL=미확인']
+  novelty_stimulation decimal(5,2) [check: `novelty_stimulation BETWEEN 0 AND 100`, note: '낯선 경험에서의 자극 추구; 0~100 / NULL=미확인']
+  noise_sensitivity decimal(5,2) [check: `noise_sensitivity BETWEEN 0 AND 100`, note: '소음에 대한 민감성; 0~100 / NULL=미확인']
+  visual_sensitivity decimal(5,2) [check: `visual_sensitivity BETWEEN 0 AND 100`, note: '빛·시각적 복잡성에 대한 민감성; 0~100 / NULL=미확인']
+  smell_sensitivity decimal(5,2) [check: `smell_sensitivity BETWEEN 0 AND 100`, note: '냄새에 대한 민감성; 0~100 / NULL=미확인']
+  touch_sensitivity decimal(5,2) [check: `touch_sensitivity BETWEEN 0 AND 100`, note: '신체 접촉·촉감에 대한 민감성; 0~100 / NULL=미확인']
+  crowding_overload decimal(5,2) [check: `crowding_overload BETWEEN 0 AND 100`, note: '군중·밀집 환경에서의 과부하; 0~100 / NULL=미확인']
+  metadata jsonb [not null, default: `'{}'::jsonb`, note: 'weight / sourceIds / reason']
+
+  Note: '정서·자극 반응: 상황을 접했을 때의 감정·감각 반응. 제외: 선택 과정·실행 습관·표현 방식.'
+}
+
+Table public.profile_values {
+  id bigint [pk, increment]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
+  autonomy decimal(5,2) [check: `autonomy BETWEEN 0 AND 100`, note: '자율성; 0~100 / NULL=미확인']
+  security decimal(5,2) [check: `security BETWEEN 0 AND 100`, note: '안전·안정; 0~100 / NULL=미확인']
+  achievement decimal(5,2) [check: `achievement BETWEEN 0 AND 100`, note: '성취; 0~100 / NULL=미확인']
+  fairness decimal(5,2) [check: `fairness BETWEEN 0 AND 100`, note: '공정; 0~100 / NULL=미확인']
+  care decimal(5,2) [check: `care BETWEEN 0 AND 100`, note: '타인 배려; 0~100 / NULL=미확인']
+  family decimal(5,2) [check: `family BETWEEN 0 AND 100`, note: '가족 유대; 0~100 / NULL=미확인']
+  financial_comfort decimal(5,2) [check: `financial_comfort BETWEEN 0 AND 100`, note: '경제적 여유; 0~100 / NULL=미확인']
+  growth decimal(5,2) [check: `growth BETWEEN 0 AND 100`, note: '학습·성장; 0~100 / NULL=미확인']
+  tradition decimal(5,2) [check: `tradition BETWEEN 0 AND 100`, note: '전통; 0~100 / NULL=미확인']
+  contribution decimal(5,2) [check: `contribution BETWEEN 0 AND 100`, note: '사회적 기여; 0~100 / NULL=미확인']
+  honesty decimal(5,2) [check: `honesty BETWEEN 0 AND 100`, note: '정직; 0~100 / NULL=미확인']
+  loyalty decimal(5,2) [check: `loyalty BETWEEN 0 AND 100`, note: '충성·의리; 0~100 / NULL=미확인']
+  privacy decimal(5,2) [check: `privacy BETWEEN 0 AND 100`, note: '사생활; 0~100 / NULL=미확인']
+  health decimal(5,2) [check: `health BETWEEN 0 AND 100`, note: '건강; 0~100 / NULL=미확인']
+  pleasure decimal(5,2) [check: `pleasure BETWEEN 0 AND 100`, note: '즐거움; 0~100 / NULL=미확인']
+  creativity decimal(5,2) [check: `creativity BETWEEN 0 AND 100`, note: '창의성; 0~100 / NULL=미확인']
+  expertise decimal(5,2) [check: `expertise BETWEEN 0 AND 100`, note: '전문성; 0~100 / NULL=미확인']
+  recognition decimal(5,2) [check: `recognition BETWEEN 0 AND 100`, note: '사회적 인정; 0~100 / NULL=미확인']
+  environment decimal(5,2) [check: `environment BETWEEN 0 AND 100`, note: '환경 보전; 0~100 / NULL=미확인']
+  spirituality decimal(5,2) [check: `spirituality BETWEEN 0 AND 100`, note: '종교·영성; 0~100 / NULL=미확인']
+  metadata jsonb [not null, default: `'{}'::jsonb`, note: 'weight / sourceIds / reason']
+
+  Note: '가치관: 어떤 원칙과 삶의 목표를 중요하게 여기는지. 제외: 좋아하는 대상·실제 실천 빈도.'
+}
+
+Table public.profile_interests {
+  id bigint [pk, increment]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
+  technology decimal(5,2) [check: `technology BETWEEN 0 AND 100`, note: '기술·디지털; 0~100 / NULL=미확인']
+  science decimal(5,2) [check: `science BETWEEN 0 AND 100`, note: '과학; 0~100 / NULL=미확인']
+  history decimal(5,2) [check: `history BETWEEN 0 AND 100`, note: '역사; 0~100 / NULL=미확인']
+  philosophy decimal(5,2) [check: `philosophy BETWEEN 0 AND 100`, note: '철학; 0~100 / NULL=미확인']
+  society decimal(5,2) [check: `society BETWEEN 0 AND 100`, note: '사회·정치; 0~100 / NULL=미확인']
+  finance decimal(5,2) [check: `finance BETWEEN 0 AND 100`, note: '경제·투자; 0~100 / NULL=미확인']
+  literature decimal(5,2) [check: `literature BETWEEN 0 AND 100`, note: '문학; 0~100 / NULL=미확인']
+  visual_art decimal(5,2) [check: `visual_art BETWEEN 0 AND 100`, note: '시각예술; 0~100 / NULL=미확인']
+  music decimal(5,2) [check: `music BETWEEN 0 AND 100`, note: '음악; 0~100 / NULL=미확인']
+  film_performance decimal(5,2) [check: `film_performance BETWEEN 0 AND 100`, note: '영화·공연; 0~100 / NULL=미확인']
+  gaming decimal(5,2) [check: `gaming BETWEEN 0 AND 100`, note: '게임; 0~100 / NULL=미확인']
+  sports decimal(5,2) [check: `sports BETWEEN 0 AND 100`, note: '운동·스포츠; 0~100 / NULL=미확인']
+  travel decimal(5,2) [check: `travel BETWEEN 0 AND 100`, note: '여행; 0~100 / NULL=미확인']
+  outdoors decimal(5,2) [check: `outdoors BETWEEN 0 AND 100`, note: '자연·야외활동; 0~100 / NULL=미확인']
+  cooking_food decimal(5,2) [check: `cooking_food BETWEEN 0 AND 100`, note: '요리·음식; 0~100 / NULL=미확인']
+  fashion decimal(5,2) [check: `fashion BETWEEN 0 AND 100`, note: '패션·미용; 0~100 / NULL=미확인']
+  craft decimal(5,2) [check: `craft BETWEEN 0 AND 100`, note: '만들기·수공예; 0~100 / NULL=미확인']
+  animals decimal(5,2) [check: `animals BETWEEN 0 AND 100`, note: '동물·반려생활; 0~100 / NULL=미확인']
+  social_gatherings decimal(5,2) [check: `social_gatherings BETWEEN 0 AND 100`, note: '사교 모임; 0~100 / NULL=미확인']
+  collecting decimal(5,2) [check: `collecting BETWEEN 0 AND 100`, note: '수집; 0~100 / NULL=미확인']
+  metadata jsonb [not null, default: `'{}'::jsonb`, note: 'weight / sourceIds / reason']
+
+  Note: '관심·선호: 특정 대상·활동에 대한 호불호. 제외: 가치의 중요도·실제 실행 빈도.'
+}
+
+Table public.profile_decision {
+  id bigint [pk, increment]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
+  research_depth decimal(5,2) [check: `research_depth BETWEEN 0 AND 100`, note: '정보 탐색의 깊이; 0~100 / NULL=미확인']
+  source_verification decimal(5,2) [check: `source_verification BETWEEN 0 AND 100`, note: '근거 출처 검증; 0~100 / NULL=미확인']
+  alternative_breadth decimal(5,2) [check: `alternative_breadth BETWEEN 0 AND 100`, note: '대안 비교의 폭; 0~100 / NULL=미확인']
+  quantitative_reasoning decimal(5,2) [check: `quantitative_reasoning BETWEEN 0 AND 100`, note: '수량·통계 활용; 0~100 / NULL=미확인']
+  intuition decimal(5,2) [check: `intuition BETWEEN 0 AND 100`, note: '직관 활용; 0~100 / NULL=미확인']
+  consultation decimal(5,2) [check: `consultation BETWEEN 0 AND 100`, note: '타인 의견 참고; 0~100 / NULL=미확인']
+  deliberation_time decimal(5,2) [check: `deliberation_time BETWEEN 0 AND 100`, note: '결정 전 숙고 시간; 0~100 / NULL=미확인']
+  risk_taking decimal(5,2) [check: `risk_taking BETWEEN 0 AND 100`, note: '위험 감수; 0~100 / NULL=미확인']
+  loss_aversion decimal(5,2) [check: `loss_aversion BETWEEN 0 AND 100`, note: '손실 회피; 0~100 / NULL=미확인']
+  long_term decimal(5,2) [check: `long_term BETWEEN 0 AND 100`, note: '장기 결과 고려; 0~100 / NULL=미확인']
+  reversibility decimal(5,2) [check: `reversibility BETWEEN 0 AND 100`, note: '되돌릴 수 있는 선택 선호; 0~100 / NULL=미확인']
+  small_experiments decimal(5,2) [check: `small_experiments BETWEEN 0 AND 100`, note: '작은 실험 후 결정; 0~100 / NULL=미확인']
+  explicit_criteria decimal(5,2) [check: `explicit_criteria BETWEEN 0 AND 100`, note: '결정 기준의 사전 명시; 0~100 / NULL=미확인']
+  context_adaptation decimal(5,2) [check: `context_adaptation BETWEEN 0 AND 100`, note: '상황에 따른 기준 조정; 0~100 / NULL=미확인']
+  belief_revision decimal(5,2) [check: `belief_revision BETWEEN 0 AND 100`, note: '새 근거에 따른 결정 수정; 0~100 / NULL=미확인']
+  satisficing decimal(5,2) [check: `satisficing BETWEEN 0 AND 100`, note: '충분한 대안에서 탐색 종료; 0~100 / NULL=미확인']
+  default_retention decimal(5,2) [check: `default_retention BETWEEN 0 AND 100`, note: '기본 선택지 유지; 0~100 / NULL=미확인']
+  opportunity_cost decimal(5,2) [check: `opportunity_cost BETWEEN 0 AND 100`, note: '기회비용 고려; 0~100 / NULL=미확인']
+  tradeoffs decimal(5,2) [check: `tradeoffs BETWEEN 0 AND 100`, note: '여러 목표 간 절충; 0~100 / NULL=미확인']
+  contingency decimal(5,2) [check: `contingency BETWEEN 0 AND 100`, note: '최악의 상황 대비; 0~100 / NULL=미확인']
+  metadata jsonb [not null, default: `'{}'::jsonb`, note: 'weight / sourceIds / reason']
+
+  Note: '의사결정 방식: 선택하기 전 정보를 처리하고 대안을 고르는 방식. 제외: 선택 후 실제 이행·감정 강도.'
+}
+
+Table public.profile_habits {
+  id bigint [pk, increment]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
+  wake_regularity decimal(5,2) [check: `wake_regularity BETWEEN 0 AND 100`, note: '기상 시각 규칙성; 0~100 / NULL=미확인']
+  sleep_regularity decimal(5,2) [check: `sleep_regularity BETWEEN 0 AND 100`, note: '취침 시각 규칙성; 0~100 / NULL=미확인']
+  meal_regularity decimal(5,2) [check: `meal_regularity BETWEEN 0 AND 100`, note: '식사 시각 규칙성; 0~100 / NULL=미확인']
+  exercise decimal(5,2) [check: `exercise BETWEEN 0 AND 100`, note: '운동 실천; 0~100 / NULL=미확인']
+  health_checks decimal(5,2) [check: `health_checks BETWEEN 0 AND 100`, note: '건강 상태 점검; 0~100 / NULL=미확인']
+  plan_recording decimal(5,2) [check: `plan_recording BETWEEN 0 AND 100`, note: '계획 기록; 0~100 / NULL=미확인']
+  plan_execution decimal(5,2) [check: `plan_execution BETWEEN 0 AND 100`, note: '계획 이행; 0~100 / NULL=미확인']
+  deadline decimal(5,2) [check: `deadline BETWEEN 0 AND 100`, note: '마감 준수; 0~100 / NULL=미확인']
+  punctuality decimal(5,2) [check: `punctuality BETWEEN 0 AND 100`, note: '약속 시간 준수; 0~100 / NULL=미확인']
+  physical_order decimal(5,2) [check: `physical_order BETWEEN 0 AND 100`, note: '물리적 정리; 0~100 / NULL=미확인']
+  digital_order decimal(5,2) [check: `digital_order BETWEEN 0 AND 100`, note: '디지털 자료 정리; 0~100 / NULL=미확인']
+  expense_tracking decimal(5,2) [check: `expense_tracking BETWEEN 0 AND 100`, note: '지출 기록; 0~100 / NULL=미확인']
+  budget_adherence decimal(5,2) [check: `budget_adherence BETWEEN 0 AND 100`, note: '예산 준수; 0~100 / NULL=미확인']
+  saving decimal(5,2) [check: `saving BETWEEN 0 AND 100`, note: '저축 실행; 0~100 / NULL=미확인']
+  learning decimal(5,2) [check: `learning BETWEEN 0 AND 100`, note: '꾸준한 학습; 0~100 / NULL=미확인']
+  reading decimal(5,2) [check: `reading BETWEEN 0 AND 100`, note: '독서 실행; 0~100 / NULL=미확인']
+  procrastination decimal(5,2) [check: `procrastination BETWEEN 0 AND 100`, note: '할 일 미루기; 0~100 / NULL=미확인']
+  multitasking decimal(5,2) [check: `multitasking BETWEEN 0 AND 100`, note: '동시 작업; 0~100 / NULL=미확인']
+  rest decimal(5,2) [check: `rest BETWEEN 0 AND 100`, note: '휴식 확보; 0~100 / NULL=미확인']
+  review decimal(5,2) [check: `review BETWEEN 0 AND 100`, note: '완료 후 검토; 0~100 / NULL=미확인']
+  metadata jsonb [not null, default: `'{}'::jsonb`, note: 'weight / sourceIds / reason']
+
+  Note: '생활·실행 습관: 구체적으로 반복해서 실행한 행동. 제외: 희망·계획·선호만으로 추정한 행동.'
+}
+
+Table public.profile_relations {
+  id bigint [pk, increment]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
+  social_orientation decimal(5,2) [check: `social_orientation BETWEEN 0 AND 100`, note: '사회적 교류 지향; 0~100 / NULL=미확인']
+  stranger_approach decimal(5,2) [check: `stranger_approach BETWEEN 0 AND 100`, note: '낯선 사람에게 먼저 접근; 0~100 / NULL=미확인']
+  contact_initiation decimal(5,2) [check: `contact_initiation BETWEEN 0 AND 100`, note: '관계 유지 연락 주도; 0~100 / NULL=미확인']
+  self_disclosure decimal(5,2) [check: `self_disclosure BETWEEN 0 AND 100`, note: '개인적 정보 공개; 0~100 / NULL=미확인']
+  intimacy_speed decimal(5,2) [check: `intimacy_speed BETWEEN 0 AND 100`, note: '친밀감 형성 속도; 0~100 / NULL=미확인']
+  personal_space decimal(5,2) [check: `personal_space BETWEEN 0 AND 100`, note: '관계에서 필요한 개인 공간; 0~100 / NULL=미확인']
+  respect_boundaries decimal(5,2) [check: `respect_boundaries BETWEEN 0 AND 100`, note: '상대의 경계 존중; 0~100 / NULL=미확인']
+  assert_boundaries decimal(5,2) [check: `assert_boundaries BETWEEN 0 AND 100`, note: '자신의 경계 명시; 0~100 / NULL=미확인']
+  ask_help decimal(5,2) [check: `ask_help BETWEEN 0 AND 100`, note: '도움 요청; 0~100 / NULL=미확인']
+  give_help decimal(5,2) [check: `give_help BETWEEN 0 AND 100`, note: '도움 제공; 0~100 / NULL=미확인']
+  role_coordination decimal(5,2) [check: `role_coordination BETWEEN 0 AND 100`, note: '협업 역할 조율; 0~100 / NULL=미확인']
+  leadership decimal(5,2) [check: `leadership BETWEEN 0 AND 100`, note: '집단에서의 주도권 행사; 0~100 / NULL=미확인']
+  trust_speed decimal(5,2) [check: `trust_speed BETWEEN 0 AND 100`, note: '타인 신뢰 형성 속도; 0~100 / NULL=미확인']
+  conflict_facing decimal(5,2) [check: `conflict_facing BETWEEN 0 AND 100`, note: '갈등 상황 직접 대면; 0~100 / NULL=미확인']
+  compromise decimal(5,2) [check: `compromise BETWEEN 0 AND 100`, note: '갈등에서 타협안 탐색; 0~100 / NULL=미확인']
+  assert_position decimal(5,2) [check: `assert_position BETWEEN 0 AND 100`, note: '갈등에서 자기 입장 관철; 0~100 / NULL=미확인']
+  apology decimal(5,2) [check: `apology BETWEEN 0 AND 100`, note: '잘못 인정·사과; 0~100 / NULL=미확인']
+  repair decimal(5,2) [check: `repair BETWEEN 0 AND 100`, note: '관계 회복 시도; 0~100 / NULL=미확인']
+  perspective_check decimal(5,2) [check: `perspective_check BETWEEN 0 AND 100`, note: '상대 관점 확인; 0~100 / NULL=미확인']
+  reciprocity decimal(5,2) [check: `reciprocity BETWEEN 0 AND 100`, note: '관계의 상호성 기대; 0~100 / NULL=미확인']
+  metadata jsonb [not null, default: `'{}'::jsonb`, note: 'weight / sourceIds / reason']
+
+  Note: '대인관계 방식: 관계를 형성·조율·유지할 때의 행동 경향. 제외: 단순 감정 반응·문장 형식.'
+}
+
+Table public.profile_expression {
+  id bigint [pk, increment]
+  member_email varchar(254) [not null, unique, ref: - public.member.email]
+  formality decimal(5,2) [check: `formality BETWEEN 0 AND 100`, note: '격식; 0~100 / NULL=미확인']
+  directness decimal(5,2) [check: `directness BETWEEN 0 AND 100`, note: '직설성; 0~100 / NULL=미확인']
+  certainty decimal(5,2) [check: `certainty BETWEEN 0 AND 100`, note: '단정성; 0~100 / NULL=미확인']
+  sentence_length decimal(5,2) [check: `sentence_length BETWEEN 0 AND 100`, note: '문장 길이; 0~100 / NULL=미확인']
+  detail decimal(5,2) [check: `detail BETWEEN 0 AND 100`, note: '설명 상세도; 0~100 / NULL=미확인']
+  point_first decimal(5,2) [check: `point_first BETWEEN 0 AND 100`, note: '핵심 선제시; 0~100 / NULL=미확인']
+  examples decimal(5,2) [check: `examples BETWEEN 0 AND 100`, note: '예시 사용; 0~100 / NULL=미확인']
+  metaphors decimal(5,2) [check: `metaphors BETWEEN 0 AND 100`, note: '비유 사용; 0~100 / NULL=미확인']
+  humor decimal(5,2) [check: `humor BETWEEN 0 AND 100`, note: '유머 사용; 0~100 / NULL=미확인']
+  irony decimal(5,2) [check: `irony BETWEEN 0 AND 100`, note: '반어·풍자 사용; 0~100 / NULL=미확인']
+  emotion_words decimal(5,2) [check: `emotion_words BETWEEN 0 AND 100`, note: '감정어 사용; 0~100 / NULL=미확인']
+  emphasis decimal(5,2) [check: `emphasis BETWEEN 0 AND 100`, note: '강조 표현; 0~100 / NULL=미확인']
+  hedging decimal(5,2) [check: `hedging BETWEEN 0 AND 100`, note: '완곡 표현; 0~100 / NULL=미확인']
+  questions decimal(5,2) [check: `questions BETWEEN 0 AND 100`, note: '질문 사용; 0~100 / NULL=미확인']
+  clarification decimal(5,2) [check: `clarification BETWEEN 0 AND 100`, note: '되묻기·요약 확인; 0~100 / NULL=미확인']
+  terminology decimal(5,2) [check: `terminology BETWEEN 0 AND 100`, note: '전문용어 사용; 0~100 / NULL=미확인']
+  slang decimal(5,2) [check: `slang BETWEEN 0 AND 100`, note: '구어·속어 사용; 0~100 / NULL=미확인']
+  emoji decimal(5,2) [check: `emoji BETWEEN 0 AND 100`, note: '이모지 사용; 0~100 / NULL=미확인']
+  structure decimal(5,2) [check: `structure BETWEEN 0 AND 100`, note: '목록·구조화 사용; 0~100 / NULL=미확인']
+  personal_examples decimal(5,2) [check: `personal_examples BETWEEN 0 AND 100`, note: '개인 경험 인용; 0~100 / NULL=미확인']
+  metadata jsonb [not null, default: `'{}'::jsonb`, note: 'weight / sourceIds / reason']
+
+  Note: '언어·표현 방식: 사용자 원문의 발화·서술 형식. 제외: AI 답변의 말투·내용의 가치관·실제 행동.'
+}
+
+
+
+TableGroup conversation {
+  public.member
+  public.sessions
+  public.session_messages
+  public.context
+  public.context_summaries
+}
+
+TableGroup experiment_runs {
+  public.runs
+}
+
+TableGroup access_management {
+  public.invitations
+  public.access_grants
+  public.viewer_groups
+  public.clone_access_history
+}
+
+TableGroup social_login {
+  public.social_identities
+}
+
+TableGroup account_settings {
+  public.everme_settings
+}
+
+TableGroup clone_readiness {
+  public.clone_assessments
+  public.clone_assessment_domains
+  public.clone_validation_cases
+  public.conversation_starters
+}
+
+TableGroup long_term_memory {
+  public.vector_store
+}
+
+TableGroup analysis_profiles {
+  public.profile_emotion
+  public.profile_values
+  public.profile_interests
+  public.profile_decision
+  public.profile_habits
+  public.profile_relations
+  public.profile_expression
+}
+
+
+Ref: context.source_message_id <>? context.is_active
+
+
+Ref: context.id <? context.is_active
