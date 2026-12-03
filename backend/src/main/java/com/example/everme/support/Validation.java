@@ -65,7 +65,7 @@ public class Validation {
     for (Object pointValue : observations) {
       Map<String, Object> point = JsonUtils.map(pointValue);
       String code = JsonUtils.text(point.get("code"));
-      catalog.element(code);
+      catalog.getElementDefinition(code);
       if (!seen.add(code)) {
         throw ApiException.invalid("분석 요소가 중복되었습니다.");
       }

@@ -24,7 +24,7 @@ public class Catalog {
   private final Map<String, List<String>> domains = new LinkedHashMap<>();
 
   // 생성자
-  // 7개 영역·140개 요소의 구조와 갱신 정책을 검증하고 요소 코드와 영역별 코드 목록의 색인을 만든다.
+  // 7개 영역과 140개 요소의 갱신 정책을 확인하고, 코드로 찾을 수 있도록 정리한다.
   public Catalog(Map<String, Object> source) {
     document = JsonUtils.copy(source);
     if (!"element-cap-v1".equals(JsonUtils.text(document.get("updatePolicyVersion")))) {
@@ -61,7 +61,7 @@ public class Catalog {
     }
   }
 
-  // analysis/catalog.json을 읽어 검증된 일반 서비스용 카탈로그를 생성한다.
+  // analysis/catalog.json을 읽어 카탈로그를 만든다. 내용 검증은 생성자에서 처리한다.
   @SuppressWarnings("unchecked")
   public static Catalog load(ObjectMapper json) throws IOException {
     try (InputStream in = new ClassPathResource("analysis/catalog.json").getInputStream()) {
@@ -69,13 +69,8 @@ public class Catalog {
     }
   }
 
-  // 전체 카탈로그의 복사본을 반환해 호출부의 변경이 원본에 영향을 주지 않도록 한다.
-  public Map<String, Object> document() {
-    return JsonUtils.copy(document);
-  }
-
-  // 공통 점수 기준과 경계·반례 설명의 중복을 줄여 AI 분석 입력용 카탈로그를 구성한다.
-  public Map<String, Object> analysisDocument() {
+  // AI에 전달할 카탈로그를 만든다. 반복되는 점수 기준과 설명은 한곳에 모은다.
+  public Map<String, Object> buildAnalysisDocument() {
     Map<String, Object> result = JsonUtils.object();
     result.put("anchorRule", "각 요소의 anchorRef가 가리키는 anchorDefinitions의 점수 해석을 적용한다.");
     Map<String, Object> anchorDefinitions = JsonUtils.child(result, "anchorDefinitions");
@@ -129,42 +124,37 @@ public class Catalog {
     return result;
   }
 
-  // 영역 코드별 요소 코드 목록을 수정할 수 없는 맵으로 반환한다.
-  public Map<String, List<String>> domains() {
+  // 영역별 요소 코드 목록을 반환한다. 반환된 맵은 수정할 수 없다.
+  public Map<String, List<String>> getElementCodesByDomain() {
     return Collections.unmodifiableMap(domains);
   }
 
-  // 등록된 전체 요소 코드를 수정할 수 없는 집합으로 반환한다.
-  public Set<String> codes() {
+  // 전체 요소 코드를 반환한다. 반환된 집합은 수정할 수 없다.
+  public Set<String> getElementCodes() {
     return Collections.unmodifiableSet(elements.keySet());
   }
 
-  // 요소 정의의 복사본을 반환하고 등록되지 않은 코드이면 잘못된 요청 예외를 발생시킨다.
-  public Map<String, Object> element(String code) {
-    if (!elements.containsKey(code)) {
+  // 요소 설명과 설정을 복사해서 반환한다. 없는 코드면 예외를 던진다.
+  public Map<String, Object> getElementDefinition(String elementCode) {
+    if (!elements.containsKey(elementCode)) {
       throw ApiException.bad("알 수 없는 분석 요소입니다.");
     }
-    return JsonUtils.copy(elements.get(code));
+    return JsonUtils.copy(elements.get(elementCode));
   }
 
-  // 요소 코드에 대응하는 DB 컬럼명을 반환한다.
-  public String column(String code) {
-    return JsonUtils.text(element(code).get("column"));
+  // 이 요소의 점수가 저장되는 DB 컬럼명을 반환한다.
+  public String getColumnName(String elementCode) {
+    return JsonUtils.text(getElementDefinition(elementCode).get("column"));
   }
 
-  // 요소별 점수 갱신 정책에 정의된 최대 가중치를 반환한다.
-  public int maxWeight(String code) {
-    return JsonUtils.integer(JsonUtils.path(element(code), "updatePolicy", "maxWeight"));
+  // 점수 갱신에 사용할 수 있는 최대 가중치를 반환한다.
+  public int getMaxWeight(String elementCode) {
+    return JsonUtils.integer(JsonUtils.path(getElementDefinition(elementCode), "updatePolicy", "maxWeight"));
   }
 
-  // 카탈로그에 정의된 점수 갱신 정책의 버전을 반환한다.
-  public String policyVersion() {
-    return JsonUtils.text(document.get("updatePolicyVersion"));
-  }
-
-  // 등록된 분석 영역인지 검사하고 등록되지 않은 코드이면 잘못된 요청 예외를 발생시킨다.
-  public void requireDomain(String code) {
-    if (!domains.containsKey(code)) {
+  // 카탈로그에 없는 영역 코드면 예외를 던진다.
+  public void validateDomainCode(String domainCode) {
+    if (!domains.containsKey(domainCode)) {
       throw ApiException.bad("알 수 없는 분석 영역입니다.");
     }
   }

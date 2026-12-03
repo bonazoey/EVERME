@@ -219,7 +219,7 @@ export default function CloneDashboard() {
                         <div
                             className="relative size-40 shrink-0"
                             role="img"
-                            aria-label={completeness === null ? "정보 충분성 불러오는 중" : `정보 충분성 ${completeness}%`}
+                            aria-label={completeness === null ? "불러오는 중" : `${completeness}%`}
                         >
                             <svg
                                 viewBox="0 0 128 128"
@@ -254,7 +254,6 @@ export default function CloneDashboard() {
                                     {completeness ?? "—"}
                                     {completeness !== null && <span className="text-[17px]">%</span>}
                                 </strong>
-                                <span className="text-[11px] text-muted">정보 충분성</span>
                             </div>
                         </div>
                         <div className="min-w-0">
@@ -296,9 +295,6 @@ export default function CloneDashboard() {
                     >
                         <strong className="mb-2 block text-green">{activeKeyword?.label ?? "발견한 키워드가 없어요"}</strong>
                         {activeKeyword?.description ?? "대화를 나누며 나의 관심사와 성향을 알아가 봐요."}
-                    </p>
-                    <p className="text-[12px] text-muted m-0">
-                        대화가 쌓이면 나의 모습도 함께 업데이트돼요.
                     </p>
                 </Card>
 

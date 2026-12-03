@@ -104,7 +104,7 @@ public class DashboardAssessmentService {
       sourceInput.add(Map.of("id", id, "user_text", source.get("user_text")));
     }
     Map<String, List<String>> allowedEvidence = new LinkedHashMap<>();
-    for (String code : catalog.codes()) {
+    for (String code : catalog.getElementCodes()) {
       Set<String> linked = new HashSet<>();
       for (Object id : JsonUtils.list(JsonUtils.path(elements, code, "sourceIds"))) linked.add(id.toString());
       List<String> allowed = new ArrayList<>();
@@ -116,7 +116,7 @@ public class DashboardAssessmentService {
     }
     Map<String, Object> input = new LinkedHashMap<>();
     input.put("profile", snapshot);
-    input.put("catalog", catalog.analysisDocument());
+    input.put("catalog", catalog.buildAnalysisDocument());
     input.put("sources", sourceInput);
     input.put("allowedEvidence", allowedEvidence);
     input.put("policy", Map.of("version", POLICY, "weights", WEIGHTS, "levels", LEVELS,
@@ -127,12 +127,12 @@ public class DashboardAssessmentService {
     Ai.Result result = ai.structured("analysis", Prompts.DASHBOARD_ASSESSMENT, input, schemas.dashboardAssessment(catalog, allowedEvidence));
     Validation.text(JsonUtils.text(JsonUtils.path(result.data(), "summaryProfile", "title")), 200, "요약 프로필 제목");
     Validation.text(JsonUtils.text(JsonUtils.path(result.data(), "summaryProfile", "description")), 4000, "요약 프로필");
-    if (!JsonUtils.map(result.data().get("domains")).keySet().equals(catalog.domains().keySet())) {
+    if (!JsonUtils.map(result.data().get("domains")).keySet().equals(catalog.getElementCodesByDomain().keySet())) {
       throw ApiException.invalid("평가에는 7개 분류가 정확히 한 번씩 필요합니다.");
     }
     List<CloneAssessmentDomains> domains = new ArrayList<>();
     BigDecimal total = BigDecimal.ZERO;
-    for (String code : catalog.domains().keySet()) {
+    for (String code : catalog.getElementCodesByDomain().keySet()) {
       Map<String, Object> verdict = JsonUtils.map(JsonUtils.path(result.data(), "domains", code));
       CloneAssessmentDomains domain = domain(code, verdict, elements, validIds);
       domains.add(domain);
@@ -196,7 +196,7 @@ public class DashboardAssessmentService {
     Set<String> covered = new HashSet<>();
     for (Object item : evidence) {
       String element = JsonUtils.text(JsonUtils.path(item, "code"));
-      if (!catalog.domains().get(code).contains(element)) throw ApiException.invalid("평가 근거의 분류가 다릅니다.");
+      if (!catalog.getElementCodesByDomain().get(code).contains(element)) throw ApiException.invalid("평가 근거의 분류가 다릅니다.");
       if (!covered.add(element)) throw ApiException.invalid("평가 근거 요소가 중복되었습니다.");
       List<Object> known = JsonUtils.list(JsonUtils.path(elements, element, "sourceIds"));
       Set<String> knownIds = new HashSet<>();

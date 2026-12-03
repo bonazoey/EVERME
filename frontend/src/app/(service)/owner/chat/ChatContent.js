@@ -1,5 +1,7 @@
 "use client";
 
+import { createUuid } from "@/common/uuid";
+
 import { Fragment, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
 import { cachedOwnerTopics, correctOwnerMessage, deleteOwnerMessage, ensureOwnerTopics, getOwnerConversation, getOwnerMessageAudio, refreshOwnerTopics, regenerateOwnerMessage, stopOwnerMessage, stopOwnerMessageAudio, streamOwnerMessage } from "@/app/apis/conversationApi";
@@ -440,7 +442,7 @@ export default function ChatContent({
       }
       requestRef.current = true;
       const controller = new AbortController();
-      const requestId = crypto.randomUUID();
+      const requestId = createUuid();
       streamRef.current = { controller, requestId };
       setSending(true);
       setError("");

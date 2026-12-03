@@ -43,6 +43,7 @@ docs/
 !backend/clone-lab/docs/**
 output/
 notes/
+backend/legacy/
 
 # backend rules (scoped to /backend)
 /backend/**/HELP.md

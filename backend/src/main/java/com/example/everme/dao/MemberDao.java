@@ -1,6 +1,5 @@
 package com.example.everme.dao;
 
-import java.util.List;
 import java.util.Map;
 
 import org.apache.ibatis.annotations.Mapper;
@@ -46,11 +45,9 @@ public interface MemberDao {
 
     int reactivate(@Param("email") String email);
 
-    void insertLabMember(@Param("email") String email, @Param("name") String name, @Param("persona") String persona);
     int updateProfileVersion(@Param("email") String email, @Param("profileVersion") long profileVersion);
     Member selectMemberByEmail(@Param("email") String email);
     Map<String, Object> selectMember(@Param("email") String email);
     Map<String, Object> selectMemberForUpdate(@Param("email") String email);
     Long selectNextSerialValue(@Param("schemaName") String schemaName, @Param("tableName") String tableName, @Param("columnName") String columnName);
-    List<Map<String, Object>> selectAllMembers();
 }

@@ -44,15 +44,10 @@ public class ProfileService {
         this.tx = tx;
     }
 
-    // [V] 사용자 생성 시 초기 행을 만든다.
-    public void initialize(String domain, String user) {
-        insertProfile(domain, user);
-    }
-
     // 영역별 프로필을 조회해 각 요소의 점수, 가중치, 근거를 하나로 묶는다.
     public Map<String, Object> profile(String email) {
         Map<String, Object> result = new LinkedHashMap<>();
-        for (Entry<String, List<String>> domain : catalog.domains().entrySet()) {
+        for (Entry<String, List<String>> domain : catalog.getElementCodesByDomain().entrySet()) {
             Object profile = selectProfile(domain.getKey(), email);
 
             if (profile == null) { // 일반 회원가입으로 만든 회원도 처음 분석을 사용할 때 분야별 행을 준비한다.
@@ -64,7 +59,7 @@ public class ProfileService {
             Object metadata = row.getPropertyValue("metadata");
 
             for (String code : domain.getValue()) {
-                String property = JdbcUtils.convertUnderscoreNameToPropertyName(catalog.column(code));
+                String property = JdbcUtils.convertUnderscoreNameToPropertyName(catalog.getColumnName(code));
                 Map<String, Object> point = new LinkedHashMap<>();
 
                 point.put("score", (BigDecimal) row.getPropertyValue(property));
@@ -113,7 +108,7 @@ public class ProfileService {
 
     // 선택한 분야의 기존 DB 행만 조회한다. 미수집 분야 조회로 초기 행을 생성하지 않는다.
     public Object domainProfile(String email, String domain) {
-        catalog.requireDomain(domain); // 예외 처리 부분인데 불필요한 거 같아서 나중에 다시 확인
+        catalog.validateDomainCode(domain); // 예외 처리 부분인데 불필요한 거 같아서 나중에 다시 확인
         if (memberDao.selectMember(email) == null) {
             throw new ApiException(404, "회원을 찾을 수 없습니다.");
         }
@@ -125,11 +120,11 @@ public class ProfileService {
         Object trait = domainProfile(email, domain);
         BeanWrapper row = trait == null ? null : new BeanWrapperImpl(trait);
         List<Map<String, Object>> elements = new ArrayList<>();
-        for (String code : catalog.domains().get(domain)) {
-            String property = JdbcUtils.convertUnderscoreNameToPropertyName(catalog.column(code));
+        for (String code : catalog.getElementCodesByDomain().get(domain)) {
+            String property = JdbcUtils.convertUnderscoreNameToPropertyName(catalog.getColumnName(code));
             Map<String, Object> element = new LinkedHashMap<>();
             element.put("code", code);
-            element.put("label", catalog.element(code).get("label"));
+            element.put("label", catalog.getElementDefinition(code).get("label"));
             element.put("score", row == null ? null : (BigDecimal) row.getPropertyValue(property));
             elements.add(element);
         }
@@ -138,13 +133,13 @@ public class ProfileService {
 
     // 요소별 점수와 근거를 영역별 DB 행에 반영한다.
     public void updateProfile(String user, Map<String, Object> profile) {
-        for (Entry<String, List<String>> domain : catalog.domains().entrySet()) {
+        for (Entry<String, List<String>> domain : catalog.getElementCodesByDomain().entrySet()) {
             Map<String, Object> scores = new LinkedHashMap<>();
             Map<String, Object> metadata = new LinkedHashMap<>();
             for (String code : domain.getValue()) {
                 Object point = profile.get(code);
                 Object score = JsonUtils.path(point, "score");
-                scores.put(catalog.column(code), JsonUtils.isNumber(score) ? JsonUtils.decimal(score) : null);
+                scores.put(catalog.getColumnName(code), JsonUtils.isNumber(score) ? JsonUtils.decimal(score) : null);
                 metadata.put(code, point);
             }
             SqlIdentifiers.profileColumns(scores.keySet());
@@ -199,7 +194,7 @@ public class ProfileService {
         for (Object observationValue : observations) {
             Map<String, Object> observation = JsonUtils.map(observationValue);
             String code = JsonUtils.text(observation.get("code"));
-            int cap = catalog.maxWeight(code);
+            int cap = catalog.getMaxWeight(code);
             if (!seen.add(code)) {
                 throw ApiException.invalid("Duplicate merge element");
             }

@@ -6,8 +6,8 @@
       AND segment_no > #{completedBlocks}
   ]]></delete>
 
-  <select id="selectAllContextSummaries" resultType="map"><![CDATA[
-    SELECT id,session_id,segment_no,start_message_id,end_message_id,content
+  <select id="selectAllContextSummaries" resultType="com.example.everme.entity.ContextSummaries"><![CDATA[
+    SELECT id,session_id,segment_no,start_message_id,end_message_id,content,created_at
     FROM public.context_summaries WHERE session_id=#{sessionId} ORDER BY segment_no
   ]]></select>
 

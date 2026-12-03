@@ -229,7 +229,7 @@ export default function AppSidebar({ viewer, active, chat }) {
     ]
     : [
       ["chat", "AI 대화", "chat", "/owner/chat"],
-      ["clone", "AI 클론", "user", "/owner/clone"],
+      ["clone", "자기 분석 현황", "user", "/owner/clone"],
       ["members", "정보이용자 관리", "users", "/owner/members"],
     ];
   return (

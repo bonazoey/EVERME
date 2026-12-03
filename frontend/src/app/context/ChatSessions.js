@@ -1,5 +1,7 @@
 "use client";
 
+import { createUuid } from "@/common/uuid";
+
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AuthContext } from "./AuthContext";
 import { getOwnerConversations } from "@/app/apis/conversationApi";
@@ -262,10 +264,10 @@ function MemberChatSessionsProvider({ children, jwt }) {
     return () => controller.abort();
   }, [jwt]);
   function startConversation() {
-    return crypto.randomUUID();
+    return createUuid();
   }
   const completeConversation = useCallback((mode, text, conversationId, path, serverTitle) => {
-    const id = conversationId ?? crypto.randomUUID();
+    const id = conversationId ?? createUuid();
     const title = serverTitle?.trim() || text.slice(0, 30);
     setConversations((previous) => {
       if (deletedConversations.current.has(`${mode}:${id}`)) return previous;

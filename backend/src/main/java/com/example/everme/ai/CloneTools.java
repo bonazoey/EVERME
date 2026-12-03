@@ -134,7 +134,7 @@ public class CloneTools {
 
   // 정보이용자 접근 등급으로 볼 수 있는 분석 프로필 요소만 조회하는 도구를 구성하는 메소드
   public ToolCallback profile(String owner, int maxAccessLevel) {
-    List<String> codes = catalog.codes().stream()
+    List<String> codes = catalog.getElementCodes().stream()
         .filter(code -> profileVisible(code, maxAccessLevel))
         .toList();
     return callback(
@@ -162,7 +162,7 @@ public class CloneTools {
     for (String code : codes) {
       // 도구 스키마에서 빠진 요소를 모델이 요청해도 접근 등급 밖이면 결과에 넣지 않는다.
       if (!profileVisible(code, maxAccessLevel)) continue;
-      Map<String, Object> definition = catalog.element(code);
+      Map<String, Object> definition = catalog.getElementDefinition(code);
       Object point = profile.get(code);
       if (JsonUtils.isNumber(JsonUtils.path(point, "score"))) {
         Map<String, Object> detail = JsonUtils.object();

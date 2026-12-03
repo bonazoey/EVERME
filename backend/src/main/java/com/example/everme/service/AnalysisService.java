@@ -97,7 +97,7 @@ public class AnalysisService {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("sources", sources);
         input.put("summaries", List.of());
-        input.put("catalog", catalog.analysisDocument());
+        input.put("catalog", catalog.buildAnalysisDocument());
         input.put("maxMemories", 40);
         input.put("maxReasonLength", 1000);
         result = ai.structured("analysis", Prompts.ANALYSIS, input, schemas.analysis(catalog)).data();

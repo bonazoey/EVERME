@@ -96,9 +96,6 @@
 
 
 
-<select id="selectAllMembers" resultType="map"><![CDATA[
-    SELECT email,name,profile_version,created_at FROM public.member WHERE is_active=true ORDER BY created_at DESC
-  ]]></select>
 
   <select id="selectMember" resultType="map"><![CDATA[
     SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND is_active=true
@@ -108,9 +105,6 @@
     SELECT email,name,persona::text,profile_version FROM public.member WHERE email=#{email} AND is_active=true FOR UPDATE
   ]]></select>
 
-  <insert id="insertLabMember"><![CDATA[
-    INSERT INTO public.member(email,name,persona,is_active) VALUES(#{email},#{name},CAST(#{persona} AS jsonb),true)
-  ]]></insert>
 
   <update id="updateProfileVersion"><![CDATA[
     UPDATE public.member SET profile_version=profile_version+1
