@@ -142,6 +142,7 @@ Table public.viewer_groups {
   id bigint [pk, increment]
   owner_email varchar(254) [not null, ref: > public.member.email]
   name varchar(80) [not null]
+  max_access_level int [not null, default: 1, note: '그룹 접근 범위. 그룹원의 개인 최대 접근 등급은 이 값을 넘을 수 없다']
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
   deleted_at timestamptz [note: '그룹 해제 시 기록. 구성원의 접근 권한 자체는 유지']
@@ -152,6 +153,7 @@ Table public.viewer_groups {
   }
   checks {
     `length(trim(name)) > 0` [name: 'viewer_groups_name_not_blank']
+    `max_access_level BETWEEN 1 AND 4` [name: 'viewer_groups_max_access_level_range']
   }
   Note: '''
     그룹 이동·해제는 access_grants.group_id 변경으로 처리하므로 별도 그룹 구성원 테이블은 두지 않는다.

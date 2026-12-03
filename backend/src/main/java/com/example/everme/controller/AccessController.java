@@ -28,7 +28,7 @@ public class AccessController {
         return service;
     }
 
-    // 정보이용자 목록 조회: 이용 중·철회된 권한과 아직 수락되지 않은 초대를 이메일당 한 행으로 반환한다.
+    // 정보이용자 목록 조회: 이용 중 권한과 아직 수락되지 않은 초대를 이메일당 한 행으로 반환한다. 삭제(철회)한 이용자는 빠진다.
     // FR-071, 074, 075
     @GetMapping("/members")
     public ResponseEntity<?> members(@RequestHeader(value = "Authorization", required = false) String authorization,
@@ -88,10 +88,13 @@ public class AccessController {
         return null;
     }
 
-    /** FR-074-01: 그룹 구성원 등급 일괄 변경. */
+    // 그룹 접근 범위 변경: 범위를 넘는 그룹원만 그룹 범위로 낮춘다. 이후 그룹원은 이 범위보다 높게 설정할 수 없다.
+    // FR-074-01, 075
     @PatchMapping("/groups/{groupId}/access")
-    public ResponseEntity<?> groupAccess(@PathVariable("groupId") UUID groupId, @RequestBody AccessRequest request) {
-        return null;
+    public ResponseEntity<?> groupAccess(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("groupId") Long groupId, @RequestBody AccessRequest request) {
+        String owner = members.email(authorization);
+        return ResponseEntity.ok(new ApiResponse(service().changeGroupAccess(owner, groupId, request.getMaxAccessLevel())));
     }
 
     /** FR-078: 클론 접근·이용 이력. */

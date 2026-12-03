@@ -39,11 +39,14 @@ public interface InvitationDao {
   // 소유자의 기한 내 대기 중 초대 한 건의 최대 접근 등급을 바꾼다. 바뀐 행 수를 반환한다.
   int updateInvitationLevel(@Param("id") Long id, @Param("ownerEmail") String ownerEmail, @Param("maxAccessLevel") int maxAccessLevel);
 
+  // 그룹 접근 범위를 넘는 그룹 초대(응답 대기)만 그룹 범위로 낮춘다. 바뀐 행 수를 반환한다.
+  int updateInvitationLevelsOverGroup(@Param("groupId") Long groupId, @Param("ownerEmail") String ownerEmail, @Param("maxAccessLevel") int maxAccessLevel);
+
   // ------------------------------------------------------------------------------------------------------------------
   // delete (논리 삭제 / 물리 삭제)
   // ------------------------------------------------------------------------------------------------------------------
 
-  // 논리 삭제: 소유자의 응답 전(대기·만료) 초대 한 건을 cancelled로 바꿔 목록에서 제외한다. 바뀐 행 수를 반환한다.
+  // 논리 삭제: 소유자의 대기·만료·거절 초대 한 건을 cancelled로 바꿔 목록에서 제외한다(거절 시각은 지움). 바뀐 행 수를 반환한다.
   int deleteInvitation(@Param("id") Long id, @Param("ownerEmail") String ownerEmail);
 
   // ------------------------------------------------------------------------------------------------------------------
@@ -68,6 +71,9 @@ public interface InvitationDao {
   // 초대받은 이메일로 가입한 활성 회원이 있는지 확인한다(대소문자 무시).
   boolean existsActiveMember(@Param("email") String email);
 
-  // 소유자의 삭제되지 않은 그룹인지 확인한다.
-  boolean existsOwnerGroup(@Param("ownerEmail") String ownerEmail, @Param("groupId") Long groupId);
+  // 소유자의 삭제되지 않은 그룹의 접근 범위를 조회한다. 그룹이 없으면 null이다.
+  Integer selectViewerGroupLevel(@Param("ownerEmail") String ownerEmail, @Param("groupId") Long groupId);
+
+  // 소유자의 초대 한 건이 속한 그룹의 접근 범위를 조회한다. 그룹이 없거나 삭제됐으면 null이다.
+  Integer selectInvitationGroupLevel(@Param("id") Long id, @Param("ownerEmail") String ownerEmail);
 }

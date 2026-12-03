@@ -10,6 +10,7 @@ import Field from "@/components/Field";
 import Icon from "@/components/Icon";
 import {
   accessLabel,
+  changeGroupAccess,
   changeMemberAccess,
   deleteMember,
   getGroups,
@@ -17,18 +18,15 @@ import {
   invitationErrorMessage,
   sendInvitation,
 } from "@/app/apis/invitationApi";
-// 서버 상태값을 화면 표기로 바꾼다.
+// 서버 상태값을 화면 표기로 바꾼다. 삭제(철회)한 이용자는 서버 목록에 오지 않는다.
 const memberStatusLabels = {
   active: "정상",
   pending: "초대 중",
   rejected: "초대 거절",
   expired: "초대 만료",
-  revoked: "삭제",
 };
 // 이용 중이 아니어서 접근 범위를 바꿀 수 없는 상태
-const inactiveStatuses = ["삭제", "초대 거절", "초대 만료"];
-// 삭제할 수 없는 상태(이미 삭제됨, 거절된 초대는 서버가 기록을 보존)
-const undeletableStatuses = ["삭제", "초대 거절"];
+const inactiveStatuses = ["초대 거절", "초대 만료"];
 // 슬라이더를 끄는 동안 요청이 몰리지 않도록 마지막 값만 이 시간 뒤에 저장한다.
 const ACCESS_SAVE_DELAY_MS = 400;
 // 정보이용자·그룹 목록을 함께 불러와 화면에서 쓰는 형태(그룹은 이름으로 연결)로 바꾼다.
@@ -37,11 +35,11 @@ async function fetchMembers() {
     getMembers(),
     getGroups(),
   ]);
-  // 그룹별 등급 설정은 아직 DB에 없어, 구성원이 없는 그룹은 L1로 표시한다.
+  // 그룹 level은 그룹 접근 범위(그룹원 개인 등급의 상한)다.
   const groups = groupResponse.data.items.map((group) => ({
     id: group.id,
     name: group.name,
-    level: 1,
+    level: group.maxAccessLevel ?? 1,
   }));
   const groupNames = new Map(groups.map((group) => [group.id, group.name]));
   const members = memberResponse.data.items.map((item) => ({
@@ -65,16 +63,13 @@ function AccessSlider({
   value,
   label,
   disabled,
-  mixed,
   onChange,
   fullWidth = false,
 }) {
   return (
     <div className={`${fullWidth ? "w-full" : "w-60"} py-1`}>
       <div className="text-[12px] font-medium text-green">
-        {mixed
-          ? "개별 설정 · 변경 시 일괄 적용"
-          : `L${value} · ${accessLevels[value - 1]}`}
+        {`L${value} · ${accessLevels[value - 1]}`}
       </div>
       <div className={`relative h-4 ${disabled ? "opacity-40" : ""}`}>
         <div
@@ -96,11 +91,7 @@ function AccessSlider({
           value={value}
           disabled={disabled}
           aria-label={`${label} 접근 범위`}
-          aria-valuetext={
-            mixed
-              ? "구성원별 접근 범위가 다름"
-              : `L${value} ${accessLevels[value - 1]}`
-          }
+          aria-valuetext={`L${value} ${accessLevels[value - 1]}`}
           onChange={(event) => onChange(Number(event.target.value))}
           className="relative z-10 m-0 block h-4 w-full cursor-pointer appearance-none bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green disabled:cursor-not-allowed [&::-webkit-slider-runnable-track]:h-1.5 [&::-webkit-slider-runnable-track]:bg-transparent [&::-webkit-slider-thumb]:-mt-0.75 [&::-webkit-slider-thumb]:size-3 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-green [&::-moz-range-track]:h-1.5 [&::-moz-range-track]:bg-transparent [&::-moz-range-thumb]:size-3 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-green"
         />
@@ -208,6 +199,18 @@ export default function MembersPage() {
     );
   }
   function changePersonLevel(person, level) {
+    // 그룹원은 그룹 접근 범위보다 높게 설정할 수 없다. 범위까지만 올리고 안내한다(서버도 같은 규칙으로 거부).
+    const limit = groups.find((group) => group.name === person.group)?.level;
+    if (person.group && limit && level > limit) {
+      setInviteNotice({
+        tone: "warning",
+        text: `${person.group} 그룹의 접근 범위(${accessLabel(limit)})보다 높게 설정할 수 없어요. 그룹 범위를 먼저 올려 주세요.`,
+      });
+      level = limit;
+      if (person.level === limit) return;
+    }
+    // 그룹 슬라이더를 끄는 중이면 이 구성원의 기준 등급도 새 값으로 바꾼다.
+    groupBaselines.current.get(person.group)?.set(person.email, level);
     setMembers((current) =>
       current.map((member) =>
         member.email === person.email ? { ...member, level } : member,
@@ -230,58 +233,71 @@ export default function MembersPage() {
         }),
     );
   }
-  // 그룹 슬라이더는 이용 중·수락 전 초대 구성원의 개인 등급을 한꺼번에 바꿔 저장한다.
-  // 삭제·거절·만료된 구성원은 개인 슬라이더와 같이 건너뛴다. 그룹 자체 등급은 DB에 없어 화면에만 남는다.
+  // 그룹 슬라이더를 끄는 동안 구성원의 원래 등급. 범위를 낮췄다가 다시 올리면 원래 등급까지만 돌아간다. 저장하면 지운다.
+  const groupBaselines = useRef(new Map());
+  // 그룹 슬라이더는 그룹 접근 범위(그룹원 등급의 상한)를 바꾼다. 범위를 넘는 구성원만 범위로 낮추고 나머지는 그대로 둔다.
+  // 거절·만료된 초대는 개인 슬라이더와 같이 건너뛴다. 아직 서버에 없는 그룹(화면에서 만든 그룹)은 화면에만 반영한다.
   function changeGroupLevel(group, groupMembers, level) {
-    const targets = groupMembers.filter(
-      (person) => !inactiveStatuses.includes(person.status),
-    );
-    const targetEmails = new Set(targets.map((person) => person.email));
+    const setting = groups.find((item) => item.name === group);
+    if (!groupBaselines.current.has(group)) {
+      groupBaselines.current.set(
+        group,
+        new Map(
+          groupMembers
+            .filter((person) => !inactiveStatuses.includes(person.status))
+            .map((person) => [person.email, person.level]),
+        ),
+      );
+    }
+    const baseline = groupBaselines.current.get(group);
     setGroups((current) =>
       current.map((item) => (item.name === group ? { ...item, level } : item)),
     );
     setMembers((current) =>
       current.map((person) =>
-        targetEmails.has(person.email) ? { ...person, level } : person,
+        baseline.has(person.email)
+          ? { ...person, level: Math.min(baseline.get(person.email), level) }
+          : person,
       ),
     );
-    // 구성원 개인 슬라이더로 예약된 저장은 그룹 값으로 대신한다.
-    targets.forEach((person) => {
-      clearTimeout(accessTimers.current.get(person.email));
-      accessTimers.current.delete(person.email);
-    });
-    if (!targets.length) return;
-    scheduleSave(`group:${group}`, () =>
-      Promise.allSettled(
-        targets.map((person) => changeMemberAccess(person, level)),
-      ).then((results) => {
-        const failed = results.filter((result) => result.status === "rejected");
-        if (!failed.length) {
+    scheduleSave(`group:${group}`, () => {
+      groupBaselines.current.delete(group);
+      if (!setting?.id) return;
+      changeGroupAccess(setting.id, level)
+        .then(({ data }) =>
           setInviteNotice({
             tone: "success",
-            text: `${group} 그룹 ${targets.length}명의 접근 범위를 ${accessLabel(level)}로 바꿨어요.`,
-          });
-          return;
-        }
-        setInviteNotice({
-          tone: "warning",
-          text: `${group} 그룹 ${targets.length}명 중 ${failed.length}명의 접근 범위를 바꾸지 못했어요. ${invitationErrorMessage(failed[0].reason)}`,
+            text: `${group} 그룹의 접근 범위를 ${accessLabel(level)}로 바꿨어요.${
+              data.loweredCount
+                ? ` 범위를 넘던 구성원 ${data.loweredCount}명은 ${accessLabel(level)}로 낮췄어요.`
+                : ""
+            }`,
+          }),
+        )
+        .catch((error) => {
+          setInviteNotice({ tone: "warning", text: invitationErrorMessage(error) });
+          reloadMembers();
         });
-        reloadMembers();
-      }),
-    );
+    });
   }
   const [deleting, setDeleting] = useState(false);
-  // 이용 중이면 권한을 철회하고, 수락 전 초대면 취소한 뒤 서버 목록을 다시 불러온다.
+  // 이용 중이면 권한을 철회하고, 수락 전 초대면 취소한다. 삭제한 이용자는 화면에서 바로 빼고 서버 목록을 다시 불러온다.
   async function removePerson(person) {
     setDeleting(true);
     try {
       await deleteMember(person);
+      clearTimeout(accessTimers.current.get(person.email));
+      accessTimers.current.delete(person.email);
+      setMembers((current) =>
+        current.filter((member) => member.email !== person.email),
+      );
       setInviteNotice({
         tone: "success",
         text:
           person.kind === "invitation"
-            ? `${person.name}님에게 보낸 초대를 취소했어요.`
+            ? person.status === "초대 거절"
+              ? `${person.name}님의 거절된 초대를 목록에서 삭제했어요.`
+              : `${person.name}님에게 보낸 초대를 취소했어요.`
             : `${person.name}님은 이제 내 클론을 이용할 수 없어요.`,
       });
       closeModal();
@@ -430,14 +446,6 @@ export default function MembersPage() {
                     (person) => person.group === group,
                   );
                   const setting = groups.find((item) => item.name === group);
-                  // 그룹 슬라이더 값과 '혼합' 표시는 등급을 바꿀 수 있는 구성원(이용 중·수락 전 초대) 기준이다.
-                  const activeMembers = groupMembers.filter(
-                    (person) => !inactiveStatuses.includes(person.status),
-                  );
-                  const groupLevel = activeMembers[0]?.level ?? setting?.level;
-                  const mixed = activeMembers.some(
-                    (person) => person.level !== groupLevel,
-                  );
                   return (
                     <Fragment key={group ?? "ungrouped"}>
                       {group && (
@@ -463,8 +471,7 @@ export default function MembersPage() {
                             <td>
                               <AccessSlider
                                 label={group}
-                                value={groupLevel}
-                                mixed={mixed}
+                                value={setting?.level ?? 1}
                                 onChange={(level) =>
                                   changeGroupLevel(group, groupMembers, level)
                                 }
@@ -673,7 +680,6 @@ export default function MembersPage() {
             </Button>
             <Button
               variant="danger"
-              disabled={undeletableStatuses.includes(selectedPerson.status)}
               onClick={() => setModal("person-delete")}
             >
               이용자 삭제

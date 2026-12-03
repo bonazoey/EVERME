@@ -42,17 +42,28 @@
     WHERE id=#{invitationId} AND status='pending'
   ]]></update>
 
-  <!-- 수락 전 초대의 등급만 바꾼다. 수락하면 바뀐 등급으로 권한이 생긴다. 기한이 지난 초대는 바꾸지 않는다. -->
+  <!-- 수락 전 초대의 등급만 바꾼다. 수락하면 바뀐 등급으로 권한이 생긴다. 기한이 지난 초대는 바꾸지 않는다.
+       그룹으로 보낸 초대는 그룹 접근 범위를 넘을 수 없다. -->
   <update id="updateInvitationLevel"><![CDATA[
     UPDATE public.invitations SET max_access_level=#{maxAccessLevel}, updated_at=now()
     WHERE id=#{id} AND owner_email=#{ownerEmail} AND status='pending' AND expires_at>now()
+      AND NOT EXISTS (SELECT 1 FROM public.viewer_groups vg
+                      WHERE vg.id=invitations.group_id AND vg.deleted_at IS NULL
+                        AND vg.max_access_level < #{maxAccessLevel})
+  ]]></update>
+
+  <!-- 그룹 범위를 넘는 그룹 초대(응답 대기)만 그룹 범위로 낮춘다. 수락하면 낮춘 등급으로 권한이 생긴다. -->
+  <update id="updateInvitationLevelsOverGroup"><![CDATA[
+    UPDATE public.invitations SET max_access_level=#{maxAccessLevel}, updated_at=now()
+    WHERE group_id=#{groupId} AND owner_email=#{ownerEmail} AND status='pending'
+      AND max_access_level > #{maxAccessLevel}
   ]]></update>
 
   <!-- delete (논리 삭제 / 물리 삭제) -->
-  <!-- 응답 전(대기·만료) 초대를 cancelled로 바꿔 목록에서 뺀다. 거절된 초대는 응답 시각 제약 때문에 바꾸지 않는다. -->
+  <!-- 대기·만료·거절된 초대를 cancelled로 바꿔 목록에서 뺀다. 취소 상태는 응답 시각을 가질 수 없어(invitations_response_time) 거절 시각은 지운다. -->
   <update id="deleteInvitation"><![CDATA[
-    UPDATE public.invitations SET status='cancelled', updated_at=now()
-    WHERE id=#{id} AND owner_email=#{ownerEmail} AND status IN ('pending','expired')
+    UPDATE public.invitations SET status='cancelled', responded_at=NULL, updated_at=now()
+    WHERE id=#{id} AND owner_email=#{ownerEmail} AND status IN ('pending','expired','rejected')
   ]]></update>
 
   <select id="selectInvitation" resultType="map">
@@ -88,8 +99,16 @@
     SELECT EXISTS(SELECT 1 FROM public.member WHERE lower(email)=lower(#{email}) AND is_active=true)
   ]]></select>
 
-  <select id="existsOwnerGroup" resultType="boolean"><![CDATA[
-    SELECT EXISTS(SELECT 1 FROM public.viewer_groups
-                  WHERE id=#{groupId} AND owner_email=#{ownerEmail} AND deleted_at IS NULL)
+  <!-- 소유자 그룹의 접근 범위. 그룹이 없거나 삭제됐으면 null이다. -->
+  <select id="selectViewerGroupLevel" resultType="java.lang.Integer"><![CDATA[
+    SELECT max_access_level FROM public.viewer_groups
+    WHERE id=#{groupId} AND owner_email=#{ownerEmail} AND deleted_at IS NULL
+  ]]></select>
+
+  <!-- 초대 한 건이 속한 그룹의 접근 범위. 그룹이 없거나 삭제된 그룹이면 null이다. -->
+  <select id="selectInvitationGroupLevel" resultType="java.lang.Integer"><![CDATA[
+    SELECT vg.max_access_level
+    FROM public.invitations i JOIN public.viewer_groups vg ON vg.id=i.group_id AND vg.deleted_at IS NULL
+    WHERE i.id=#{id} AND i.owner_email=#{ownerEmail}
   ]]></select>
 </mapper>

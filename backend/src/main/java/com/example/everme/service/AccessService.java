@@ -9,8 +9,9 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
-// 소유자의 정보이용자 관리 화면에 필요한 이용자·그룹 목록을 조회하고, 개인 등급 변경·삭제를 처리한다.
+// 소유자의 정보이용자 관리 화면에 필요한 이용자·그룹 목록을 조회하고, 개인·그룹 등급 변경과 삭제를 처리한다.
 @Service
 @Profile("!clone-lab")
 public class AccessService {
@@ -23,27 +24,33 @@ public class AccessService {
 
   private final AccessGrantDao grants;
   private final InvitationDao invitations;
+  private final TransactionTemplate tx;
 
-  public AccessService(AccessGrantDao grants, InvitationDao invitations) {
+  public AccessService(AccessGrantDao grants, InvitationDao invitations, TransactionTemplate tx) {
     this.grants = grants;
     this.invitations = invitations;
+    this.tx = tx;
   }
 
-  // 정보이용자 한 명의 최대 접근 등급을 바꾼다.
+  // 정보이용자 한 명의 최대 접근 등급을 바꾼다. 그룹원은 그룹 접근 범위보다 높게 바꿀 수 없다.
   // 이용 중 권한은 다음 질문부터 바로 적용되고, 수락 전 초대는 수락할 때 바뀐 등급으로 권한이 생긴다.
   public Map<String, Object> changeAccess(String ownerEmail, String kind, Long id, Integer maxAccessLevel) {
-    if (maxAccessLevel == null || maxAccessLevel < 1 || maxAccessLevel > 4) {
-      throw ApiException.bad("접근 등급은 L1~L4 중에서 선택해 주세요.");
-    }
-    int changed;
-    if (KIND_GRANT.equals(kind)) {
-      changed = grants.updateAccessGrantLevel(id, ownerEmail, maxAccessLevel);
-      if (changed == 0) throw ApiException.conflict("이용 중인 정보이용자만 등급을 바꿀 수 있어요. 목록을 새로고침해 주세요.");
-    } else if (KIND_INVITATION.equals(kind)) {
-      changed = invitations.updateInvitationLevel(id, ownerEmail, maxAccessLevel);
-      if (changed == 0) throw ApiException.conflict("응답을 기다리는 초대만 등급을 바꿀 수 있어요. 목록을 새로고침해 주세요.");
-    } else {
+    requireLevel(maxAccessLevel);
+    boolean grant = KIND_GRANT.equals(kind);
+    if (!grant && !KIND_INVITATION.equals(kind)) {
       throw ApiException.bad("변경 대상 종류(grant 또는 invitation)가 올바르지 않습니다.");
+    }
+    Integer groupLevel = grant ? grants.selectAccessGrantGroupLevel(id, ownerEmail) : invitations.selectInvitationGroupLevel(id, ownerEmail);
+    if (groupLevel != null && maxAccessLevel > groupLevel) {
+      throw ApiException.bad("그룹 접근 범위(L" + groupLevel + ")보다 높게 설정할 수 없어요.");
+    }
+    // 위 확인 뒤 그룹 범위가 낮아진 경우에도 SQL이 범위를 넘는 변경을 막아 0건이 된다.
+    if (grant) {
+      if (grants.updateAccessGrantLevel(id, ownerEmail, maxAccessLevel) == 0) {
+        throw ApiException.conflict("이용 중인 정보이용자만 등급을 바꿀 수 있어요. 목록을 새로고침해 주세요.");
+      }
+    } else if (invitations.updateInvitationLevel(id, ownerEmail, maxAccessLevel) == 0) {
+      throw ApiException.conflict("응답을 기다리는 초대만 등급을 바꿀 수 있어요. 목록을 새로고침해 주세요.");
     }
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("id", id);
@@ -51,6 +58,31 @@ public class AccessService {
     result.put("maxAccessLevel", maxAccessLevel);
     result.put("accessLabel", "L" + maxAccessLevel);
     return result;
+  }
+
+  // 그룹 접근 범위를 바꾼다. 범위를 넘는 그룹원(이용 중 권한·응답 대기 초대)만 그룹 범위로 낮추고, 범위 안의 그룹원은 그대로 둔다.
+  // 그룹 범위와 그룹원 등급이 어긋나지 않도록 한 트랜잭션에서 바꾼다.
+  public Map<String, Object> changeGroupAccess(String ownerEmail, Long groupId, Integer maxAccessLevel) {
+    requireLevel(maxAccessLevel);
+    int lowered = tx.execute(status -> {
+      if (grants.updateViewerGroupLevel(groupId, ownerEmail, maxAccessLevel) == 0) {
+        throw new ApiException(404, "그룹을 찾을 수 없어요. 목록을 새로고침해 주세요.");
+      }
+      return grants.updateAccessGrantLevelsOverGroup(groupId, ownerEmail, maxAccessLevel)
+          + invitations.updateInvitationLevelsOverGroup(groupId, ownerEmail, maxAccessLevel);
+    });
+    Map<String, Object> result = new LinkedHashMap<>();
+    result.put("id", groupId);
+    result.put("maxAccessLevel", maxAccessLevel);
+    result.put("accessLabel", "L" + maxAccessLevel);
+    result.put("loweredCount", lowered);
+    return result;
+  }
+
+  private static void requireLevel(Integer maxAccessLevel) {
+    if (maxAccessLevel == null || maxAccessLevel < 1 || maxAccessLevel > 4) {
+      throw ApiException.bad("접근 등급은 L1~L4 중에서 선택해 주세요.");
+    }
   }
 
   // 정보이용자를 삭제한다. 이용 중 권한은 철회(revoked)해 바로 클론 이용을 막고, 응답 전 초대는 취소(cancelled)한다.
@@ -63,7 +95,7 @@ public class AccessService {
       status = "revoked";
     } else if (KIND_INVITATION.equals(kind)) {
       if (invitations.deleteInvitation(id, ownerEmail) == 0) {
-        throw ApiException.conflict("거절됐거나 이미 처리된 초대는 삭제할 수 없어요. 목록을 새로고침해 주세요.");
+        throw ApiException.conflict("이미 삭제됐거나 수락된 초대예요. 목록을 새로고침해 주세요.");
       }
       status = "cancelled";
     } else {
@@ -76,7 +108,7 @@ public class AccessService {
     return result;
   }
 
-  // 소유자의 정보이용자 목록을 조회한다. 상태는 active·revoked·pending·rejected·expired 중 하나다.
+  // 소유자의 정보이용자 목록을 조회한다. 상태는 active·pending·rejected·expired 중 하나다. 삭제(철회)한 이용자는 포함하지 않는다.
   public Map<String, Object> members(String ownerEmail, int page, int size) {
     List<Object> items = new ArrayList<>();
     for (Map<String, Object> row : grants.selectAllMembersForOwner(ownerEmail)) {
@@ -105,6 +137,8 @@ public class AccessService {
       Map<String, Object> group = new LinkedHashMap<>();
       group.put("id", ((Number) row.get("id")).longValue());
       group.put("name", row.get("name"));
+      // 그룹 접근 범위: 그룹원의 개인 등급은 이 값을 넘을 수 없다.
+      group.put("maxAccessLevel", ((Number) row.get("max_access_level")).intValue());
       group.put("createdAt", row.get("created_at"));
       items.add(group);
     }

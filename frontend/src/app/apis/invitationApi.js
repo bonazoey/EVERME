@@ -31,7 +31,7 @@ export function sendInvitation(email, maxAccessLevel, groupId) {
     .then(requireBody((data) => data.id != null));
 }
 
-// 소유자의 정보이용자 목록을 조회한다. status: active·revoked·pending·rejected·expired
+// 소유자의 정보이용자 목록을 조회한다. status: active·pending·rejected·expired (삭제한 이용자는 오지 않음)
 export function getMembers() {
   return api
     .get("/api/me/members", { params: { size: 100 } })
@@ -56,7 +56,14 @@ export function deleteMember(member) {
     .then(requireBody((data) => data.id != null));
 }
 
-// 소유자가 만든 정보이용자 그룹 목록을 조회한다.
+// 그룹 접근 범위를 바꾼다. 범위를 넘는 그룹원만 서버가 그룹 범위로 낮추고, 낮춘 인원(loweredCount)을 돌려준다.
+export function changeGroupAccess(groupId, maxAccessLevel) {
+  return api
+    .patch(`/api/me/groups/${groupId}/access`, { maxAccessLevel })
+    .then(requireBody((data) => data.id != null));
+}
+
+// 소유자가 만든 정보이용자 그룹 목록을 조회한다. 각 그룹의 maxAccessLevel은 그룹원 등급의 상한이다.
 export function getGroups() {
   return api
     .get("/api/me/groups", { params: { size: 100 } })
