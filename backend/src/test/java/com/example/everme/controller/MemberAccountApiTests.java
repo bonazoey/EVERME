@@ -35,25 +35,25 @@ class MemberAccountApiTests {
     var mvc = MockMvcBuilders.standaloneSetup(new MemberController(members, jwt,
         mock(EmailVerificationService.class), mock(TwoFactorService.class), mock(GoogleOAuthService.class),
         context, "http://localhost:3000")).build();
-    mvc.perform(get("/api/member")).andExpect(status().isUnauthorized());
+    mvc.perform(get("/member")).andExpect(status().isUnauthorized());
     verifyNoInteractions(members);
-    mvc.perform(get("/api/member").header("Authorization", "Bearer test"))
+    mvc.perform(get("/member").header("Authorization", "Bearer test"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.email").value("owner@example.com"))
-        .andExpect(jsonPath("$.profileImageUrl").value("/api/member/profile-image"));
-    mvc.perform(get("/api/member/conversation-settings").header("Authorization", "Bearer test"))
+        .andExpect(jsonPath("$.profileImageUrl").value("/member/image"));
+    mvc.perform(get("/member/settings").header("Authorization", "Bearer test"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.voice").value("marin"));
-    mvc.perform(patch("/api/member/conversation-settings").header("Authorization", "Bearer test")
+    mvc.perform(patch("/member/settings").header("Authorization", "Bearer test")
         .contentType(MediaType.APPLICATION_JSON).content("{\"voice\":\"cedar\"}"))
         .andExpect(status().isNoContent());
     verify(members).saveSettings("owner@example.com", "cedar");
-    mvc.perform(patch("/api/member/conversation-settings").header("Authorization", "Bearer test")
+    mvc.perform(patch("/member/settings").header("Authorization", "Bearer test")
         .contentType(MediaType.APPLICATION_JSON).content("{}"))
         .andExpect(status().isBadRequest());
     verify(members, times(1)).saveSettings(anyString(), anyString());
-    mvc.perform(get("/api/member/profile-image").header("Authorization", "Bearer test").accept(MediaType.IMAGE_PNG))
+    mvc.perform(get("/member/image").header("Authorization", "Bearer test").accept(MediaType.IMAGE_PNG))
         .andExpect(status().isOk()).andExpect(content().contentType(MediaType.IMAGE_PNG))
         .andExpect(header().string("Cache-Control", "private, no-store")).andExpect(content().bytes(image));
-    mvc.perform(delete("/api/member/login-sessions/current").header("Authorization", "Bearer test"))
+    mvc.perform(delete("/member/sessions/current").header("Authorization", "Bearer test"))
         .andExpect(status().isNoContent());
     verify(jwt).revoke("owner@example.com", current);
   }

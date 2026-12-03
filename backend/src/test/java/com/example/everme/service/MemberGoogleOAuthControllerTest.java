@@ -22,16 +22,16 @@ class MemberGoogleOAuthControllerTest {
                 mock(ApiMemberContext.class), "http://localhost:3000");
         var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(controller).build();
         MockHttpSession session = new MockHttpSession();
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/member/oauth/google")
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/member/oauth/google")
                 .session(session).accept(org.springframework.http.MediaType.TEXT_HTML))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isFound())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl("https://accounts.google.com/"));
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/member/oauth/google/callback")
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/member/oauth/google/callback")
                 .session(session).param("code", "code").param("state", "wrong").accept(org.springframework.http.MediaType.TEXT_HTML))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isFound())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl("http://localhost:3000/oauth/google/callback"));
         session.setAttribute("googleResult", "existing");
-        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/member/oauth/google/result")
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/member/oauth/google/result")
                 .session(session).accept(org.springframework.http.MediaType.APPLICATION_JSON))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.status").value("existing"));

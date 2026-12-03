@@ -17,7 +17,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
@@ -43,25 +42,17 @@ class OwnerConversationApiTests {
   private ApiMemberContext members;
 
   @BeforeEach
-  @SuppressWarnings("unchecked")
   void setup() {
     members = mock(ApiMemberContext.class);
     service = mock(OwnerConversationService.class);
     dialogue = mock(OwnerDialogueService.class);
     audio = mock(OwnerAudioService.class);
-    ObjectProvider<OwnerConversationService> provider = mock(ObjectProvider.class);
-    ObjectProvider<OwnerDialogueService> dialogueProvider = mock(ObjectProvider.class);
-    ObjectProvider<OwnerAudioService> audioProvider = mock(ObjectProvider.class);
-    ObjectProvider<OwnerRealtimeService> realtimeProvider = mock(ObjectProvider.class);
-    when(provider.getIfAvailable()).thenReturn(service);
-    when(dialogueProvider.getIfAvailable()).thenReturn(dialogue);
-    when(audioProvider.getIfAvailable()).thenReturn(audio);
     when(members.email("Bearer test")).thenReturn("owner@example.com");
     when(dialogue.message(eq("owner@example.com"), any(Sessions.class), any(SessionMessages.class),
         isNull(), isNull(), any()))
         .thenReturn(Map.of("id", 42L, "topic", "", "turns", List.of(
             Map.of("id", 1L, "user_text", "hello", "assistant_text", "reply"))));
-    mvc = MockMvcBuilders.standaloneSetup(new OwnerConversationController(members, provider, dialogueProvider, audioProvider, realtimeProvider)).build();
+    mvc = MockMvcBuilders.standaloneSetup(new OwnerConversationController(members, service, dialogue, audio, mock(OwnerRealtimeService.class))).build();
   }
 
   @Test
@@ -188,7 +179,7 @@ class OwnerConversationApiTests {
   void transcribesBeforeFirstMessageAfterAuthenticationWithoutCreatingConversation() throws Exception {
     MockMultipartFile file = new MockMultipartFile("file", "recording.webm", "audio/webm", new byte[] {1, 2});
     when(audio.recognize(file)).thenReturn("첫 음성 입력");
-    mvc.perform(multipart("/owner/speech-recognitions")
+    mvc.perform(multipart("/owner/speech")
         .file(file).header("Authorization", "Bearer test"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.text").value("첫 음성 입력"));
     var order = inOrder(members, audio);
@@ -201,7 +192,7 @@ class OwnerConversationApiTests {
   void transcribesAudioOnlyAfterCheckingConversation() throws Exception {
     MockMultipartFile file = new MockMultipartFile("file", "recording.webm", "audio/webm", new byte[] {1, 2});
     when(audio.recognize(file)).thenReturn("인식한 말");
-    mvc.perform(multipart("/owner/42/speech-recognitions")
+    mvc.perform(multipart("/owner/42/speech")
         .file(file).header("Authorization", "Bearer test"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.text").value("인식한 말"));
     var order = inOrder(service, audio);

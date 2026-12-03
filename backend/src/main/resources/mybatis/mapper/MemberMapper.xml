@@ -38,18 +38,50 @@
         WHERE member_email = #{email}
     </update>
 
-    <update id="updateRequestedMemory">
+    <select id="selectRequestedMemoriesForUpdate" resultType="string">
+        SELECT CASE WHEN jsonb_typeof(information-&gt;'keyMemories') = 'array'
+                    THEN (information-&gt;'keyMemories')::text ELSE '[]' END
+        FROM public.member WHERE email = #{email} AND is_active = true FOR UPDATE
+    </select>
+    <select id="selectRequestedMemories" resultType="string">
+        SELECT CASE WHEN jsonb_typeof(information-&gt;'keyMemories') = 'array'
+                    THEN (information-&gt;'keyMemories')::text ELSE '[]' END
+        FROM public.member WHERE email = #{email} AND is_active = true
+    </select>
+    <update id="updateRequestedMemories">
         UPDATE public.member
         SET information = jsonb_set(
             COALESCE(information, '{}'::jsonb) - 'keyFacts' - 'recurringTopics',
             '{keyMemories}',
-            COALESCE((SELECT jsonb_agg(item) FROM jsonb_array_elements(
-                CASE WHEN jsonb_typeof(information-&gt;'keyMemories') = 'array'
-                     THEN information-&gt;'keyMemories' ELSE '[]'::jsonb END
-            ) AS item WHERE item-&gt;&gt;'sourceMessageId' IS DISTINCT FROM CAST(#{messageId} AS text)), '[]'::jsonb)
-            || CASE WHEN #{memory} = '' THEN '[]'::jsonb ELSE jsonb_build_array(jsonb_build_object(
-                'text', #{memory}, 'sourceMessageId', CAST(#{messageId} AS text), 'level', #{level}, 'createdAt', CURRENT_TIMESTAMP)) END,
-            true)
+            CAST(#{memories} AS jsonb),
+            true) || jsonb_build_object('overview', name || '님', 'overviewLevel', 'L2', 'updatedAt', CURRENT_TIMESTAMP)
+        WHERE email = #{email} AND is_active = true
+    </update>
+
+    <select id="selectMemoryBasicFacts" resultType="string">
+        SELECT jsonb_build_object('name', name, 'birthDate', birth_date,
+            'nationality', nationality, 'gender', gender)::text
+        FROM public.member WHERE email = #{email} AND is_active = true
+    </select>
+    <select id="selectRequestedMemorySources" resultType="map">
+        SELECT m.id::text AS "sourceMessageId",
+            COALESCE(NULLIF(m.metadata-&gt;'response'-&gt;&gt;'requestedMemory', ''), m.user_text) AS text,
+            'L' || COALESCE(m.access_level, 4)::text AS level, m.created_at::text AS "createdAt"
+        FROM public.session_messages m JOIN public.sessions s ON s.session_id = m.session_id
+        WHERE s.owner_email = #{email} AND s.conversation_type = 'owner' AND s.is_active = true
+            AND m.metadata-&gt;&gt;'deleted_at' IS NULL
+            AND COALESCE((m.metadata-&gt;&gt;'synthetic')::boolean, false) = false
+            AND m.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">CAST(#{id} AS bigint)</foreach>
+        ORDER BY m.created_at, m.id
+    </select>
+    <update id="updateMemoryInformation">
+        UPDATE public.member
+        SET information = (COALESCE(information, '{}'::jsonb) - 'keyFacts' - 'recurringTopics')
+            || jsonb_build_object('keyMemories', CAST(#{memories} AS jsonb), 'overview', #{overview},
+                'overviewLevel', #{overviewLevel}, 'updatedAt', CURRENT_TIMESTAMP,
+                'basicFacts', jsonb_build_object('name', name, 'birthDate', birth_date,
+                    'nationality', nationality, 'gender', gender))
         WHERE email = #{email} AND is_active = true
     </update>
 
