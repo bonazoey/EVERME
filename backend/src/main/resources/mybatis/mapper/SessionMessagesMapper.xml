@@ -9,8 +9,8 @@
 
   <select id="selectUserMessageCount" resultType="long">
     SELECT count(*)
-    FROM public.session_messages m
-    JOIN public.sessions s ON s.session_id = m.session_id
+    FROM session_messages m
+    JOIN sessions s ON s.session_id = m.session_id
     WHERE s.owner_email = #{ownerEmail}
       AND s.conversation_type = 'owner'
       AND s.is_active=true
@@ -19,14 +19,14 @@
   </select>
 
   <select id="selectAllSessionPairs" resultType="map"><![CDATA[
-    SELECT id,pair_no,user_text,assistant_text FROM public.session_messages
+    SELECT id,pair_no,user_text,assistant_text FROM session_messages
     WHERE session_id=#{sessionId} AND metadata->>'deleted_at' IS NULL
-      AND EXISTS (SELECT 1 FROM public.sessions s WHERE s.session_id=#{sessionId} AND s.is_active=true)
+      AND EXISTS (SELECT 1 FROM sessions s WHERE s.session_id=#{sessionId} AND s.is_active=true)
     ORDER BY pair_no
   ]]></select>
 
   <select id="selectAllSavedSources" resultType="map"><![CDATA[
-    SELECT e->>'user_text' AS user_text FROM public.sessions s
+    SELECT e->>'user_text' AS user_text FROM sessions s
     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(s.analysis->'processedEvidence','[]'::jsonb)) e
     WHERE owner_email=#{ownerEmail} AND conversation_type='owner' AND s.is_active=true
   ]]></select>
@@ -34,7 +34,7 @@
   <select id="selectAllViewerMessages" resultType="map"><![CDATA[
     SELECT m.id,m.session_id,m.sequence_no,m.created_at,m.status,m.metadata::text,
            m.pair_no::int AS ordinal,m.user_text,m.assistant_text
-    FROM public.session_messages m JOIN public.sessions s ON s.session_id=m.session_id
+    FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
     WHERE s.owner_email=#{ownerEmail} AND s.viewer_email=#{viewerEmail} AND s.session_id=#{sessionId}
       AND s.conversation_type='viewer'
       AND s.is_active=true
@@ -42,23 +42,23 @@
   ]]></select>
 
   <select id="selectAllViewerMessagesWithoutEmbedding" resultType="map"><![CDATA[
-    SELECT m.id,m.user_text,m.assistant_text FROM public.session_messages m
-    JOIN public.sessions s ON s.session_id=m.session_id
+    SELECT m.id,m.user_text,m.assistant_text FROM session_messages m
+    JOIN sessions s ON s.session_id=m.session_id
     WHERE s.session_id=#{sessionId} AND s.owner_email=#{ownerEmail} AND s.viewer_email=#{viewerEmail}
       AND s.conversation_type='viewer' AND s.is_active=true AND m.embedding IS NULL ORDER BY m.pair_no LIMIT 32
   ]]></select>
 
   <select id="selectAllSessionMessages" resultType="map">
     SELECT <include refid="contextColumns"/>
-    FROM public.session_messages WHERE session_id=#{sessionId}
+    FROM session_messages WHERE session_id=#{sessionId}
       AND metadata->>'deleted_at' IS NULL
-      AND EXISTS (SELECT 1 FROM public.sessions s WHERE s.session_id=#{sessionId} AND s.is_active=true)
+      AND EXISTS (SELECT 1 FROM sessions s WHERE s.session_id=#{sessionId} AND s.is_active=true)
     ORDER BY sequence_no
   </select>
 
   <select id="selectAllRecentOwnerMessages" resultType="map"><![CDATA[
     SELECT * FROM (
-      SELECT m.* FROM public.session_messages m JOIN public.sessions s ON s.session_id=m.session_id
+      SELECT m.* FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
       WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner'
           AND s.is_active=true
         AND m.metadata->>'deleted_at' IS NULL
@@ -67,22 +67,14 @@
     ORDER BY sequence_no
   ]]></select>
 
-  <select id="selectAllOwnerMessagesWithoutEmbedding" resultType="map"><![CDATA[
-    SELECT m.id,m.user_text FROM public.session_messages m
-    JOIN public.sessions s ON s.session_id=m.session_id
-    WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND m.embedding IS NULL
-      AND s.is_active=true
-      AND m.metadata->>'deleted_at' IS NULL
-    ORDER BY m.sequence_no
-  ]]></select>
 
   <update id="updateMessageEmbedding"><![CDATA[
-    UPDATE public.session_messages SET embedding=CAST(#{embedding} AS vector)
+    UPDATE session_messages SET embedding=CAST(#{embedding} AS vector)
     WHERE id=#{id} AND embedding IS NULL AND metadata->>'deleted_at' IS NULL
   ]]></update>
 
   <insert id="insertSessionMessage"><![CDATA[
-    INSERT INTO public.session_messages(id,session_id,content,embedding,metadata,user_text,assistant_text,
+    INSERT INTO session_messages(id,session_id,content,embedding,metadata,user_text,assistant_text,
       user_received_at,assistant_received_at,pair_no,status,access_level)
     VALUES(#{id},
       (CAST(#{metadata} AS jsonb)->>'session_id')::bigint,
@@ -94,40 +86,40 @@
       (CAST(#{metadata} AS jsonb)->>'user_received_at')::timestamptz,
       (CAST(#{metadata} AS jsonb)->>'assistant_received_at')::timestamptz,
       (CAST(#{metadata} AS jsonb)->>'ordinal')::bigint,
-      CAST(#{status} AS public.message_status),
+      CAST(#{status} AS message_status),
       COALESCE((CAST(#{metadata} AS jsonb)->>'access_level')::int, 4))
   ]]></insert>
 
 
   <update id="updateMessagesPending"><![CDATA[
-    UPDATE public.session_messages SET status='pending'
+    UPDATE session_messages SET status='pending'
     WHERE metadata->>'session_id'=CAST(#{sessionId} AS text) AND status='analyzed'
       AND metadata->>'deleted_at' IS NULL
   ]]></update>
 
   <update id="updateMessageStatus"><![CDATA[
-    UPDATE public.session_messages SET status=CAST(#{status} AS public.message_status) WHERE id=#{id}
+    UPDATE session_messages SET status=CAST(#{status} AS message_status) WHERE id=#{id}
   ]]></update>
   <select id="selectOwnerMessage" resultType="map"><![CDATA[
     SELECT m.id, m.status::text AS status, m.user_text, m.assistant_text, m.pair_no
-    FROM public.session_messages m JOIN public.sessions s ON s.session_id=m.session_id
+    FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
     WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.owner_email=#{ownerEmail}
       AND s.conversation_type='owner' AND s.is_active=true
       AND m.metadata->>'deleted_at' IS NULL
       AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
   ]]></select>
   <update id="updateOwnerMessageReply"><![CDATA[
-    UPDATE public.session_messages m SET user_text=#{userText}, assistant_text=#{assistantText},
+    UPDATE session_messages m SET user_text=#{userText}, assistant_text=#{assistantText},
       content='USER: ' || #{userText} || E'\nASSISTANT: ' || #{assistantText},
       metadata=m.metadata || CAST(#{metadata} AS jsonb),
       access_level=(CAST(#{metadata} AS jsonb)->>'access_level')::int,
       assistant_received_at=now(), embedding=CAST(#{embedding,jdbcType=VARCHAR} AS vector)
-    FROM public.sessions s
+    FROM sessions s
     WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.session_id=m.session_id
       AND s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active=true
       AND m.status='pending' AND m.metadata->>'deleted_at' IS NULL
       AND m.user_text=#{previousUserText} AND m.assistant_text=#{previousAssistantText}
-      AND NOT EXISTS (SELECT 1 FROM public.context_summaries cs WHERE cs.session_id=s.session_id
+      AND NOT EXISTS (SELECT 1 FROM context_summaries cs WHERE cs.session_id=s.session_id
         AND m.id BETWEEN cs.start_message_id AND cs.end_message_id)
       AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
       AND m.pair_no > COALESCE((s.analysis->>'ownerAnalyzedThrough')::bigint,0)
@@ -136,8 +128,8 @@
         WHERE source.id=m.id::text)
   ]]></update>
   <update id="deactivateOwnerMessage"><![CDATA[
-    UPDATE public.session_messages m SET metadata=jsonb_set(m.metadata,'{deleted_at}',to_jsonb(now()::text))
-    FROM public.sessions s
+    UPDATE session_messages m SET metadata=jsonb_set(m.metadata,'{deleted_at}',to_jsonb(now()::text))
+    FROM sessions s
     WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.session_id=m.session_id
       AND s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active=true
       AND m.status='pending' AND m.metadata->>'deleted_at' IS NULL
@@ -149,8 +141,8 @@
   ]]></update>
   <!-- selectAll -->
   <select id="selectAllAssessmentSources" resultType="map">
-    SELECT m.id, m.user_text FROM public.session_messages m
-    JOIN public.sessions s ON s.session_id = m.session_id
+    SELECT m.id, m.user_text FROM session_messages m
+    JOIN sessions s ON s.session_id = m.session_id
     WHERE s.owner_email = #{ownerEmail} AND s.conversation_type = 'owner'
       AND s.is_active=true
       AND m.metadata->>'deleted_at' IS NULL

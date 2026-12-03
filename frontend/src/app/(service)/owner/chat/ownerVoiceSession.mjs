@@ -1,5 +1,7 @@
+import { playVerifiedAudio } from "./verifiedAudioPlayback.mjs";
+
 // Continuous microphone transport; existing authenticated dialogue APIs still generate and save answers.
-export function createOwnerVoiceSession({ connect, disconnect, onTurn, onAudio, onAudioStop, onInterrupt, onState, onError, onStream,
+export function createOwnerVoiceSession({ connect, disconnect, onTurn, onAudio, onAudioStop, onInterrupt, onState, onError, onAudioError, onStream,
   mediaDevices = navigator.mediaDevices, PeerConnection = RTCPeerConnection, createAudio = () => new Audio(),
   createUrl = (blob) => URL.createObjectURL(blob), revokeUrl = (url) => URL.revokeObjectURL(url),
   setTimer = setTimeout, clearTimer = clearTimeout }) {
@@ -13,24 +15,25 @@ export function createOwnerVoiceSession({ connect, disconnect, onTurn, onAudio, 
   let connectionTimer;
   let generation = 0;
   let playback;
+  let audioStopping = Promise.resolve();
   let queue = Promise.resolve();
   const seen = new Set();
   const itemGenerations = new Map();
+  const transcripts = new Map();
   const state = (value) => { if (!closed) onState(value); };
   const emit = (event) => {
     if (!closed && channel?.readyState === "open") channel.send(JSON.stringify(event));
   };
-  function interrupt() {
+  function interrupt(cancelTurn = true) {
     generation++;
-    onInterrupt();
+    if (cancelTurn) onInterrupt();
     const previous = playback;
     playback = undefined;
     if (previous) {
       previous.controller.abort();
       audio?.pause();
       if (audio) { audio.onended = null; audio.onerror = null; audio.removeAttribute("src"); }
-      if (previous.url) revokeUrl(previous.url);
-      else void onAudioStop?.(previous.answer)?.catch(() => {});
+      audioStopping = Promise.resolve(onAudioStop?.(previous.answer)).catch(() => {});
     }
   }
   function close() {
@@ -54,7 +57,7 @@ export function createOwnerVoiceSession({ connect, disconnect, onTurn, onAudio, 
     if (closed) return;
     switch (event.type) {
       case "input_audio_buffer.speech_started":
-        interrupt();
+        interrupt(false);
         itemGenerations.set(event.item_id, generation);
         state("speaking");
         break;
@@ -64,45 +67,50 @@ export function createOwnerVoiceSession({ connect, disconnect, onTurn, onAudio, 
       case "conversation.item.input_audio_transcription.completed": {
         if (seen.has(event.item_id)) break;
         seen.add(event.item_id);
-        const version = itemGenerations.get(event.item_id);
-        itemGenerations.delete(event.item_id);
-        // A transcript can arrive after a newer utterance; never replay its answer over the new turn.
-        if (version !== generation) break;
-        const text = event.transcript?.trim();
-        if (!text) { state("listening"); break; }
-        if (text.length > 8000) { fail("말씀이 너무 깁니다. 짧게 나누어 이야기해 주세요."); break; }
-        queue = queue.then(async () => {
-          if (closed || generation !== version) return;
-          state("thinking");
-          const answer = await onTurn(text);
-          if (closed || generation !== version) return;
-          if (!answer?.text?.trim() || !answer.conversationId || !answer.messageId) {
-            fail("답변을 가져오지 못해 음성 대화를 종료했습니다. 대화 화면의 오류를 확인해 주세요.");
-            return;
-          }
-          const current = { answer, controller: new AbortController(), url: null };
-          playback = current;
-          try {
-            // The backend loads the saved answer by ID and verifies its generated transcript before returning audio.
-            const blob = await onAudio(answer, current.controller.signal);
-            if (closed || generation !== version || playback !== current) return;
-            current.url = createUrl(blob);
-            audio.src = current.url;
-            audio.onended = () => {
-              if (playback !== current || closed) return;
-              playback = undefined;
-              revokeUrl(current.url);
-              state("listening");
-            };
-            audio.onerror = () => fail("답변 음성을 재생하지 못했습니다. 다시 시작해 주세요.");
-            await audio.play();
-            if (playback === current && !closed) state("replying");
-          } catch (failure) {
-            if (!closed && playback === current && generation === version) {
-              fail(failure.message ?? "답변 음성을 확인하지 못해 재생을 중단했습니다.");
+        transcripts.set(event.item_id, event.transcript?.trim() ?? "");
+        // Transcription completion can arrive out of order. Keep every utterance in speech order.
+        for (const [itemId, version] of itemGenerations) {
+          if (!transcripts.has(itemId)) break;
+          const text = transcripts.get(itemId);
+          transcripts.delete(itemId);
+          itemGenerations.delete(itemId);
+          if (!text) { if (version === generation) state("listening"); continue; }
+          if (text.length > 8000) { fail("말씀이 너무 깁니다. 짧게 나누어 이야기해 주세요."); break; }
+          queue = queue.then(async () => {
+            if (closed) return;
+            if (generation === version) state("thinking");
+            const answer = await onTurn(text);
+            if (closed || generation !== version) return;
+            if (!answer?.text?.trim() || !answer.conversationId || !answer.messageId) {
+              fail("답변을 가져오지 못해 음성 대화를 종료했습니다. 대화 화면의 오류를 확인해 주세요.");
+              return;
             }
-          }
-        }).catch(() => fail("답변을 처리하지 못해 음성 대화를 종료했습니다. 다시 시작해 주세요."));
+            const current = { answer, controller: new AbortController() };
+            playback = current;
+            try {
+              await playVerifiedAudio({ audio, signal: current.controller.signal,
+                load: async (segment, signal) => {
+                  await audioStopping;
+                  if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+                  return onAudio(answer, signal, segment);
+                }, createUrl, revokeUrl,
+                onPlaying: () => { if (playback === current && !closed) state("replying"); },
+              });
+              if (playback === current && !closed) {
+                playback = undefined;
+                state("listening");
+              }
+            } catch (failure) {
+              if (!closed && playback === current && generation === version) {
+                playback = undefined;
+                current.controller.abort();
+                audioStopping = Promise.resolve(onAudioStop?.(answer)).catch(() => {});
+                state("listening");
+                onAudioError?.(failure.message ?? "답변 음성을 재생하지 못했습니다. 다시 말씀하거나 스피커 버튼으로 재생해 주세요.");
+              }
+            }
+          }).catch(() => fail("답변을 처리하지 못해 음성 대화를 종료했습니다. 다시 시작해 주세요."));
+        }
         break;
       }
       case "conversation.item.input_audio_transcription.failed":

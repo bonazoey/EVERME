@@ -3,7 +3,6 @@ package com.example.everme.service;
 import java.io.ByteArrayInputStream;
 import java.util.Locale;
 
-import com.example.everme.dto.member.ProfileRequest;
 import java.security.NoSuchAlgorithmException;
 import java.io.IOException;
 import javax.imageio.ImageIO;
@@ -118,14 +117,10 @@ public class MemberService {
         recoveryTokens.entrySet().removeIf(entry -> entry.getValue().email().equals(email));
         return true;
     }
-    public boolean updateProfile(String email, ProfileRequest request) {
-        Member member = new Member();
-        member.setEmail(email);
-        member.setName(request.getName().trim());
-        member.setBirthDate(request.getBirthDate());
-        member.setNationality(request.getNationality().trim());
-        member.setPhone(request.getPhone().trim());
-        member.setGender(request.getGender());
+    public boolean updateProfile(Member member) {
+        member.setName(member.getName().trim());
+        member.setNationality(member.getNationality().trim());
+        member.setPhone(member.getPhone().trim());
         return memberDao.updateProfile(member) == 1;
     }
 

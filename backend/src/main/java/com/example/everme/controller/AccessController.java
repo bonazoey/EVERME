@@ -12,7 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 // 정보이용자 관리
 @RestController
-@RequestMapping(value = "/api/me", produces = "application/json")
+@RequestMapping(value = "/api/access", produces = "application/json")
 public class AccessController {
     private final ApiMemberContext members;
     private final ObjectProvider<AccessService> access;

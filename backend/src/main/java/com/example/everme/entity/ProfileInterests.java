@@ -7,7 +7,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-// public.profile_interests
+// profile_interests
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

@@ -31,7 +31,8 @@ import com.example.everme.entity.CloneAssessments;
 import com.example.everme.entity.SessionMessages;
 import com.example.everme.entity.Sessions;
 import com.example.everme.exception.ApiException;
-import com.example.everme.prompt.Prompts;
+import com.example.everme.prompt.OwnerPrompts;
+import com.example.everme.support.AssistantTextStream;
 import com.example.everme.support.Catalog;
 import com.example.everme.support.MessageWriter;
 import com.example.everme.support.Validation;
@@ -68,54 +69,29 @@ public class OwnerConversationService {
     this.profileDao = profileDao;
   }
 
-  // 분석의 부족한 정보와 최근 발언을 참고해 대화 시작 질문을 매번 새로 만든다.
+  // 최신 완료 평가에 저장된 추천 질문을 최대 3개 조회한다.
   public List<String> conversationStarters(String email) {
-    List<String> gaps = new ArrayList<>();
+    List<String> questions = new ArrayList<>();
     CloneAssessments assessment = profileDao.selectLatestCloneAssessment(email);
     if (assessment != null) {
       for (CloneAssessmentDomains domain : profileDao.selectAllCloneAssessmentDomains(assessment.getId())) {
         if (domain.getMissingInformation() == null) continue;
-        int fromDomain = 0;
         for (Object item : domain.getMissingInformation()) {
-          if (!(item instanceof Map<?, ?> entry) || !(entry.get("text") instanceof String value)) continue;
+          if (!(item instanceof Map<?, ?> entry) || !"suggestedQuestion".equals(entry.get("type"))
+              || !(entry.get("text") instanceof String value)) continue;
           String text = value.strip();
-          if (!text.isEmpty() && !gaps.contains(text)) {
-            gaps.add(text);
-            fromDomain++;
-          }
-          if (fromDomain == 3 || gaps.size() == 20) break;
+          if (!text.isEmpty() && !questions.contains(text)) questions.add(text);
+          if (questions.size() == 3) return questions;
         }
-        if (gaps.size() == 20) break;
       }
     }
-    List<String> recent = new ArrayList<>();
-    List<Map<String, Object>> messages = messageDao.selectAllRecentOwnerMessages(email);
-    if (messages != null) {
-      for (int i = Math.max(0, messages.size() - 10); i < messages.size(); i++) {
-        String value = JsonUtils.text(messages.get(i).get("user_text"));
-        if (!value.isBlank()) recent.add(value.length() > 500 ? value.substring(0, 500) : value);
-      }
-    }
-    try {
-      String instructions = Prompts.OWNER_CONVERSATION_STARTERS;
-      Ai.Result result = ai.structured("generation", instructions,
-          Map.of("analysisGaps", gaps, "recentUserMessages", recent),
-          schemas.object(Map.of("questions", schemas.array(schemas.string(), 3, 3))));
-      List<String> questions = new ArrayList<>();
-      for (Object item : JsonUtils.list(result.data().get("questions"))) {
-        if (!(item instanceof String value)) continue;
-        String question = value.strip();
-        if (!question.isEmpty() && question.length() <= 200 && !questions.contains(question)) questions.add(question);
-      }
-      return questions;
-    } catch (RuntimeException failure) {
-      LoggerFactory.getLogger(OwnerConversationService.class).warn("owner_conversation_starters_failed reason={}", failure.getMessage());
-      return List.of();
-    }
+    return questions;
   }
 
   // 본인 대화방 제목을 변경한다.
-  public void rename(String email, Long sessionId, String title) {
+  public void rename(String email, Sessions session) {
+    Long sessionId = session.getSessionId();
+    String title = session.getTopic();
     String trimmed = title == null ? "" : title.trim();
     if (trimmed.isEmpty() || trimmed.length() > 1000) throw ApiException.bad("대화 제목을 확인해 주세요.");
     if (sessionDao.updateOwnerSessionTopic(email, sessionId, trimmed) == 0) {
@@ -131,9 +107,9 @@ public class OwnerConversationService {
     });
   }
 
-  public Map<String, Object> correctMessage(String email, Long sessionId, Long messageId, String content) {
-    Validation.text(content, 8000, "메시지");
-    return rewriteMessage(email, sessionId, messageId, content, false);
+  public Map<String, Object> correctMessage(String email, SessionMessages message) {
+    Validation.text(message.getUserText(), 8000, "메시지");
+    return rewriteMessage(email, message.getSessionId(), message.getId(), message.getUserText(), false);
   }
 
   public Map<String, Object> regenerateMessage(String email, Long sessionId, Long messageId) {
@@ -143,7 +119,7 @@ public class OwnerConversationService {
   private Map<String, Object> rewriteMessage(String email, Long sessionId, Long messageId,
       String requestedContent, boolean regenerate) {
     records.requireMember(email);
-    Map<String, Object> session = records.requireBatch(email, sessionId);
+    Map<String, Object> session = records.requireOwnerSession(email, sessionId);
     Map<String, Object> message = messageDao.selectOwnerMessage(email, sessionId, messageId);
     if (message == null) throw new ApiException(404, "메시지를 찾을 수 없습니다.");
     if (!mutableMessage(session, message))
@@ -160,10 +136,10 @@ public class OwnerConversationService {
     } catch (RuntimeException failure) {
       LoggerFactory.getLogger(OwnerConversationService.class).warn("owner_memory_search_failed", failure);
     }
-    String instructions = Prompts.OWNER_REPLY_WITH_CLASSIFICATION;
+    String instructions = OwnerPrompts.OWNER_REPLY_WITH_CLASSIFICATION;
     if (regenerate) {
       input.put("previousAnswer", JsonUtils.text(message.get("assistant_text")));
-      instructions += "\n" + Prompts.OWNER_REGENERATE;
+      instructions += "\n" + OwnerPrompts.OWNER_REGENERATE;
     }
     Result result = ai.structured("answer", instructions, input, schemas.ownerReplyWithClassification());
     String reply = JsonUtils.text(result.data().get("assistant"));
@@ -214,7 +190,7 @@ public class OwnerConversationService {
   }
 
   public boolean deactivateMessage(String email, Long sessionId, Long messageId) {
-    Map<String, Object> session = records.requireBatch(email, sessionId);
+    Map<String, Object> session = records.requireOwnerSession(email, sessionId);
     Map<String, Object> message = messageDao.selectOwnerMessage(email, sessionId, messageId);
     if (message == null) throw new ApiException(404, "메시지를 찾을 수 없습니다.");
     if (!mutableMessage(session, message))
@@ -233,7 +209,7 @@ public class OwnerConversationService {
 
   // 본인 대화방의 저장된 AI 답변을 조회한다.
   public String assistantText(String email, Long sessionId, Long messageId) {
-    records.requireBatch(email, sessionId);
+    records.requireOwnerSession(email, sessionId);
     Map<String, Object> message = messageDao.selectOwnerMessage(email, sessionId, messageId);
     if (message == null) throw new ApiException(404, "메시지를 찾을 수 없습니다.");
     String answer = JsonUtils.text(message.get("assistant_text"));
@@ -243,7 +219,7 @@ public class OwnerConversationService {
 
   // 음성 인식 전에 본인 대화방인지 확인한다.
   public void requireConversation(String email, Long sessionId) {
-    records.requireBatch(email, sessionId);
+    records.requireOwnerSession(email, sessionId);
   }
 
   private boolean mutableMessage(Map<String, Object> session, Map<String, Object> message) {
@@ -262,11 +238,6 @@ public class OwnerConversationService {
     turn.put("user", user);
     turn.put("assistant", assistant);
     return turn;
-  }
-
-  // 직접 입력한 사용자 발언의 AI 응답을 생성하고 원문을 저장한다.
-  public Map<String, Object> message(String ownerEmail, Sessions session, SessionMessages message) {
-    return message(ownerEmail, session.getSessionId(), session.getTopic(), message.getUserText());
   }
 
   // 직접 입력한 사용자 발언의 AI 응답을 생성하고 원문을 저장한다.
@@ -297,7 +268,7 @@ public class OwnerConversationService {
       Instant receivedAt = Instant.now();
       Validation.text(content, 8000, "메시지");
       records.requireMember(user);
-      Map<String, Object> target = existing == null ? null : records.requireBatch(user, existing);
+      Map<String, Object> target = existing == null ? null : records.requireOwnerSession(user, existing);
       String topic = target != null
           ? target.get("topic").toString()
           : requestedTopic == null ? "" : requestedTopic.strip();
@@ -319,7 +290,7 @@ public class OwnerConversationService {
         LoggerFactory.getLogger(OwnerConversationService.class).warn("owner_memory_search_failed", failure);
       }
       timing.mark("load_db_and_prepare_input");
-      String instructions = Prompts.OWNER_REPLY_WITH_CLASSIFICATION;
+      String instructions = OwnerPrompts.OWNER_REPLY_WITH_CLASSIFICATION;
       if (cancelled.getAsBoolean()) throw new CancellationException();
       Result result = onDelta == null
           ? ai.structured("answer", instructions, input,
@@ -392,28 +363,30 @@ public class OwnerConversationService {
               Math.min(30, compact.codePointCount(0, compact.length()))));
         }
       }
-      if (needsTopic && original.size() + turns.size() >= 10) {
+      if (needsTopic && original.size() + turns.size() >= 3) {
         Map<String, Object> input = new LinkedHashMap<>();
         List<Object> first = JsonUtils.childList(input, "turns");
         for (Map<String, Object> turn : original) {
-          if (first.size() == 10) {
+          if (first.size() == 3) {
             break;
           }
           first.add(pair(turn.get("user_text"), turn.get("assistant_text")));
         }
         for (Object turn : turns) {
-          if (first.size() == 10) {
+          if (first.size() == 3) {
             break;
           }
           first.add(turn);
         }
         Result inferred = ai.structured(
             "summary",
-            Prompts.TOPIC,
+            OwnerPrompts.OWNER_CHAT_TITLE,
             input,
             schemas.object(Map.of("topic", schemas.string())));
         resolvedTopic = JsonUtils.text(inferred.data().get("topic")).strip();
-        Validation.text(resolvedTopic, 80, "자동 확정 주제");
+        Validation.text(resolvedTopic, 20, "자동 확정 주제");
+        if (resolvedTopic.codePointCount(0, resolvedTopic.length()) < 5)
+          throw ApiException.invalid("자동 확정 주제는 5~20자로 작성해야 합니다.");
         topicSource = "auto";
       }
       timing.mark("infer_topic_if_required");
@@ -447,7 +420,7 @@ public class OwnerConversationService {
               sessionDao.insertOwnerSession(batch, user, storedTopic);
             } else {
               sessionDao.selectSessionForUpdate(batch);
-              Map<String, Object> now = records.requireBatch(user, batch);
+              Map<String, Object> now = records.requireOwnerSession(user, batch);
               List<Map<String, Object>> existingTurns = messageDao.selectAllSessionMessages(batch);
               if (!Objects.equals(now.get("turn_count"), target.get("turn_count"))
                   || !Objects.equals(now.get("topic"), target.get("topic"))
@@ -502,7 +475,7 @@ public class OwnerConversationService {
                   receivedAt,
                   answeredAt,
                   synthetic,
-                  null,
+                  Map.of("requestedMemory", JsonUtils.text(JsonUtils.path(turn, "requestedMemory"))),
                   JsonUtils.map(JsonUtils.path(turn, "classification")));
               if (!automatic && !synthetic) {
                 String remembered = JsonUtils.text(JsonUtils.path(turn, "requestedMemory"));
@@ -511,7 +484,7 @@ public class OwnerConversationService {
               }
               createdIds.add(id.toString());
             }
-            Map<String, Object> counted = JsonUtils.parseMap(json, records.requireBatch(user, batch).get("analysis"));
+            Map<String, Object> counted = JsonUtils.parseMap(json, records.requireOwnerSession(user, batch).get("analysis"));
             counted.put("turnCount", n);
             if (!storedTopicSource.isBlank()) counted.put("topicSource", storedTopicSource);
             sessionDao.updateSessionAnalysis(batch, JsonUtils.write(json, counted));
@@ -543,7 +516,7 @@ public class OwnerConversationService {
 
   // 세션의 원문과 분석 초안을 조회한다.
   public Map<String, Object> batch(String user, Long batch) {
-    Map<String, Object> row = records.requireBatch(user, batch);
+    Map<String, Object> row = records.requireOwnerSession(user, batch);
     Map<String, Object> r = new LinkedHashMap<>(row);
     r.put("analysis", JsonUtils.parse(json, row.get("analysis")));
     r.put("turns", messageDao.selectAllSessionMessages(batch));

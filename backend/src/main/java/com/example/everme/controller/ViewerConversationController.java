@@ -14,7 +14,6 @@ import com.example.everme.service.ConversationAccessService;
 import com.example.everme.service.OwnerAudioService;
 import com.example.everme.service.OwnerRealtimeService;
 import com.example.everme.dto.ApiResponse;
-import com.example.everme.entity.Sessions;
 import com.example.everme.entity.SessionMessages;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.ObjectProvider;
@@ -28,7 +27,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 // 대변인 대화 시작·현재 이력·질문을 연결하고 미이관 기능의 경로는 유지한다.
 @RestController
-@RequestMapping(value = "/api/viewer/conversations", produces = "application/json")
+@RequestMapping(value = "/api/viewer", produces = "application/json")
 public class ViewerConversationController {
     private final ApiMemberContext members;
     private final ObjectProvider<CloneConversationService> conversations;
@@ -113,9 +112,7 @@ public class ViewerConversationController {
         if (request.getCloneId() != null) throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "클론 ID 조회는 아직 지원하지 않습니다. 소유자 이메일을 사용해 주세요.");
         String owner = request.getOwnerEmail();
         int accessLevel = checkAccess(owner, viewer, null, AccessHistoryService.CONVERSATION_START);
-        Sessions session = new Sessions();
-        session.setViewerEmail(viewer);
-        Map<String, Object> started = service().start(owner, session, null);
+        Map<String, Object> started = service().start(owner, viewer, null);
         Long sessionId = started.get("sessionId") == null ? null : Long.valueOf(String.valueOf(started.get("sessionId")));
         accessHistory.allowed(owner, viewer, sessionId, AccessHistoryService.CONVERSATION_START, accessLevel, null);
         return ResponseEntity.status(HttpStatus.CREATED).body(new ApiResponse(started));

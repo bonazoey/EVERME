@@ -4,14 +4,14 @@
   <sql id="sessionColumns"><![CDATA[
     session_id AS id, owner_email AS member_email, viewer_email, conversation_type, topic AS stored_topic,
     COALESCE(NULLIF(btrim(topic), ''), (SELECT left(regexp_replace(m.user_text, '\s+', ' ', 'g'), 30)
-      FROM public.session_messages m WHERE m.session_id=s.session_id AND m.metadata->>'deleted_at' IS NULL
+      FROM session_messages m WHERE m.session_id=s.session_id AND m.metadata->>'deleted_at' IS NULL
       ORDER BY m.pair_no LIMIT 1), '') AS topic, created_at, analysis::text,
     COALESCE((analysis->>'turnCount')::int,0) AS turn_count,
     CASE
-      WHEN EXISTS(SELECT 1 FROM public.session_messages c
+      WHEN EXISTS(SELECT 1 FROM session_messages c
                   WHERE c.session_id=s.session_id AND c.status='pending'
                     AND c.metadata->>'deleted_at' IS NULL) THEN 'generated'
-      WHEN EXISTS(SELECT 1 FROM public.session_messages c
+      WHEN EXISTS(SELECT 1 FROM session_messages c
                   WHERE c.metadata->>'session_id'=s.session_id::text AND c.status='analyzed'
                     AND c.metadata->>'deleted_at' IS NULL) THEN 'analyzed'
       WHEN COALESCE((analysis->>'turnCount')::int,0)>0 THEN 'saved'
@@ -20,79 +20,79 @@
   ]]></sql>
 
   <insert id="insertOwnerSession"><![CDATA[
-    INSERT INTO public.sessions(session_id,owner_email,viewer_email,conversation_type,topic)
+    INSERT INTO sessions(session_id,owner_email,viewer_email,conversation_type,topic)
     VALUES(#{sessionId},#{ownerEmail},#{ownerEmail},'owner',#{topic})
   ]]></insert>
 
   <select id="selectAllOwnerSessions" resultType="map">
     SELECT <include refid="sessionColumns"/>
-    FROM public.sessions s
+    FROM sessions s
     WHERE owner_email=#{ownerEmail} AND conversation_type='owner' AND is_active=true
     ORDER BY created_at DESC, session_id DESC
   </select>
 
   <select id="selectOwnerSession" resultType="map">
     SELECT <include refid="sessionColumns"/>
-    FROM public.sessions s
+    FROM sessions s
     WHERE session_id=#{sessionId} AND owner_email=#{ownerEmail} AND conversation_type='owner' AND is_active=true
   </select>
 
   <update id="updateSessionAnalysis"><![CDATA[
-    UPDATE public.sessions SET analysis=(CASE WHEN jsonb_exists(analysis, 'topicSource')
+    UPDATE sessions SET analysis=(CASE WHEN jsonb_exists(analysis, 'topicSource')
       THEN jsonb_build_object('topicSource', analysis->'topicSource') ELSE '{}'::jsonb END)
       || CAST(#{analysis} AS jsonb) WHERE session_id=#{sessionId} AND is_active=true
   ]]></update>
 
   <update id="updateSessionTopic"><![CDATA[
-    UPDATE public.sessions SET topic=#{topic} WHERE session_id=#{sessionId} AND is_active=true
+    UPDATE sessions SET topic=#{topic} WHERE session_id=#{sessionId} AND is_active=true
   ]]></update>
 
   <update id="updateOwnerSessionTopic"><![CDATA[
-    UPDATE public.sessions SET topic=#{topic},
+    UPDATE sessions SET topic=#{topic},
       analysis=jsonb_set(COALESCE(analysis,'{}'::jsonb),'{topicSource}','"manual"'::jsonb)
     WHERE session_id=#{sessionId} AND owner_email=#{ownerEmail} AND conversation_type='owner' AND is_active=true
   ]]></update>
 
   <update id="deactivateOwnerSession"><![CDATA[
-    UPDATE public.sessions SET is_active=false
+    UPDATE sessions SET is_active=false
     WHERE session_id=#{sessionId} AND owner_email=#{ownerEmail} AND conversation_type='owner' AND is_active=true
   ]]></update>
 
   <update id="deactivateEmptyOwnerSession"><![CDATA[
-    UPDATE public.sessions s SET is_active=false
+    UPDATE sessions s SET is_active=false
     WHERE s.session_id=#{sessionId} AND s.owner_email=#{ownerEmail}
       AND s.conversation_type='owner' AND s.is_active=true
-      AND NOT EXISTS (SELECT 1 FROM public.session_messages m
+      AND NOT EXISTS (SELECT 1 FROM session_messages m
         WHERE m.session_id=s.session_id AND m.metadata->>'deleted_at' IS NULL
           AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false)
   ]]></update>
   <select id="selectSessionForUpdate" resultType="map"><![CDATA[
     SELECT session_id,owner_email,viewer_email,conversation_type,memory_key,analysis::text
-    FROM public.sessions WHERE session_id=#{sessionId} AND is_active=true FOR UPDATE
+    FROM sessions WHERE session_id=#{sessionId} AND is_active=true FOR UPDATE
   ]]></select>
 
   <select id="selectSessionOwner" resultType="string"><![CDATA[
-    SELECT owner_email FROM public.sessions WHERE session_id=#{sessionId} AND is_active=true
+    SELECT owner_email FROM sessions WHERE session_id=#{sessionId} AND is_active=true
   ]]></select>
 
   <select id="selectSessionParticipants" resultType="map"><![CDATA[
-    SELECT owner_email,viewer_email,conversation_type FROM public.sessions WHERE session_id=#{sessionId} AND is_active=true
+    SELECT owner_email,viewer_email,conversation_type FROM sessions WHERE session_id=#{sessionId} AND is_active=true
   ]]></select>
 
   <insert id="insertViewerSession"><![CDATA[
-    INSERT INTO public.sessions(session_id,owner_email,viewer_email,conversation_type,analysis)
+    INSERT INTO sessions(session_id,owner_email,viewer_email,conversation_type,analysis)
     VALUES(#{sessionId},#{ownerEmail},#{viewerEmail},'viewer',CAST(#{analysis} AS jsonb))
   ]]></insert>
 
   <select id="selectCurrentViewerSession" resultType="map"><![CDATA[
-    SELECT session_id,analysis::text FROM public.sessions
+    SELECT session_id,analysis::text FROM sessions
     WHERE owner_email=#{ownerEmail} AND viewer_email=#{viewerEmail} AND conversation_type='viewer'
       AND is_active=true
     ORDER BY created_at DESC,session_id DESC LIMIT 1
   ]]></select>
 
   <select id="selectViewerSession" resultType="map"><![CDATA[
-    SELECT session_id,analysis::text FROM public.sessions
+    SELECT session_id,analysis::text FROM sessions
     WHERE session_id=#{sessionId} AND owner_email=#{ownerEmail} AND viewer_email=#{viewerEmail}
       AND conversation_type='viewer' AND is_active=true
   ]]></select>
@@ -102,19 +102,19 @@
   <select id="selectAllViewerSessions" resultType="map"><![CDATA[
     SELECT s.session_id, s.owner_email, o.name AS owner_name, f.user_text AS first_question, t.message_count,
            to_char(t.last_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS last_message_at
-    FROM public.sessions s
-    JOIN public.member o ON o.email=s.owner_email AND o.is_active=true
+    FROM sessions s
+    JOIN member o ON o.email=s.owner_email AND o.is_active=true
     JOIN LATERAL (
       SELECT count(*) AS message_count, max(m.created_at) AS last_at
-      FROM public.session_messages m WHERE m.session_id=s.session_id AND m.metadata->>'deleted_at' IS NULL
+      FROM session_messages m WHERE m.session_id=s.session_id AND m.metadata->>'deleted_at' IS NULL
     ) t ON t.message_count>0
     JOIN LATERAL (
-      SELECT m.user_text FROM public.session_messages m
+      SELECT m.user_text FROM session_messages m
       WHERE m.session_id=s.session_id AND m.metadata->>'deleted_at' IS NULL ORDER BY m.sequence_no LIMIT 1
     ) f ON true
     WHERE s.viewer_email=#{viewerEmail} AND s.conversation_type='viewer' AND s.is_active=true
       AND (s.owner_email=s.viewer_email OR EXISTS (
-        SELECT 1 FROM public.access_grants g
+        SELECT 1 FROM access_grants g
         WHERE g.owner_email=s.owner_email AND lower(g.viewer_email)=lower(s.viewer_email)
           AND g.status='active' AND g.max_access_level>=1))
     ORDER BY t.last_at DESC, s.session_id DESC

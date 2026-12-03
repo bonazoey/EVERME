@@ -1,7 +1,7 @@
 package com.example.everme.dao;
 
 import java.util.List;
-import java.util.Map;
+import com.example.everme.entity.ContextSummaries;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -48,5 +48,5 @@ public interface ContextDao {
   // ------------------------------------------------------------------------------------------------------------------
 
   // 세션에 저장된 요약을 구간 순서대로 조회한다.
-  List<Map<String, Object>> selectAllContextSummaries(@Param("sessionId") Long sessionId);
+  List<ContextSummaries> selectAllContextSummaries(@Param("sessionId") Long sessionId);
 }

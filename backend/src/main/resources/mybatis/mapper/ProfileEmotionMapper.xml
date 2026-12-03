@@ -29,12 +29,12 @@
 
   <!-- insert -->
   <insert id="insertProfileEmotionRow">
-    INSERT INTO public.profile_emotion(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
+    INSERT INTO profile_emotion(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
   </insert>
 
   <!-- update -->
   <update id="updateProfileEmotionRow">
-    UPDATE public.profile_emotion SET
+    UPDATE profile_emotion SET
     <foreach collection="scores" index="column" item="score" separator=",">
       ${column}=#{score}
     </foreach>, metadata=#{metadata,jdbcType=OTHER,typeHandler=com.example.everme.common.JsonbTypeHandler} WHERE member_email=#{email}
@@ -43,7 +43,7 @@
   <!-- select -->
   <select id="selectProfileEmotionRow" resultMap="profileEmotionResult">
     SELECT id, member_email, uncertainty_anxiety, threat_fear, blocked_frustration, injustice_anger, loss_sadness, positive_joy, anticipation, public_embarrassment, evaluation_sensitivity, emotional_contagion, emotion_duration, mood_amplitude, recovery_speed, monotony_boredom, novelty_stimulation, noise_sensitivity, visual_sensitivity, smell_sensitivity, touch_sensitivity, crowding_overload, metadata
-    FROM public.profile_emotion
+    FROM profile_emotion
     WHERE member_email=#{email}
   </select>
 </mapper>

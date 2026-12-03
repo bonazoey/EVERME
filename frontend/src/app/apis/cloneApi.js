@@ -31,7 +31,7 @@ function requireHistoryItems(response) {
 // hideRoutine이면 허용된 대화 시작·근거 조회를 빼고 질문·음성 이용과 거부 기록만 온다. FR-078
 export function getAccessHistory(page = 0, size = 20, viewerEmail, hideRoutine = false) {
   return api
-    .get("/api/me/clone/access-history", {
+    .get("/api/access/clone/access-history", {
       params: {
         page,
         size,
@@ -45,7 +45,7 @@ export function getAccessHistory(page = 0, size = 20, viewerEmail, hideRoutine =
 // 정보이용자마다 가장 최근 접근 한 건과 전체 접근 횟수(accessCount)를 최근 접근순으로 조회한다. FR-078
 export function getAccessViewers(page = 0, size = 20) {
   return api
-    .get("/api/me/clone/access-history/viewers", { params: { page, size } })
+    .get("/api/access/clone/access-history/viewers", { params: { page, size } })
     .then(requireHistoryItems);
 }
 

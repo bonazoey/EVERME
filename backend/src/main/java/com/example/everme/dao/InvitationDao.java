@@ -4,11 +4,9 @@ import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
-import org.springframework.context.annotation.Profile;
 
 // 초대(invitations)와 초대 수락으로 생기는 이용 권한(access_grants)을 다룬다.
 @Mapper
-@Profile("!clone-lab")
 public interface InvitationDao {
 
   // ------------------------------------------------------------------------------------------------------------------

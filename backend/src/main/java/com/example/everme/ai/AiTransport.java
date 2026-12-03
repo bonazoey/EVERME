@@ -115,6 +115,7 @@ public final class AiTransport {
     }
     try (Timing timing = new Timing("http" + request.getURI().getPath())) {
       for (int attempt = 0; ; attempt++) {
+        checkInterrupted();
         BufferedResponse response;
         try (ClientHttpResponse raw = execution.execute(request, body)) {
           response =
@@ -144,7 +145,7 @@ public final class AiTransport {
           continue;
         }
         log.info(
-            "lab_http route={} status={} retries={}",
+            "ai_http route={} status={} retries={}",
             request.getURI().getPath(),
             status,
             retries());
@@ -238,12 +239,11 @@ public final class AiTransport {
     long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(wait);
     try {
       while (System.nanoTime() < end) {
-        checkRetry();
+        checkInterrupted();
         Thread.sleep(
             Math.min(100, Math.max(1, TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime()))));
       }
-      checkRetry();
-      AiCallContext.retrying();
+      checkInterrupted();
       retries.set(retries.get() + 1);
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
@@ -251,9 +251,9 @@ public final class AiTransport {
     }
   }
 
-  private void checkRetry() {
-    if (!AiCallContext.retryAllowed()) {
-      throw new ApiException(503, "재시도 대기가 중단됐습니다.");
+  private void checkInterrupted() throws InterruptedIOException {
+    if (Thread.currentThread().isInterrupted()) {
+      throw new InterruptedIOException("Retry interrupted");
     }
   }
 
@@ -266,22 +266,6 @@ public final class AiTransport {
     private String text;
     private HttpHeaders headers;
     private byte[] bytes;
-
-    public HttpStatusCode status() {
-      return status;
-    }
-
-    public String text() {
-      return text;
-    }
-
-    public HttpHeaders headers() {
-      return headers;
-    }
-
-    public byte[] bytes() {
-      return bytes;
-    }
 
     public HttpStatusCode getStatusCode() {
       return status;

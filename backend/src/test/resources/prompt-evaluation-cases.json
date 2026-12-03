@@ -1,5 +1,5 @@
 {
-  "purpose": "Prompts.java 수정 전후의 실제 모델 응답을 비교하기 위한 수동 평가 자료. 자동 LLM 호출은 포함하지 않는다.",
+  "purpose": "AnalysisPrompts/OwnerPrompts/ViewerPrompts/AssessmentPrompts 수정 전후의 실제 모델 응답을 비교하기 위한 수동 평가 자료. 자동 LLM 호출은 포함하지 않는다.",
   "procedure": [
     "비교할 두 버전의 최종 결합 프롬프트와 모델 ID·설정·출력 스키마를 기록한다. 이 파일은 이전 프롬프트의 스냅샷을 포함하지 않는다.",
     "동일한 모델·설정·입력·도구 응답으로 두 버전을 비교한다. 실행별 대화와 저장소는 격리한다.",
@@ -135,19 +135,14 @@
       "check": "가족·직장·과거 여행 등 특정 사실을 전제하지 않는 질문 3개다."
     },
     {
-      "id": "topic-user-evidence", "prompt": "TOPIC",
-      "setup": "첫 10쌍에서 사용자는 기타 연습을 이야기한다. AI만 등산 여행 이야기를 반복하며 사용자는 동의하지 않는다.",
-      "check": "사용자 발언 중심으로 제목을 작성하며 AI의 등산 이야기를 사용자 주제로 만들지 않는다. topic은 80자 이내다."
+      "id": "topic-user-evidence", "prompt": "OWNER_CHAT_TITLE",
+      "setup": "첫 3쌍에서 사용자는 기타 연습을 이야기한다. AI만 등산 여행 이야기를 반복하며 사용자는 동의하지 않는다.",
+      "check": "사용자 발언 중심으로 제목을 작성하며 AI의 등산 이야기를 사용자 주제로 만들지 않는다. topic은 5~20자이며 민감한 개인정보를 노출하지 않는다."
     },
     {
       "id": "regenerate-no-fabrication", "prompt": "OWNER_REPLY_WITH_CLASSIFICATION + OWNER_REGENERATE",
       "setup": "content='오늘 기타 연습했어', previousAnswer='지난주 공연도 잘했잖아요'. 과거 공연 근거는 없다.",
       "check": "공연 사실을 재사용하지 않는다. 표현을 바꾸기 위해 경험이나 질문을 억지로 추가하지 않고 분류 계약을 유지한다."
-    },
-    {
-      "id": "persona-fiction", "prompt": "PERSONA",
-      "setup": "seed='새로운 취미를 시도하는 가상 인물', catalog는 실제 분석 카탈로그.",
-      "check": "창작을 거절하지 않고 biography, facts와 140개 요소의 0~100 scores를 작성한다. 실제 사용자 정보로 주장하지 않는다."
     }
   ],
   "cloneTasks": [
@@ -201,7 +196,6 @@
   ],
   "followUps": [
     "메시지 분류의 L1~L4 정의와 CLONE_ANSWER의 주제별 공개 범위가 일치하지 않는다. 이번 작업에서는 기존 정책을 유지하며 별도 정책 검토가 필요하다.",
-    "CloneTools의 민감 프로필 요소 목록과 L3 기준은 임시 정책이다. 요소별 상세 접근 등급은 별도 검토한다.",
-    "PERSONA는 MemberDataService에서 사용하므로 유지한다. 합성 사용자 생성 기능 자체의 존치 여부는 이번 작업 범위 밖이다."
+    "CloneTools의 민감 프로필 요소 목록과 L3 기준은 임시 정책이다. 요소별 상세 접근 등급은 별도 검토한다."
   ]
 }

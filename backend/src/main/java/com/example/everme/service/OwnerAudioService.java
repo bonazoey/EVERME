@@ -18,7 +18,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
+import com.example.everme.support.AnswerAudioSegments;
 import java.util.Map;
+import java.util.LinkedHashMap;
+import java.util.function.Supplier;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CancellationException;
@@ -29,13 +32,11 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 // 사용자 음성을 문자로 옮기고 저장된 AI 답변을 선택한 목소리로 읽는다.
 @Service
-@Profile("!clone-lab")
 public class OwnerAudioService {
   private static final List<String> VOICES = List.of("alloy", "ash", "ballad", "coral", "echo",
       "sage", "shimmer", "verse", "marin", "cedar");
@@ -47,19 +48,38 @@ public class OwnerAudioService {
   private final String realtimeModel;
   private final String transcriptionModel;
   private final ConcurrentHashMap<AudioKey, AudioJob> active = new ConcurrentHashMap<>();
+  private final Map<AudioCacheKey, CachedAudio> audioCache = new LinkedHashMap<>();
+  private static final long AUDIO_CACHE_TTL_NANOS = Duration.ofMinutes(2).toNanos();
+  private static final int AUDIO_CACHE_MAX_ENTRIES = 32;
+  private static final int AUDIO_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 
-  private record AudioKey(String email, Long conversationId, Long messageId) {}
+  private record AudioCacheKey(String email, String voice, String text) {}
+
+  private static class CachedAudio {
+    private final CompletableFuture<byte[]> completed = new CompletableFuture<>();
+    private final long createdAt = System.nanoTime();
+    private int bytes;
+  }
+
+  private record AudioKey(String email, Long conversationId, Long messageId, UUID requestId) {
+    private AudioKey(String email, Long conversationId, Long messageId) {
+      this(email, conversationId, messageId, null);
+    }
+  }
 
   static class AudioJob {
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final AtomicReference<WebSocket> socket = new AtomicReference<>();
+    private final AtomicReference<AudioJob> child = new AtomicReference<>();
     final CompletableFuture<byte[]> completed = new CompletableFuture<>();
 
     void cancel() {
       cancelled.set(true);
+      completed.completeExceptionally(new AudioCancelledException());
+      AudioJob attempt = child.get();
+      if (attempt != null) attempt.cancel();
       WebSocket connection = socket.get();
       if (connection != null) connection.abort();
-      completed.completeExceptionally(new IllegalStateException("음성 생성이 중단됐습니다."));
     }
   }
 
@@ -124,7 +144,76 @@ public class OwnerAudioService {
   public byte[] audio(String email, Long conversationId, Long messageId, String answer) {
     String voice = members.voiceCode(email);
     if (voice == null || !VOICES.contains(voice)) voice = "marin";
-    return generateAudio(new AudioKey(email, conversationId, messageId), answer, voice);
+    String selectedVoice = voice;
+    Supplier<byte[]> generate = () -> generateAudio(new AudioKey(email, conversationId, messageId), answer, selectedVoice);
+    return answer.length() <= 320 ? cachedAudio(email, voice, answer, generate) : generate.get();
+  }
+
+  // 스트리밍 요청마다 독립된 작업으로 준비해 다른 대화·미리듣기 작업과 충돌하지 않게 한다.
+  public byte[] prepareAudio(String email, UUID requestId, String firstSegment) {
+    String voice = members.voiceCode(email);
+    if (voice == null || !VOICES.contains(voice)) voice = "marin";
+    String selectedVoice = voice;
+    return cachedAudio(email, voice, firstSegment,
+        () -> generateAudio(new AudioKey(email, null, null, requestId), firstSegment, selectedVoice));
+  }
+
+  // 사용자·목소리·원문이 모두 같은 검증 완료 음성만 재사용하며 진행 중 요청도 공유한다.
+  byte[] cachedAudio(String email, String voice, String text, Supplier<byte[]> generate) {
+    AudioCacheKey key = new AudioCacheKey(email, voice, text);
+    CachedAudio entry;
+    boolean producer;
+    synchronized (audioCache) {
+      pruneAudioCache();
+      entry = audioCache.get(key);
+      producer = entry == null;
+      if (producer) {
+        entry = new CachedAudio();
+        audioCache.put(key, entry);
+        pruneAudioCache();
+      }
+    }
+    long startedAt = System.nanoTime();
+    try {
+      if (producer) {
+        byte[] wav = generate.get();
+        synchronized (audioCache) { entry.bytes = wav.length; pruneAudioCache(); }
+        entry.completed.complete(wav);
+      }
+      byte[] wav = entry.completed.get(90, TimeUnit.SECONDS);
+      org.slf4j.LoggerFactory.getLogger(OwnerAudioService.class).info(
+          "owner_audio_segment cacheHit={} waitMs={}", !producer, (System.nanoTime() - startedAt) / 1_000_000);
+      return wav;
+    } catch (InterruptedException failure) {
+      Thread.currentThread().interrupt();
+      throw ApiException.invalid("음성 재생 대기가 중단됐습니다.");
+    } catch (ExecutionException | TimeoutException failure) {
+      if (failure.getCause() instanceof RuntimeException cause) throw cause;
+      throw ApiException.invalid("음성 재생을 준비하지 못했습니다.");
+    } catch (RuntimeException failure) {
+      if (producer) entry.completed.completeExceptionally(failure);
+      throw failure;
+    } finally {
+      if (entry.completed.isCompletedExceptionally()) {
+        synchronized (audioCache) { audioCache.remove(key, entry); }
+      }
+    }
+  }
+
+  private void pruneAudioCache() {
+    long now = System.nanoTime();
+    audioCache.values().removeIf(entry -> now - entry.createdAt >= AUDIO_CACHE_TTL_NANOS);
+    int bytes = audioCache.values().stream().mapToInt(entry -> entry.bytes).sum();
+    var iterator = audioCache.entrySet().iterator();
+    while (iterator.hasNext() && (audioCache.size() > AUDIO_CACHE_MAX_ENTRIES || bytes > AUDIO_CACHE_MAX_BYTES)) {
+      bytes -= iterator.next().getValue().bytes;
+      iterator.remove();
+    }
+  }
+
+  // 첫 구간을 짧게 만들어 전체 답변의 음성 생성이 끝나기 전에 검증된 구간부터 재생한다.
+  public List<String> audioSegments(String answer) {
+    return AnswerAudioSegments.split(answer);
   }
 
   // 저장된 설정을 변경하지 않고 선택한 목소리의 인사말을 생성한다.
@@ -141,8 +230,34 @@ public class OwnerAudioService {
 
   private byte[] generateAudio(AudioKey key, String answer, String voice) {
     if (answer.length() > 4096) throw ApiException.bad("음성으로 읽을 답변이 너무 깁니다.");
+    AudioJob parent = new AudioJob();
+    if (active.putIfAbsent(key, parent) != null) throw ApiException.conflict("이미 음성을 생성 중입니다.");
+    try {
+      return retryMismatchedAudio(() -> generateAudioAttempt(parent, answer, voice));
+    } finally {
+      active.remove(key, parent);
+    }
+  }
+
+  // 일시적인 원문 불일치만 한 번 재생성한다. 취소·네트워크 오류는 재시도하지 않는다.
+  byte[] retryMismatchedAudio(Supplier<byte[]> generate) {
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try { return generate.get(); }
+      catch (TranscriptMismatchException failure) {
+        if (attempt == 1) break;
+        org.slf4j.LoggerFactory.getLogger(OwnerAudioService.class).warn("owner_audio_transcript_mismatch retry=1");
+      }
+    }
+    throw ApiException.invalid("화면 답변과 다른 음성이 생성되어 재생을 차단했습니다. 다시 시도해 주세요.");
+  }
+
+  private byte[] generateAudioAttempt(AudioJob parent, String answer, String voice) {
     AudioJob job = new AudioJob();
-    if (active.putIfAbsent(key, job) != null) throw ApiException.conflict("이미 음성을 생성 중입니다.");
+    parent.child.set(job);
+    if (parent.cancelled.get() || Thread.currentThread().isInterrupted()) {
+      job.cancel();
+      throw ApiException.conflict("음성 생성이 중단됐습니다.");
+    }
     try {
       URI endpoint = URI.create(apiBase.replaceFirst("^http", "ws") + "/realtime?model=" + realtimeModel);
       String selectedVoice = voice;
@@ -163,18 +278,16 @@ public class OwnerAudioService {
     } catch (CancellationException failure) {
       throw ApiException.conflict("음성 생성이 중단됐습니다.");
     } catch (ExecutionException | TimeoutException failure) {
+      boolean cancelled = parent.cancelled.get() || job.cancelled.get();
       job.cancel();
-      if (job.cancelled.get() && failure instanceof ExecutionException
-          && failure.getCause() instanceof IllegalStateException
-          && "음성 생성이 중단됐습니다.".equals(failure.getCause().getMessage())) {
+      if (cancelled || failure.getCause() instanceof AudioCancelledException) {
         throw ApiException.conflict("음성 생성이 중단됐습니다.");
       }
-      if (failure instanceof ExecutionException && failure.getCause() instanceof TranscriptMismatchException) {
-        throw ApiException.invalid("화면 답변과 다른 음성이 생성되어 재생을 차단했습니다. 다시 시도해 주세요.");
+      if (failure.getCause() instanceof TranscriptMismatchException mismatch) {
+        throw mismatch;
       }
       throw ApiException.invalid("AI 응답 음성을 만들지 못했습니다.");
     } finally {
-      active.remove(key, job);
       WebSocket socket = job.socket.get();
       if (socket != null && !job.cancelled.get()) socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
     }
@@ -188,7 +301,8 @@ public class OwnerAudioService {
     return true;
   }
 
-  private static class TranscriptMismatchException extends RuntimeException {}
+  static class TranscriptMismatchException extends RuntimeException {}
+  static class AudioCancelledException extends RuntimeException {}
 
   class AudioListener implements WebSocket.Listener {
     private final AudioJob job;
@@ -219,6 +333,7 @@ public class OwnerAudioService {
 
     @Override
     public CompletionStage<?> onText(WebSocket socket, CharSequence data, boolean last) {
+      if (job.cancelled.get()) return CompletableFuture.completedFuture(null);
       incoming.append(data);
       if (last) {
         try {

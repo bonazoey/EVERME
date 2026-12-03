@@ -6,7 +6,7 @@ import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-// public.sessions
+// sessions
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

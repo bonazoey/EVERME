@@ -1,5 +1,7 @@
 "use client";
 
+import { createUuid } from "@/common/uuid";
+
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AuthContext } from "./AuthContext";
 import { getOwnerConversations } from "@/app/apis/conversationApi";
@@ -228,7 +230,7 @@ export const initialConversations = [
   },
 ];
 
-// 대변인 대화는 백엔드 세션으로 저장되고, 로그인하면 목록 조회 API(GET /api/viewer/conversations)로 불러온다.
+// 대변인 대화는 백엔드 세션으로 저장되고, 로그인하면 목록 조회 API(GET /api/viewer)로 불러온다.
 // 불러오기 전·실패 시에는 이번 실행에서 시작한 대화만 사이드바에 표시한다.
 export const initialViewerConversations = [];
 
@@ -279,11 +281,11 @@ function MemberChatSessionsProvider({ children, jwt }) {
     return () => controller.abort();
   }, [jwt]);
   function startConversation() {
-    return crypto.randomUUID();
+    return createUuid();
   }
   // serverTitle을 주면 사이드바 제목으로 쓴다(서버 제목, 대변인 대화는 클론 이름을 붙인 제목).
   const completeConversation = useCallback((mode, text, conversationId, path, serverTitle) => {
-    const id = conversationId ?? crypto.randomUUID();
+    const id = conversationId ?? createUuid();
     const title = serverTitle?.trim() || text.slice(0, 30);
     setConversations((previous) => {
       if (deletedConversations.current.has(`${mode}:${id}`)) return previous;

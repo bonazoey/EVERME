@@ -1,8 +1,7 @@
 package com.example.everme.dao;
 
-import java.time.OffsetDateTime;
+import com.example.everme.entity.AuthSessions;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -14,7 +13,7 @@ public interface AuthSessionDao {
   // ------------------------------------------------------------------------------------------------------------------
 
   // 브라우저 식별자와 새 로그인 세션을 등록한다.
-  int insertSession(@Param("id") UUID id, @Param("email") String email, @Param("userAgent") String userAgent, @Param("ipAddress") String ipAddress, @Param("expiresAt") OffsetDateTime expiresAt, @Param("deviceId") UUID deviceId);
+  int insertSession(@Param("session") AuthSessions session);
 
   // ------------------------------------------------------------------------------------------------------------------
   // delete (논리 삭제 / 물리 삭제)
@@ -44,5 +43,5 @@ public interface AuthSessionDao {
   // ------------------------------------------------------------------------------------------------------------------
 
   // 만료되거나 종료되지 않은 본인의 세션을 조회한다.
-  List<Map<String, Object>> selectAllActive(@Param("email") String email);
+  List<AuthSessions> selectAllActive(@Param("email") String email);
 }

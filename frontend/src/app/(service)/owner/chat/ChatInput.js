@@ -60,9 +60,15 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
     const session = createOwnerVoiceSession({
       connect: async (sdp) => (await connectOwnerRealtime(jwt, sdp)).data,
       disconnect: (id) => disconnectOwnerRealtime(jwt, id),
-      onAudio: async (answer, signal) => {
+      onAudio: async (answer, signal, segment) => {
         try {
-          return (await getOwnerMessageAudio(jwt, answer.conversationId, answer.messageId, signal)).data;
+          if (segment === 0 && answer.initialAudio) {
+            if (answer.initialAudio.error) throw new Error(answer.initialAudio.error);
+            const bytes = Uint8Array.from(atob(answer.initialAudio.wav), (character) => character.charCodeAt(0));
+            return { blob: new Blob([bytes], { type: "audio/wav" }), segmentCount: answer.initialAudio.segmentCount };
+          }
+          const response = await getOwnerMessageAudio(jwt, answer.conversationId, answer.messageId, signal, segment);
+          return { blob: response.data, segmentCount: Number(response.headers["x-audio-segments"] ?? 1) };
         } catch (failure) {
           const body = failure.response?.data;
           if (body instanceof Blob) {
@@ -73,8 +79,10 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
         }
       },
       onAudioStop: (answer) => stopOwnerMessageAudio(jwt, answer.conversationId, answer.messageId),
-      onTurn: onVoiceTurn, onInterrupt: () => onStop?.(), onState: setVoiceState,
+      onTurn: onVoiceTurn, onInterrupt: () => onStop?.(),
+      onState: (state) => { setVoiceState(state); if (state === "speaking" || state === "replying") setError(""); },
       onStream: setMicStream,
+      onAudioError: setError,
       onError: (text) => { setError(text); finishVoice(); },
     });
     voiceRef.current = session;
@@ -84,8 +92,16 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
     if (voiceRef.current || disabled || generating) return;
     const text = message.trim();
     if (!text) return;
-    const sent = await onSend(text);
-    if (sent !== false) setMessage("");
+    const draft = message;
+    setMessage("");
+    inputRef.current?.focus({ preventScroll: true });
+    try {
+      const sent = await onSend(text);
+      if (sent === false) setMessage((current) => current || draft);
+    } catch (failure) {
+      setMessage((current) => current || draft);
+      throw failure;
+    }
   }
   return <>
     <div
@@ -113,7 +129,7 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
         <button ref={finishRef} type="button" onClick={finishVoice} aria-label="음성 대화 종료" title="음성 대화 종료"
           className="size-11 shrink-0 rounded-full flex items-center justify-center bg-green text-white text-2xl">×</button>
       </> : <>
-        <input autoComplete="off" ref={inputRef} disabled={disabled || generating} maxLength={8000}
+        <input autoComplete="off" ref={inputRef} disabled={disabled} maxLength={8000}
           className="min-w-0 focus:outline-none focus:ring-0" type="text" name="message" value={message}
           onChange={(event) => setMessage(event.target.value)}
           onKeyDown={(event) => {

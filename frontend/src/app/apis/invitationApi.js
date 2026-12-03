@@ -27,21 +27,32 @@ function requireBody(check) {
 // 소유자가 이메일·최대 접근 등급으로 정보이용자를 초대한다.
 export function sendInvitation(email, maxAccessLevel, groupId) {
   return api
-    .post("/api/me/invitations", { email, maxAccessLevel, groupId })
+    .post("/api/invitation", { email, maxAccessLevel, groupId })
     .then(requireBody((data) => data.id != null));
 }
 
 // 소유자의 정보이용자 목록을 조회한다. status: active·pending·rejected·expired (삭제한 이용자는 오지 않음)
 export function getMembers() {
   return api
-    .get("/api/me/members", { params: { size: 100 } })
+    .get("/api/access/members", { params: { size: 100 } })
     .then(requireBody((data) => Array.isArray(data.items)));
+}
+
+// 정보이용자 한 명의 최대 접근 등급을 바꾼다. kind는 목록 행의 종류(grant: 이용 중, invitation: 수락 전 초대)다.
+export function changeMemberAccess(member, maxAccessLevel) {
+  return api
+    .patch(
+      `/api/access/members/${member.id}/access`,
+      { maxAccessLevel },
+      { params: { kind: member.kind } },
+    )
+    .then(requireBody((data) => data.id != null));
 }
 
 // 정보이용자를 삭제한다. 이용 중이면 권한을 철회하고, 수락 전 초대면 취소한다.
 export function deleteMember(member) {
   return api
-    .delete(`/api/me/members/${member.id}`, { params: { kind: member.kind } })
+    .delete(`/api/access/members/${member.id}`, { params: { kind: member.kind } })
     .then(requireBody((data) => data.id != null));
 }
 
@@ -50,28 +61,35 @@ export function deleteMember(member) {
 //            members: [{ id, kind, groupId | groupTempId, maxAccessLevel }] }
 export function saveAccessChanges(changes) {
   return api
-    .post("/api/me/members/changes", changes)
+    .post("/api/access/members/changes", changes)
     .then(requireBody((data) => data.createdGroupIds != null));
+}
+
+// 그룹 접근 범위를 바꾼다. 범위를 넘는 그룹원만 서버가 그룹 범위로 낮추고, 낮춘 인원(loweredCount)을 돌려준다.
+export function changeGroupAccess(groupId, maxAccessLevel) {
+  return api
+    .patch(`/api/access/groups/${groupId}/access`, { maxAccessLevel })
+    .then(requireBody((data) => data.id != null));
 }
 
 // 소유자가 만든 정보이용자 그룹 목록을 조회한다. 각 그룹의 maxAccessLevel은 그룹원 등급의 상한이다.
 export function getGroups() {
   return api
-    .get("/api/me/groups", { params: { size: 100 } })
+    .get("/api/access/groups", { params: { size: 100 } })
     .then(requireBody((data) => Array.isArray(data.items)));
 }
 
 // 로그인 회원이 받은 초대 목록을 조회한다.
 export function getReceivedInvitations() {
   return api
-    .get("/api/viewer/invitations")
+    .get("/api/invitation/viewer")
     .then(requireBody((data) => Array.isArray(data.items)));
 }
 
 // 받은 초대를 수락(ACCEPT)하거나 거절(REJECT)한다.
 export function respondInvitation(invitationId, decision) {
   return api
-    .patch(`/api/viewer/invitations/${invitationId}`, { decision })
+    .patch(`/api/invitation/viewer/${invitationId}`, { decision })
     .then(requireBody((data) => data.id != null));
 }
 

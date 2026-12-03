@@ -8,6 +8,11 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.mail.MailException;
@@ -18,7 +23,14 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class TwoFactorService {
-  private record Challenge(String email, byte[] codeHash, Instant expiresAt, int attempts) {}
+  private enum Delivery { PENDING, SENT, FAILED }
+  private record Challenge(String email, byte[] codeHash, Instant expiresAt, int attempts, Delivery delivery) {}
+  private final ThreadPoolExecutor deliveries = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS,
+      new ArrayBlockingQueue<>(100), task -> {
+        Thread thread = new Thread(task, "two-factor-mail");
+        thread.setDaemon(true);
+        return thread;
+      });
   private final Map<String, Challenge> challenges = new HashMap<>();
   private final Map<String, Instant> lastSent = new HashMap<>();
   private final SecureRandom random = new SecureRandom();
@@ -57,14 +69,33 @@ public class TwoFactorService {
     message.setTo(email);
     message.setSubject("[EVERME] 로그인 인증번호");
     message.setText("로그인 인증번호는 " + code + "입니다. 5분 안에 입력해 주세요.");
-    try { mail.send(message); }
-    catch (MailException exception) {
-      throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "인증 메일을 보내지 못했습니다.");
-    }
-    challenges.put(id, new Challenge(email, digest(id, code), now.plusSeconds(300), 0));
+    challenges.put(id, new Challenge(email, digest(id, code), now.plusSeconds(300), 0, Delivery.PENDING));
     lastSent.put(email, now);
+    // SMTP 통신은 인증 화면 응답과 다른 사용자의 인증번호 확인을 막지 않는다.
+    try { deliveries.execute(() -> deliver(id, message)); }
+    catch (RejectedExecutionException exception) {
+      challenges.remove(id);
+      lastSent.remove(email);
+      throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "잠시 후 다시 시도해 주세요.");
+    }
     return id;
   }
+
+  private void deliver(String id, SimpleMailMessage message) {
+    Delivery delivery = Delivery.SENT;
+    try { mail.send(message); }
+    catch (MailException exception) { delivery = Delivery.FAILED; }
+    synchronized (this) {
+      Challenge entry = challenges.get(id);
+      if (entry == null) return;
+      challenges.put(id, new Challenge(entry.email(), entry.codeHash(), Instant.now().plusSeconds(300),
+          entry.attempts(), delivery));
+      if (delivery == Delivery.FAILED) lastSent.remove(entry.email());
+    }
+  }
+
+  @PreDestroy
+  public void close() { deliveries.shutdownNow(); }
 
   public synchronized String confirm(String id, String code) {
     Challenge entry = id == null ? null : challenges.get(id);
@@ -73,8 +104,12 @@ public class TwoFactorService {
       challenges.remove(id);
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "인증번호가 만료되었거나 유효하지 않습니다.");
     }
+    if (entry.delivery() == Delivery.PENDING)
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "인증 메일을 발송 중입니다. 잠시 후 다시 시도해 주세요.");
+    if (entry.delivery() == Delivery.FAILED)
+      throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "인증 메일을 보내지 못했습니다. 처음부터 다시 로그인해 주세요.");
     if (!MessageDigest.isEqual(entry.codeHash(), digest(id, code))) {
-      challenges.put(id, new Challenge(entry.email(), entry.codeHash(), entry.expiresAt(), entry.attempts() + 1));
+      challenges.put(id, new Challenge(entry.email(), entry.codeHash(), entry.expiresAt(), entry.attempts() + 1, entry.delivery()));
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "인증번호가 올바르지 않습니다.");
     }
     challenges.remove(id);

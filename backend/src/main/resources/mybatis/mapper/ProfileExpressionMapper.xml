@@ -29,12 +29,12 @@
 
   <!-- insert -->
   <insert id="insertProfileExpressionRow">
-    INSERT INTO public.profile_expression(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
+    INSERT INTO profile_expression(member_email) VALUES(#{email}) ON CONFLICT(member_email) DO NOTHING
   </insert>
 
   <!-- update -->
   <update id="updateProfileExpressionRow">
-    UPDATE public.profile_expression SET
+    UPDATE profile_expression SET
     <foreach collection="scores" index="column" item="score" separator=",">
       ${column}=#{score}
     </foreach>, metadata=#{metadata,jdbcType=OTHER,typeHandler=com.example.everme.common.JsonbTypeHandler} WHERE member_email=#{email}
@@ -43,7 +43,7 @@
   <!-- select -->
   <select id="selectProfileExpressionRow" resultMap="profileExpressionResult">
     SELECT id, member_email, formality, directness, certainty, sentence_length, detail, point_first, examples, metaphors, humor, irony, emotion_words, emphasis, hedging, questions, clarification, terminology, slang, emoji, structure, personal_examples, metadata
-    FROM public.profile_expression
+    FROM profile_expression
     WHERE member_email=#{email}
   </select>
 </mapper>

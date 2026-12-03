@@ -2,13 +2,13 @@ import api from "./axios";
 
 // 소유자 이메일로 새 대변인 대화를 시작한다.
 export function createViewerConversation(ownerEmail) {
-  return api.post("/api/viewer/conversations", { ownerEmail });
+  return api.post("/api/viewer", { ownerEmail });
 }
 
 // 로그인 이용자의 대변인 대화 목록을 마지막 질문 순으로 조회한다. 권한이 철회된 클론과의 대화는 포함하지 않는다.
 // 새로고침 직후 공통 인증 헤더가 설정되기 전에도 불릴 수 있어 토큰을 직접 붙인다(소유자 대화 목록과 같은 방식).
 export function getViewerConversations(jwt, signal) {
-  return api.get("/api/viewer/conversations", {
+  return api.get("/api/viewer", {
     headers: { Authorization: `Bearer ${jwt}` },
     signal,
   });
@@ -21,12 +21,12 @@ export function viewerConversationTitle(ownerName, question) {
 
 // 대화 ID로 대변인 대화 이력을 조회한다.
 export function getViewerConversation(conversationId) {
-  return api.get(`/api/viewer/conversations/${conversationId}`);
+  return api.get(`/api/viewer/${conversationId}`);
 }
 
 // 선택한 클론과의 가장 최근 대변인 대화 이력을 조회한다.
 export function getCurrentViewerConversation(ownerEmail) {
-  return api.get("/api/viewer/conversations/current", { params: { ownerEmail } });
+  return api.get("/api/viewer/current", { params: { ownerEmail } });
 }
 
 // 서버가 보낸 SSE(text/event-stream) 응답을 이벤트 단위로 읽는다. onEvent(type, payload)가 true를 돌려주면 읽기를 멈춘다.
@@ -76,7 +76,7 @@ export async function streamViewerMessage(jwt, conversationId, content, requestI
   let response;
   try {
     response = await fetch(
-      `${api.defaults.baseURL}/api/viewer/conversations/${encodeURIComponent(conversationId)}/messages/stream?requestId=${encodeURIComponent(requestId)}`,
+      `${api.defaults.baseURL}/api/viewer/${encodeURIComponent(conversationId)}/messages/stream?requestId=${encodeURIComponent(requestId)}`,
       {
         method: "POST",
         headers: {
@@ -124,14 +124,14 @@ export async function streamViewerMessage(jwt, conversationId, content, requestI
 
 // 진행 중인 스트림 질문을 중지한다. 서버가 저장을 시작한 뒤라면 답변은 그대로 저장된다.
 export function stopViewerMessage(jwt, requestId) {
-  return api.post(`/api/viewer/conversations/stream/${encodeURIComponent(requestId)}/stop`, null, {
+  return api.post(`/api/viewer/stream/${encodeURIComponent(requestId)}/stop`, null, {
     headers: { Authorization: `Bearer ${jwt}` },
   });
 }
 
 // 대변인 대화의 실시간 음성 입력을 연결한다(듣기·전사만, 모델이 스스로 답하지 않음). 클론 이용 권한이 있어야 한다.
 export function connectViewerRealtime(jwt, ownerEmail, sdp) {
-  return api.post("/api/viewer/conversations/realtime", sdp, {
+  return api.post("/api/viewer/realtime", sdp, {
     headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/sdp" },
     params: { ownerEmail },
     timeout: 55000,
@@ -140,28 +140,28 @@ export function connectViewerRealtime(jwt, ownerEmail, sdp) {
 
 // 실시간 음성 입력 연결을 종료한다.
 export function disconnectViewerRealtime(jwt, id) {
-  return api.delete(`/api/viewer/conversations/realtime/${encodeURIComponent(id)}`, {
+  return api.delete(`/api/viewer/realtime/${encodeURIComponent(id)}`, {
     headers: { Authorization: `Bearer ${jwt}` },
   });
 }
 
 // 저장된 대변인 답변의 검증된 음성(WAV)을 받는다. 소유자가 고른 목소리로, 추론 문장은 "제 추측으로는"을 붙여 읽는다.
 export function getViewerMessageAudio(jwt, conversationId, messageId, signal) {
-  return api.get(`/api/viewer/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio`, {
+  return api.get(`/api/viewer/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio`, {
     headers: { Authorization: `Bearer ${jwt}` }, responseType: "blob", signal, timeout: 100000,
   });
 }
 
 // 답변 음성 생성을 중단한다.
 export function stopViewerMessageAudio(jwt, conversationId, messageId) {
-  return api.post(`/api/viewer/conversations/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/stop`, null, {
+  return api.post(`/api/viewer/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/stop`, null, {
     headers: { Authorization: `Bearer ${jwt}` },
   });
 }
 
 // 답변 근거의 원본 기록을 현재 접근 등급으로 다시 확인해 받는다. 등급 밖 출처는 hidden=true로 온다.
 export function getAnswerEvidence(conversationId, messageId) {
-  return api.get(`/api/viewer/conversations/${conversationId}/messages/${messageId}/evidence`);
+  return api.get(`/api/viewer/${conversationId}/messages/${messageId}/evidence`);
 }
 
 // 백엔드 오류를 화면에 보여줄 문장으로 바꾼다.

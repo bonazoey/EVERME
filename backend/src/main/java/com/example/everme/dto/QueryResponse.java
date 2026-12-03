@@ -17,23 +17,6 @@ public final class QueryResponse {
   private QueryResponse() {
   }
 
-  // 사용자 선택 목록에 필요한 정보다.
-  @JsonInclude(JsonInclude.Include.NON_NULL)
-  @Data
-  @NoArgsConstructor
-  @AllArgsConstructor
-  public static class Member {
-    private String email;
-    private String name;
-    private @JsonProperty("profile_version") Long profileVersion;
-    private @JsonProperty("created_at") Date createdAt;
-
-    public static Member from(Map<String, Object> row) {
-      return new Member((String) row.get("email"), (String) row.get("name"),
-          identifier(row, "profile_version"), (Date) row.get("created_at"));
-    }
-  }
-
   // 분석 초안과 원문을 제외한 대화 목록 정보다.
   @JsonInclude(JsonInclude.Include.NON_NULL)
   @Data
@@ -83,36 +66,6 @@ public final class QueryResponse {
           (String) row.get("user_text"), (String) row.get("assistant_text"),
           row.get("access_level") == null ? null : ((Number) row.get("access_level")).intValue());
     }
-  }
-
-  // 내보내기에 사용하는 장기기억 정보다.
-  @JsonInclude(JsonInclude.Include.NON_NULL)
-  @Data
-  @NoArgsConstructor
-  @AllArgsConstructor
-  public static class Memory {
-    private Long id;
-    private String content;
-    private String metadata;
-
-    public static Memory from(Map<String, Object> row) {
-      return new Memory(identifier(row, "id"), (String) row.get("content"),
-          (String) row.get("metadata"));
-    }
-  }
-
-  // 분석 JSON은 가변 구조로 유지하고 목록·원문은 명시적인 DTO로 제공한다.
-  @Data
-  @NoArgsConstructor
-  @AllArgsConstructor
-  public static class Export {
-    private Object profile;
-    private Object catalog;
-    private List<Detail> batches;
-    private List<Memory> memories;
-    private Object run;
-    private Object evaluation;
-
   }
 
   // 세션 필드를 펼쳐 기존 상세 조회 응답의 JSON 구조를 유지한다.

@@ -2,11 +2,18 @@ package com.example.everme.service;
 
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 import com.example.everme.dao.MemberDao;
 import com.example.everme.dao.SocialAccountDao;
-import com.example.everme.dto.member.GoogleSignupRequest;
+import com.example.everme.dto.member.GoogleOAuthAttempt;
+import com.example.everme.dto.member.GoogleOAuthPending;
 import com.example.everme.entity.Member;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
@@ -19,6 +26,7 @@ import org.springframework.web.util.UriComponentsBuilder;
 
 @Service
 public class GoogleOAuthService {
+    private static final SecureRandom RANDOM = new SecureRandom();
     public record Identity(String subject, String email, String name) {}
     private final WebClient webClient;
     private final MemberDao memberDao;
@@ -43,6 +51,44 @@ public class GoogleOAuthService {
                 .queryParam("response_type", "code").queryParam("scope", "openid email profile")
                 .queryParam("state", state).queryParam("code_challenge", challenge)
                 .queryParam("code_challenge_method", "S256").build().encode().toUri();
+    }
+
+    // 로그인·계정 연결에 같은 state·PKCE 길이와 만료 정책을 적용한다.
+    public GoogleOAuthAttempt createAttempt(String linkEmail) {
+        return new GoogleOAuthAttempt(randomValue(), randomValue(), Instant.now().plusSeconds(600), linkEmail);
+    }
+
+    public URI authorizationUri(GoogleOAuthAttempt attempt) {
+        return authorizationUri(attempt.getState(), challenge(attempt.getVerifier()));
+    }
+
+    public boolean isValidAttempt(GoogleOAuthAttempt attempt, String state, String code, String error) {
+        return attempt != null && attempt.getExpiresAt().isAfter(Instant.now()) && state != null && code != null
+                && error == null && MessageDigest.isEqual(attempt.getState().getBytes(StandardCharsets.UTF_8),
+                        state.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public GoogleOAuthPending activePending(GoogleOAuthPending pending) {
+        return pending != null && pending.getExpiresAt().isAfter(Instant.now()) ? pending : null;
+    }
+
+    public GoogleOAuthPending createPending(Identity identity) {
+        return new GoogleOAuthPending(identity, Instant.now().plusSeconds(600));
+    }
+
+    private String randomValue() {
+        byte[] bytes = new byte[32];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private String challenge(String verifier) {
+        try {
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException(failure);
+        }
     }
 
     public Identity authenticate(String code, String verifier) {
@@ -78,13 +124,14 @@ public class GoogleOAuthService {
     public void unlink(String email) { socialAccountDao.delete("google", email); }
 
     @Transactional
-    public Member signup(Identity identity, GoogleSignupRequest request) {
+    public Member signup(Identity identity, Member member) {
         if (socialAccountDao.findMemberEmail("google", identity.subject()) != null || emailExists(identity)) {
             throw new DuplicateKeyException("Account already exists");
         }
-        Member member = new Member();
-        member.setEmail(identity.email()); member.setName(request.getName().trim()); member.setBirthDate(request.getBirthDate());
-        member.setNationality(request.getNationality().trim()); member.setPhone(request.getPhone().trim()); member.setGender(request.getGender());
+        member.setEmail(identity.email());
+        member.setName(member.getName().trim());
+        member.setNationality(member.getNationality().trim());
+        member.setPhone(member.getPhone().trim());
         // A random secret prevents password login until the member explicitly sets a password.
         member.setPassword(UUID.randomUUID().toString() + "A1");
         memberService.signup(member);

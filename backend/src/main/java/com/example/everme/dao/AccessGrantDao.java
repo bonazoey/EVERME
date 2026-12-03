@@ -4,11 +4,9 @@ import java.util.List;
 import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
-import org.springframework.context.annotation.Profile;
 
 // 초대 수락으로 부여된 클론 이용 권한(access_grants)과 소유자의 정보이용자 그룹을 조회한다.
 @Mapper
-@Profile("!clone-lab")
 public interface AccessGrantDao {
 
   // ------------------------------------------------------------------------------------------------------------------

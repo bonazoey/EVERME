@@ -16,9 +16,8 @@ import com.example.everme.dao.SessionDao;
 import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.EvidenceDao;
 import com.example.everme.entity.SessionMessages;
-import com.example.everme.entity.Sessions;
 import com.example.everme.exception.ApiException;
-import com.example.everme.prompt.Prompts;
+import com.example.everme.prompt.ViewerPrompts;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -72,12 +71,6 @@ public class CloneConversationService {
 
   private static final Logger log = LoggerFactory.getLogger(CloneConversationService.class);
 
-  // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
-  public Map<String, Object> start(String ownerEmail, Sessions session, Long sourceSessionId) {
-    String viewerEmail = session.getViewerEmail() == null ? ownerEmail : session.getViewerEmail();
-    return start(ownerEmail, viewerEmail, sourceSessionId);
-  }
-
   // 현재 문맥과 검색 도구를 이용해 정보이용자 접근 등급 안에서 대변인 답변을 생성하고 원문을 보존한다.
   public Map<String, Object> answer(String ownerEmail, String viewerEmail, SessionMessages message, int maxAccessLevel) {
     return answer(ownerEmail, viewerEmail, message, maxAccessLevel, ViewerAnswerControl.none());
@@ -89,15 +82,10 @@ public class CloneConversationService {
   }
 
   // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
-  public Map<String, Object> start(String owner, Long batch) {
-    return start(owner, owner, batch);
-  }
-
-  // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
   public Map<String, Object> start(String owner, String actor, Long batch) {
     records.requireMember(owner);
     records.requireMember(actor);
-    if (batch != null) records.requireBatch(owner, batch);
+    if (batch != null) records.requireOwnerSession(owner, batch);
     Long session = records.nextId("sessions", "session_id");
     Map<String, Object> details = JsonUtils.object();
     details.put("version", 0);
@@ -275,7 +263,7 @@ public class CloneConversationService {
         return source;
       }
       case "PROFILE" -> {
-        if (!CloneTools.profileVisible(id, maxAccessLevel)) {
+        if (!CloneTools.isProfileElementVisible(id, maxAccessLevel)) {
           source.put("hidden", true);
           return source;
         }
@@ -320,11 +308,6 @@ public class CloneConversationService {
     } catch (NumberFormatException unclassified) {
       return false;
     }
-  }
-
-  // 소유자 본인이 자기 클론에 묻는 경우로, 모든 등급(L4)의 자료를 사용한다.
-  public Map<String, Object> answer(String user, Long sessionId, String question) {
-    return answer(user, user, sessionId, question, ConversationAccessService.OWNER_LEVEL);
   }
 
   // 현재 문맥과 검색 도구를 이용해 대변인 답변을 생성하고 원문을 보존한다.
@@ -430,12 +413,12 @@ public class CloneConversationService {
       if (!memoryUsed) {
         callbacks.put("searchLongTermMemory", cloneTools.memory(user, maxAccessLevel, sessionSourceIds));
       } else if (!profileUsed) {
-        callbacks.put("getAnalysisProfile", cloneTools.profile(user, maxAccessLevel));
+        callbacks.put("getAnalysisProfile", cloneTools.createProfileElementScoresTool(user, maxAccessLevel));
       }
       List<Map<String, Object>> tools =
           callbacks.values().stream().map(cloneTools::descriptor).toList();
       Map<String, Object> response =
-          ai.respond(Prompts.CLONE_ANSWER, input, schemas.answer(), tools);
+          ai.respond(ViewerPrompts.CLONE_ANSWER, input, schemas.answer(), tools);
       requireNotCancelled(control);
       if (!"completed".equals(JsonUtils.text(response.get("status")))) {
         throw ApiException.invalid("도구 응답이 완료되지 않았습니다.");
@@ -452,7 +435,7 @@ public class CloneConversationService {
       if (!called) {
         Map<String, Object> candidate = OpenAiClient.output(json, response);
         if ("INSUFFICIENT".equals(JsonUtils.text(candidate.get("stage"))) && !memoryUsed) {
-          input.add(Map.of("role", "user", "content", Prompts.REQUIRE_MEMORY_TOOL));
+          input.add(Map.of("role", "user", "content", ViewerPrompts.REQUIRE_MEMORY_TOOL));
           continue;
         }
         finalAnswer = candidate;
@@ -603,7 +586,7 @@ public class CloneConversationService {
       prepared = ai.embed(List.of(MessageWriter.content(question, answerText))).getFirst();
     } catch (ApiException failure) {
       log.warn(
-          "lab_viewer_embedding_deferred sessionId={} status={}", sessionId, failure.getMessage());
+          "viewer_embedding_deferred sessionId={} status={}", sessionId, failure.getMessage());
     }
     float[] vector = prepared;
     // 화면이 출처 원문(FR-069)을 다시 조회할 수 있도록 저장 전에 답변 ID를 정해 응답에 싣는다.
