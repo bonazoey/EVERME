@@ -165,7 +165,7 @@ public class ViewerConversationController {
     // 검증 전 문장은 보내지 않는다(사실·추론 검증과 근거 확인이 끝난 답변만 done으로 보낸다).
     // 권한·대화 확인은 스트림을 열기 전에 해서 일반 오류 응답(403·404)으로 돌려준다.
     @PostMapping(value = "/{conversationId}/messages/stream", produces = { MediaType.TEXT_EVENT_STREAM_VALUE, MediaType.APPLICATION_JSON_VALUE })
-    public SseEmitter sendStream(@RequestHeader(value = "Authorization", required = false) String authorization,
+    public ResponseEntity<SseEmitter> sendStream(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @RequestParam("requestId") UUID requestId,
             @Valid @RequestBody MessageRequest request) {
         String viewer = members.email(authorization);
@@ -173,32 +173,27 @@ public class ViewerConversationController {
         int accessLevel = checkAndRecord(owner, viewer, conversationId, AccessHistoryService.MESSAGE_SEND);
         CloneConversationService service = service();
         SseEmitter emitter = new SseEmitter(180_000L);
-        ViewerAnswerControl[] holder = new ViewerAnswerControl[1];
-        ViewerAnswerControl control = new ViewerAnswerControl(viewer, stage -> {
-            try {
-                emitter.send(SseEmitter.event().name("status").data(Map.of("stage", stage)));
-            } catch (IOException | IllegalStateException disconnected) {
-                // 화면이 연결을 끊었으면 답변을 더 만들지 않는다.
-                holder[0].cancel();
-            }
-        });
-        holder[0] = control;
+        // 화면이 다른 대화로 옮겨 연결을 끊어도 답변은 끝까지 만들어 저장한다. 중지 요청(stopStream)만 생성을 멈춘다.
+        ViewerAnswerControl control = new ViewerAnswerControl(viewer, conversationId, requestId, request.getContent(),
+                stage -> sendQuietly(emitter, "status", Map.of("stage", stage)));
+        // 검증 전 초안(지금까지의 답변 문장 전체). 화면은 "확인 전"으로 보여 주고 done이 오면 바꿔 끼운다.
+        control.onDraft(text -> sendQuietly(emitter, "draft", Map.of("text", text)));
         if (activeAnswers.putIfAbsent(requestId, control) != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 진행 중인 요청입니다.");
         }
         Thread worker = Thread.ofVirtual().unstarted(() -> {
             try {
-                emitter.send(SseEmitter.event().name("ready").data(Map.of("requestId", requestId.toString())));
+                sendQuietly(emitter, "ready", Map.of("requestId", requestId.toString()));
                 SessionMessages message = new SessionMessages();
                 message.setSessionId(conversationId);
                 message.setUserText(request.getContent());
                 Map<String, Object> result = service.answer(owner, viewer, message, accessLevel, control);
-                emitter.send(SseEmitter.event().name("done").data(result));
-                emitter.complete();
+                sendQuietly(emitter, "done", result);
+                completeQuietly(emitter);
             } catch (Exception failure) {
                 // 중지된 요청은 오류 없이 끝낸다(저장 전이면 아무것도 저장되지 않았다).
                 if (control.isCancelled()) {
-                    emitter.complete();
+                    completeQuietly(emitter);
                     return;
                 }
                 int status = failure instanceof ApiException api ? api.status()
@@ -206,22 +201,59 @@ public class ViewerConversationController {
                 String reason = failure instanceof ApiException api ? api.getMessage()
                         : failure instanceof ResponseStatusException statusFailure && statusFailure.getReason() != null ? statusFailure.getReason()
                         : "답변을 만들지 못했어요. 다시 시도해 주세요.";
-                try {
-                    emitter.send(SseEmitter.event().name("error").data(Map.of("status", status, "message", reason)));
-                    emitter.complete();
-                } catch (Exception disconnected) {
-                    emitter.completeWithError(disconnected);
-                }
+                sendQuietly(emitter, "error", Map.of("status", status, "message", reason));
+                completeQuietly(emitter);
             } finally {
                 activeAnswers.remove(requestId, control);
             }
         });
         control.attach(worker);
-        emitter.onTimeout(control::cancel);
-        emitter.onError(failure -> control.cancel());
-        emitter.onCompletion(control::cancel);
         worker.start();
-        return emitter;
+        // Next.js 프록시가 응답을 gzip으로 압축하며 모아 두면 진행 단계·초안이 끝에 한꺼번에 도착한다.
+        // 소유자 대화 스트림과 같이 압축·버퍼링을 끈다.
+        return ResponseEntity.ok()
+                .header("X-Accel-Buffering", "no")
+                .header("Cache-Control", "no-cache, no-transform")
+                .body(emitter);
+    }
+
+    // 스트림으로 이벤트를 보낸다. 화면이 이미 연결을 끊었으면 보내지 않고 넘어간다(답변 생성은 계속한다).
+    private static void sendQuietly(SseEmitter emitter, String name, Object data) {
+        try {
+            emitter.send(SseEmitter.event().name(name).data(data));
+        } catch (IOException | IllegalStateException disconnected) {
+            // 연결이 끊긴 화면은 돌아와서 진행 중 조회(pending)와 대화 이력으로 결과를 본다.
+        }
+    }
+
+    private static void completeQuietly(SseEmitter emitter) {
+        try {
+            emitter.complete();
+        } catch (IllegalStateException alreadyClosed) {
+            // 이미 닫힌 연결이다.
+        }
+    }
+
+    // 이 대화에서 아직 만들고 있는 내 답변을 조회한다. 다른 대화를 보다 돌아온 화면이 "답변 생성 중"을 다시 보여 줄 때 쓴다.
+    // 진행 중이면 pending=true와 요청 ID·질문·현재 단계·시작 시각을, 없으면 pending=false만 돌려준다. FR-013, FR-018
+    @GetMapping("/{conversationId}/pending")
+    public ResponseEntity<ApiResponse> pending(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId) {
+        String viewer = members.email(authorization);
+        access.participantOwner(viewer, conversationId);
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        activeAnswers.values().stream()
+                .filter(control -> conversationId.equals(control.getSessionId()) && viewer.equals(control.getViewerEmail()) && !control.isCancelled())
+                .min(java.util.Comparator.comparing(ViewerAnswerControl::getStartedAt))
+                .ifPresentOrElse(control -> {
+                    result.put("pending", true);
+                    result.put("requestId", control.getRequestId().toString());
+                    result.put("question", control.getQuestion());
+                    result.put("stage", control.getStage());
+                    result.put("draft", control.getDraft());
+                    result.put("startedAt", control.getStartedAt().toString());
+                }, () -> result.put("pending", false));
+        return ResponseEntity.ok(new ApiResponse(result));
     }
 
     // 진행 중인 대변인 답변 스트림을 중지한다. 저장을 시작한 뒤라면 답변은 그대로 저장된다. FR-018

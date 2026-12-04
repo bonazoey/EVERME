@@ -509,8 +509,12 @@ public class CloneConversationService {
       }
       List<Map<String, Object>> tools = new ArrayList<>();
       for (ToolCallback callback : callbacks.values()) tools.add(cloneTools.descriptor(callback));
+      // 모델 응답은 스트림으로 받는다. 중지하면 받는 도중에도 연결을 바로 끊는다.
+      // 받는 동안 답변 문장을 "검증 전 초안"으로 화면에 흘려보내고, 검증·저장을 마친 답변(done)이 초안을 대신한다.
+      com.example.everme.support.ClaimTextStream drafts = new com.example.everme.support.ClaimTextStream(json, control::draft);
       Map<String, Object> response =
-          ai.respond(knowledgeEnabled ? ViewerPrompts.KNOWLEDGE_ANSWER : ViewerPrompts.CLONE_ANSWER, knowledgeEnabled ? com.example.everme.support.KnowledgeResults.compact(json, input) : input, schemas.answer(), tools);
+          ai.streamRespond(knowledgeEnabled ? ViewerPrompts.KNOWLEDGE_ANSWER : ViewerPrompts.CLONE_ANSWER, knowledgeEnabled ? com.example.everme.support.KnowledgeResults.compact(json, input) : input, schemas.answer(), tools,
+              drafts::accept, control::isCancelled);
       requireNotCancelled(control);
       if (!"completed".equals(JsonUtils.text(response.get("status")))) {
         throw ApiException.invalid("도구 응답이 완료되지 않았습니다.");
