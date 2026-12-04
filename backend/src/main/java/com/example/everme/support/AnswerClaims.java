@@ -110,6 +110,7 @@ public final class AnswerClaims {
     answer.put("claims", claims);
     answer.put("answer", String.join(" ", texts));
     answer.put("evidenceIds", new ArrayList<Object>(evidenceIds));
+    answer.put("candidates", candidates(JsonUtils.list(answer.get("candidates")), evidence));
     answer.put("inferred", hasInference);
     answer.put(
         "uncertainty",
@@ -120,6 +121,47 @@ public final class AnswerClaims {
             hasInference,
             evidence));
     return answer;
+  }
+
+  // 예측·가능성 질문의 판단 후보를 정리한다. 비율은 AI가 기록을 보고 매긴 추정치라 서버가 합이 100이 되게 맞추고 높은 순으로 정렬한다.
+  // 제공하지 않은 근거 id는 지우고(후보는 보조 정보라 답변 전체를 실패시키지 않음), 비교할 후보가 2개 미만이면 보여주지 않는다.
+  static List<Object> candidates(List<Object> raw, AnswerEvidence evidence) {
+    List<Map<String, Object>> kept = new ArrayList<>();
+    for (Object value : raw) {
+      String text = JsonUtils.text(JsonUtils.path(value, "answer")).trim();
+      String reasoning = JsonUtils.text(JsonUtils.path(value, "reasoning")).trim();
+      if (text.isEmpty()) continue;
+      Validation.text(text, 300, "판단 후보");
+      if (!reasoning.isEmpty()) Validation.text(reasoning, 600, "판단 후보 이유");
+      List<Object> ids = JsonUtils.array();
+      for (Object idValue : JsonUtils.list(JsonUtils.path(value, "evidenceIds"))) {
+        String id = JsonUtils.text(idValue);
+        if (evidence.typeOf(id) != null && !ids.contains(id)) ids.add(id);
+      }
+      Map<String, Object> candidate = JsonUtils.object();
+      candidate.put("answer", text);
+      candidate.put("probability", Math.max(0, Math.min(100, (int) JsonUtils.longValue(JsonUtils.path(value, "probability")))));
+      candidate.put("reasoning", reasoning);
+      candidate.put("evidenceIds", ids);
+      kept.add(candidate);
+      if (kept.size() == 3) break;
+    }
+    if (kept.size() < 2) return JsonUtils.array();
+    int sum = 0;
+    for (Map<String, Object> candidate : kept) sum += (int) candidate.get("probability");
+    int assigned = 0;
+    for (Map<String, Object> candidate : kept) {
+      int probability = sum == 0
+          ? 100 / kept.size()
+          : (int) Math.round((int) candidate.get("probability") * 100.0 / sum);
+      candidate.put("probability", probability);
+      assigned += probability;
+    }
+    kept.sort((a, b) -> Integer.compare((int) b.get("probability"), (int) a.get("probability")));
+    // 반올림 차이는 가장 높은 후보에 더하거나 빼서 합을 정확히 100으로 맞춘다.
+    Map<String, Object> top = kept.get(0);
+    top.put("probability", (int) top.get("probability") + (100 - assigned));
+    return new ArrayList<Object>(kept);
   }
 
   // 모델의 불확실성 판단을 받아들이되, 근거 상태로 확인되는 이유는 서버가 다시 계산해 단계를 낮추지 못하게 한다.

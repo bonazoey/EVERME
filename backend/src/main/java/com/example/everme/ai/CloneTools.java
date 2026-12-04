@@ -4,6 +4,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -179,9 +180,13 @@ public class CloneTools {
       List<Map<String, Object>> context = neighbors.get(JsonUtils.text(JsonUtils.path(item, "id")));
       if (context != null) JsonUtils.map(item).put("context", context);
     }
+    // 장기기억 항목 → 원본 소유자 대화 메시지 id. 직전 질문·발언을 찾는 데만 쓰고 모델에는 보내지 않는다.
+    Map<Map<String, Object>, String> memoryAnchors = new IdentityHashMap<Map<String, Object>, String>();
     for (Document document : retrieval.memories(owner, query, maxAccessLevel)) {
       Map<String, Object> meta = JsonUtils.map(JsonUtils.convert(TOOL_JSON, document.getMetadata()));
       Map<String, Object> item = JsonUtils.object();
+      String anchor = JsonUtils.text(meta.get("message_id"));
+      if (!anchor.isBlank()) memoryAnchors.put(item, anchor);
       item.put("id", "memory:" + document.getId());
       item.put("route", "MEMORY");
       item.put("kind", JsonUtils.text(meta.get("kind")));
@@ -198,7 +203,42 @@ public class CloneTools {
       if (document.getScore() != null) item.put("similarity", document.getScore());
       items.add(item);
     }
+    attachPrecedingTurns(owner, maxAccessLevel, items, memoryAnchors);
     return items;
+  }
+
+  // 원문·앞뒤 원문·장기기억마다 그 발언을 이끌어 낸 직전 AI 질문(askedBefore)을 붙인다. 짧은 대답("장송의 프리렌")의 뜻을 정하는 문맥이다.
+  // 장기기억은 앞뒤 원문을 따로 싣지 않으므로 직전 소유자 발언(previousAnswer, 인용 가능)도 함께 붙인다.
+  // 최근 원문은 직전 소유자 발언이 앞(before) 원문으로 이미 실려 있어 질문만 붙인다.
+  private void attachPrecedingTurns(String owner, int maxAccessLevel, List<Object> items, Map<Map<String, Object>, String> memoryAnchors) {
+    List<String> turnIds = new ArrayList<String>(memoryAnchors.values());
+    for (Object item : items) {
+      if (memoryAnchors.containsKey(JsonUtils.map(item))) continue;
+      turnIds.add(JsonUtils.text(JsonUtils.path(item, "id")));
+      for (Object neighbor : JsonUtils.list(JsonUtils.path(item, "context"))) turnIds.add(JsonUtils.text(JsonUtils.path(neighbor, "id")));
+    }
+    Map<String, Map<String, Object>> turns = neighborContext.precedingTurns(owner, turnIds, maxAccessLevel);
+    // 장기기억은 뒤에 이어진 소유자 대답(nextAnswers)도 붙인다. 주제만 꺼낸 기억 뒤에 구체적인 대답이 오는 경우가 많다.
+    Map<String, List<Map<String, Object>>> following = neighborContext.followingTurns(owner, memoryAnchors.values(), maxAccessLevel);
+    for (Object value : items) {
+      Map<String, Object> item = JsonUtils.map(value);
+      String anchor = memoryAnchors.get(item);
+      if (anchor != null) {
+        Map<String, Object> turn = turns.get(anchor);
+        if (turn != null && turn.get("askedBefore") != null) item.put("askedBefore", turn.get("askedBefore"));
+        if (turn != null && turn.get("previousAnswer") != null) item.put("previousAnswer", turn.get("previousAnswer"));
+        if (following.get(anchor) != null) item.put("nextAnswers", following.get(anchor));
+        continue;
+      }
+      putAskedBefore(item, turns.get(JsonUtils.text(item.get("id"))));
+      for (Object neighbor : JsonUtils.list(item.get("context"))) {
+        putAskedBefore(JsonUtils.map(neighbor), turns.get(JsonUtils.text(JsonUtils.path(neighbor, "id"))));
+      }
+    }
+  }
+
+  private static void putAskedBefore(Map<String, Object> target, Map<String, Object> turn) {
+    if (turn != null && turn.get("askedBefore") != null) target.put("askedBefore", turn.get("askedBefore"));
   }
 
   // 정보이용자 접근 등급으로 볼 수 있는 분석 프로필 요소만 조회하는 도구를 구성하는 메소드

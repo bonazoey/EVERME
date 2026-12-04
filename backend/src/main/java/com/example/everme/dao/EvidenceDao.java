@@ -27,6 +27,12 @@ public interface EvidenceDao {
   // keywords는 LIKE 특수문자(\ % _)를 이스케이프한 값이어야 한다. queryVector가 NULL이면 유사도도 NULL이다.
   List<Map<String, Object>> selectAllKeywordOwnerRecords(@Param("ownerEmail") String ownerEmail, @Param("ids") List<Long> ids, @Param("keywords") List<String> keywords, @Param("maxAccessLevel") int maxAccessLevel, @Param("queryVector") String queryVector, @Param("limit") int limit);
 
-  // 기준 소유자 원문(ids)마다 같은 대화방의 바로 앞·뒤 원문을 조회한다. 허용 등급을 넘거나 빈 원문은 제외한다(position: before/after).
+  // 기준 소유자 원문(ids)마다 같은 대화방의 바로 앞·뒤 원문을 조회한다. 삭제됐거나 허용 등급을 넘거나 빈 원문은 제외한다(position: before/after).
   List<Map<String, Object>> selectAllNeighborOwnerRecords(@Param("ownerEmail") String ownerEmail, @Param("ids") List<Long> ids, @Param("maxAccessLevel") int maxAccessLevel);
+
+  // 기준 소유자 원문(ids)마다 같은 대화방의 바로 앞 행(소유자 발언·AI 답·보관된 기억 id)을 조회한다. 바로 앞 행이 삭제됐거나 허용 등급을 넘으면 제외한다.
+  List<Map<String, Object>> selectAllPrecedingOwnerTurns(@Param("ownerEmail") String ownerEmail, @Param("ids") List<Long> ids, @Param("maxAccessLevel") int maxAccessLevel);
+
+  // 기준 소유자 원문(ids)마다 같은 대화방의 뒤따르는 행을 순서대로 limit개 조회한다(등급·삭제 여부 포함, 거르지 않음). 기준 원문의 AI 답도 함께 돌려준다.
+  List<Map<String, Object>> selectAllFollowingOwnerTurns(@Param("ownerEmail") String ownerEmail, @Param("ids") List<Long> ids, @Param("limit") int limit);
 }

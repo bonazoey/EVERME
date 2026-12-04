@@ -186,7 +186,45 @@ function AnswerText({ response }) {
       {response.uncertainty?.note && (
         <small className="block text-[12px] text-muted">{response.uncertainty.note}</small>
       )}
+      <CandidateBars candidates={response.candidates} />
     </>
+  );
+}
+
+// 예측·가능성 질문의 판단 후보와 추정 비율. 서버가 비율 합을 100으로 맞추고 높은 순으로 보낸다.
+// 통계 확률이 아니라 AI가 기록을 보고 매긴 추정치임을 함께 밝힌다. 후보별 판단 이유는 근거 패널에서 본다.
+function CandidateBars({ candidates }) {
+  if (!Array.isArray(candidates) || candidates.length < 2) return null;
+  return (
+    <div className="mt-3 rounded-xl border border-line bg-surface p-3" aria-label="판단 후보와 추정 비율">
+      <p className="m-0 mb-2 text-[12px] font-semibold text-green">이렇게 판단할 가능성</p>
+      <ul className="m-0 space-y-2 p-0">
+        {candidates.map((candidate, index) => (
+          <li key={index} className="list-none text-[13px]">
+            <div className="flex items-start justify-between gap-3">
+              <span className="break-words">{candidate.answer}</span>
+              <strong className="shrink-0 text-[#3d5a94]">{candidate.probability}%</strong>
+            </div>
+            <div
+              className="mt-1 h-1.5 overflow-hidden rounded-full bg-line"
+              role="meter"
+              aria-label={`${candidate.answer} 추정 비율`}
+              aria-valuenow={candidate.probability}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div
+                className="h-full rounded-full bg-[#7d97c9]"
+                style={{ width: `${candidate.probability}%` }}
+              />
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="m-0 mt-2 text-[11px] text-muted">
+        기록을 바탕으로 AI가 추정한 비율이에요. 실제 확률이나 통계가 아니에요.
+      </p>
+    </div>
   );
 }
 
@@ -424,6 +462,10 @@ export default function ChatContent({
         return null;
       }
       updateViewerTurn(requestId, { pending: false, status: null, response: data });
+      // 대화가 3쌍이 되어 서버가 제목을 새로 만들었으면 사이드바 제목을 바꾼다.
+      if (data.title) {
+        completeConversation(mode, text, sessionId, base, viewerConversationTitle(target.clone.ownerName, data.title));
+      }
       return voice ? { text: data.answer, conversationId: sessionId, messageId: data.messageId } : data;
     } catch (error) {
       blockIfRevoked(error);
@@ -1031,17 +1073,21 @@ export default function ChatContent({
   );
 }
 
-// 인용 출처의 평균 관련도(벡터 유사도)를 응답 신뢰도로 사용한다.
-// 관련도 점수가 있는 출처가 없거나 근거 부족 답변이면 계산하지 않는다.
+// 종합 신뢰성은 서버가 별도 LLM 판정(ViewerPrompts.ANSWER_RELIABILITY)으로 매긴 점수다.
+// 인용 출처가 답변 문장을 얼마나 뒷받침하는지를 보며, 검색 유사도와는 다르다. 판정이 없으면 null이다.
 function reliabilityOf(response) {
-  const sources = response.provenance?.sources ?? [];
-  const scores = sources
-    .map((source) => source.similarity)
-    .filter((score) => typeof score === "number");
-  if (response.stage === "INSUFFICIENT" || !scores.length) return null;
-  const average = scores.reduce((sum, score) => sum + score, 0) / scores.length;
-  return Math.round(Math.min(Math.max(average, 0), 1) * 100);
+  const score = response.reliability?.score;
+  return typeof score === "number" ? Math.round(Math.min(Math.max(score, 0), 100)) : null;
 }
+
+// 문장별 근거 판정 결과를 화면 문구로 바꾼다.
+const claimVerdicts = {
+  SUPPORTED: { label: "원문으로 확인", tone: "" },
+  PARTIAL: { label: "일부만 확인", tone: "amber" },
+  UNSUPPORTED: { label: "근거 부족", tone: "amber" },
+  REASONABLE: { label: "타당한 추론", tone: "blue" },
+  WEAK: { label: "약한 추론", tone: "amber" },
+};
 
 function ReliabilityDonut({ value }) {
   const radius = 52;
@@ -1068,7 +1114,7 @@ function ReliabilityDonut({ value }) {
         <strong className="text-[30px] leading-none text-ink">
           {value == null ? "—" : `${value}%`}
         </strong>
-        <span className="mt-1 text-[12px] text-muted">출처 관련도</span>
+        <span className="mt-1 text-[12px] text-muted">종합 신뢰성</span>
       </div>
     </div>
   );
@@ -1096,11 +1142,12 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
   }, [canFetch, conversationId, response.messageId]);
   const checked = Object.fromEntries(evidence.sources.map((source) => [source.id, source]));
   // 등급 밖으로 확인된 출처는 메모리에 남은 저장 내용까지 버리고 가린다.
+  // 직전 AI 질문(askedBefore)도 다시 확인한 결과만 쓴다. 지금 볼 수 없으면 답변 당시 값이 남지 않게 지운다.
   const sources = (response.provenance?.sources ?? []).map((source) =>
     checked[source.id]?.hidden
       ? { id: source.id, type: source.type, similarity: source.similarity, hidden: true }
       : checked[source.id]
-        ? { ...source, ...checked[source.id] }
+        ? { ...source, ...checked[source.id], askedBefore: checked[source.id].askedBefore }
         : source,
   );
   const hiddenCount = sources.filter((source) => source.hidden).length;
@@ -1136,14 +1183,19 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
       <div className="space-y-7 p-6">
         <section aria-labelledby="evidence-reliability">
           <h3 id="evidence-reliability" className="mb-4 text-[14px] font-bold text-green">
-            신뢰성
+            종합 신뢰성
           </h3>
           <ReliabilityDonut value={reliability} />
+          {/* 판정 설명(summary)을 우선 보여 준다. 판정 기능 전에 만든 답변에는 판정이 없다. */}
           <p className="mt-4 mb-0 text-center text-[12px] leading-[1.6] text-muted">
-            {reliability == null
-              ? "관련도 점수가 있는 출처가 없어 신뢰도를 계산하지 않았어요."
-              : "인용한 출처의 평균 관련도로 계산했어요."}
+            {response.reliability?.summary ||
+              "이 답변은 종합 신뢰성 판정이 없어요."}
           </p>
+          {reliability != null && (
+            <p className="m-0 mt-1 text-center text-[11px] text-muted">
+              인용한 출처가 답변 문장을 얼마나 뒷받침하는지 AI가 판정했어요.
+            </p>
+          )}
           <div className="mt-4 flex flex-wrap justify-center gap-2">
             {claims.length ? (
               <>
@@ -1208,6 +1260,34 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
           </section>
         )}
 
+        {Array.isArray(response.candidates) && response.candidates.length >= 2 && (
+          <section aria-labelledby="evidence-candidates">
+            <h3 id="evidence-candidates" className="mb-3 text-[14px] font-bold text-green">
+              판단 후보
+            </h3>
+            <ol className="m-0 space-y-2 p-0">
+              {response.candidates.map((candidate, index) => {
+                const numbers = sourceNumbers(response, candidate.evidenceIds);
+                return (
+                  <li key={index} className="list-none rounded-lg bg-surface p-3 text-[13px] leading-[1.7]">
+                    <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
+                      <Badge tone="blue">추정 {candidate.probability}%</Badge>
+                      {numbers.length > 0 && <span>출처 {numbers.join(", ")}</span>}
+                    </div>
+                    <p className="m-0">{candidate.answer}</p>
+                    {candidate.reasoning && (
+                      <p className="m-0 mt-1 text-[12px] text-muted">{candidate.reasoning}</p>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+            <p className="m-0 mt-2 text-[11px] text-muted">
+              비율은 기록이 각 판단을 얼마나 뒷받침하는지 AI가 추정한 값이에요.
+            </p>
+          </section>
+        )}
+
         {claims.length > 0 && (
           <section aria-labelledby="evidence-claims">
             <h3 id="evidence-claims" className="mb-3 text-[14px] font-bold text-green">
@@ -1216,15 +1296,24 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
             <ol className="m-0 space-y-2 p-0">
               {claims.map((claim, index) => {
                 const numbers = sourceNumbers(response, claim.evidenceIds);
+                // 종합 신뢰성 판정의 문장별 결과(index는 1부터)
+                const judged = response.reliability?.claims?.find(
+                  (item) => Number(item.index) === index + 1,
+                );
+                const verdict = claimVerdicts[judged?.verdict];
                 return (
                   <li key={index} className="list-none rounded-lg bg-surface p-3 text-[13px] leading-[1.7]">
                     <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
                       <Badge tone={claim.type === "INFERENCE" ? "blue" : ""}>
                         {claimTypes[claim.type] ?? claim.type}
                       </Badge>
+                      {verdict && <Badge tone={verdict.tone}>{verdict.label}</Badge>}
                       {numbers.length > 0 && <span>출처 {numbers.join(", ")}</span>}
                     </div>
                     <p className="m-0">{claim.text}</p>
+                    {verdict && judged.note && (
+                      <p className="m-0 mt-1 text-[12px] text-muted">{judged.note}</p>
+                    )}
                     {claim.relabeled && (
                       <p className="m-0 mt-1 text-[12px] text-muted">
                         소유자 기록으로 확인되지 않아 추론으로 표시했어요.
@@ -1296,7 +1385,7 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
                         {stageLabels[source.type] ?? source.type}
                       </span>
                       {match != null && (
-                        <span className="font-semibold text-green">관련도 {match}%</span>
+                        <span className="font-semibold text-green">유사도 {match}%</span>
                       )}
                     </div>
                     {source.hidden ? (
@@ -1309,7 +1398,19 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
                       </p>
                     ) : (
                       <>
+                        {/* 짧은 대답은 그 대답을 이끌어 낸 AI 질문과 함께 보여 줘야 왜 사실인지 확인할 수 있다. */}
+                        {source.askedBefore && (
+                          <p className="mt-1 mb-0 break-words text-[12px] text-muted">
+                            <span className="mr-1 font-semibold">AI 질문</span>
+                            {source.askedBefore}
+                          </p>
+                        )}
                         <p className="mt-1 mb-0 whitespace-pre-line break-words text-ink">
+                          {source.askedBefore && (
+                            <span className="mr-1 text-[12px] font-semibold text-muted">
+                              소유자 답변
+                            </span>
+                          )}
                           {sourceText(source)}
                         </p>
                         {(recordedDate(source.recordedAt) || source.sessionId) && (
@@ -1329,7 +1430,7 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
                       <div
                         className="mt-2 h-1.5 overflow-hidden rounded-full bg-line"
                         role="meter"
-                        aria-label="출처 관련도"
+                        aria-label="질문과 출처의 유사도"
                         aria-valuenow={match}
                         aria-valuemin={0}
                         aria-valuemax={100}
