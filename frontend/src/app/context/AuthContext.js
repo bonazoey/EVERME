@@ -8,6 +8,8 @@ export const AuthContext = createContext(null);
 
 export default function AuthContextProvider({ children }) {
   const [jwt, setJwt] = useState("");
+  // 로그인 주체 변경과 단순 액세스 토큰 갱신을 구분한다.
+  const [authRevision, setAuthRevision] = useState(0);
   const [user, setUser] = useState(null);
   const [profileStatus, setProfileStatus] = useState("idle");
   const [profileImageVersion, setProfileImageVersion] = useState(0);
@@ -57,6 +59,7 @@ export default function AuthContextProvider({ children }) {
   }, [jwt]);
 
   async function login(token) {
+    setAuthRevision((revision) => revision + 1);
     setUser(null);
     setProfileStatus("idle");
     localStorage.setItem("jwt", token);
@@ -71,6 +74,7 @@ export default function AuthContextProvider({ children }) {
 
   // 서버에서 이미 로그아웃·탈퇴를 처리한 경우에는 브라우저 인증 정보만 정리한다.
   function clearAuth() {
+    setAuthRevision((revision) => revision + 1);
     setUser(null);
     setProfileStatus("idle");
     localStorage.removeItem("jwt");
@@ -84,7 +88,7 @@ export default function AuthContextProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{ jwt, user, setUser, profileStatus, profileImageVersion, refreshProfileImage, login, logout, clearAuth, isInitialized }}>
+    <AuthContext.Provider value={{ jwt, authRevision, user, setUser, profileStatus, profileImageVersion, refreshProfileImage, login, logout, clearAuth, isInitialized }}>
       {children}
     </AuthContext.Provider>
   );

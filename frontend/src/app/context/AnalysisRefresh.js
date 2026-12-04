@@ -7,8 +7,8 @@ import { streamMyAnalysis } from "@/app/apis/profileApi";
 const AnalysisRefreshContext = createContext(null);
 
 export function AnalysisRefreshProvider({ children }) {
-  const { jwt } = useContext(AuthContext);
-  return <MemberAnalysisRefreshProvider key={jwt} jwt={jwt}>{children}</MemberAnalysisRefreshProvider>;
+  const { jwt, authRevision } = useContext(AuthContext);
+  return <MemberAnalysisRefreshProvider key={`${authRevision}:${Boolean(jwt)}`} jwt={jwt}>{children}</MemberAnalysisRefreshProvider>;
 }
 
 // 페이지 이동과 무관하게 요청을 유지하고, 로그아웃하거나 서비스 화면을 벗어나면 중단한다.

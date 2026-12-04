@@ -26,6 +26,7 @@ const voiceGroups = [
 ];
 export default function EvermeSettings({ voice, onVoiceChange, onSave, onSettingsChange, busy, settingsError }) {
   const [previewing, setPreviewing] = useState("");
+  const [playing, setPlaying] = useState("");
   const [previewError, setPreviewError] = useState("");
   const audioRef = useRef(null);
   const urlRef = useRef(null);
@@ -43,6 +44,7 @@ export default function EvermeSettings({ voice, onVoiceChange, onSave, onSetting
     const controller = new AbortController();
     abortRef.current = controller;
     setPreviewing(id);
+    setPlaying(id);
     setPreviewError("");
     try {
       const { data } = await api.get(`/api/owner/voices/${id}/preview`, {
@@ -52,12 +54,21 @@ export default function EvermeSettings({ voice, onVoiceChange, onSave, onSetting
       urlRef.current = URL.createObjectURL(data);
       const audio = new Audio(urlRef.current);
       audioRef.current = audio;
-      audio.onended = () => { if (abortRef.current === controller) setPreviewing(""); };
+      audio.onended = () => {
+        if (abortRef.current === controller) { setPreviewing(""); setPlaying(""); }
+      };
+      audio.onerror = () => {
+        if (abortRef.current === controller) {
+          setPreviewError("미리듣기를 재생하지 못했습니다. 다시 시도해 주세요.");
+          setPreviewing(""); setPlaying("");
+        }
+      };
       await audio.play();
     } catch {
       if (!controller.signal.aborted) {
         setPreviewError("미리듣기를 재생하지 못했습니다. 다시 시도해 주세요.");
         setPreviewing("");
+        setPlaying("");
       }
     }
   };
@@ -104,10 +115,11 @@ export default function EvermeSettings({ voice, onVoiceChange, onSave, onSetting
                       </span>
                       </label>
                       <button type="button" onClick={() => preview(option.id)} disabled={Boolean(previewing)}
-                        aria-label={`${option.name} 목소리 ${previewing === option.id ? "재생 중" : "미리듣기"}`}
-                        title={previewing === option.id ? "재생 중…" : "미리듣기"}
-                        className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-line text-green disabled:opacity-50">
-                        <Icon name="speaker" />
+                        aria-label={`${option.name} 목소리 ${playing === option.id ? "재생 중" : previewing === option.id ? "준비 중" : "미리듣기"}`}
+                        aria-busy={previewing === option.id && playing !== option.id}
+                        title={playing === option.id ? "재생 중…" : previewing === option.id ? "준비 중…" : "미리듣기"}
+                        className={`flex size-10 shrink-0 items-center justify-center rounded-lg border transition-colors enabled:hover:border-green enabled:hover:bg-green enabled:hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green ${playing === option.id ? "border-green bg-green text-white" : "border-line text-green disabled:opacity-50"}`}>
+                        <Icon name={playing === option.id ? "play" : "speaker"} />
                       </button>
                     </div>
                   ))}

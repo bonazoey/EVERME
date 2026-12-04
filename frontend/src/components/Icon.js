@@ -21,6 +21,7 @@ const paths = {
   send: "m3 3 18 9-18 9 4-9-4-9ZM7 12h14",
   speaker: "M11 4 6 8H3v8h3l5 4V4ZM15 8a6 6 0 0 1 0 8M18 5a10 10 0 0 1 0 14",
   stop: "M6 6h12v12H6V6Z",
+  play: "m8 5 11 7-11 7V5Z",
 };
 export default function Icon({ name, size = 20 }) {
   return (

@@ -2,7 +2,7 @@
 
 import { createUuid } from "@/common/uuid";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AuthContext } from "./AuthContext";
 import { getOwnerConversations } from "@/app/apis/conversationApi";
 import { getViewerConversations, viewerConversationTitle } from "@/app/apis/viewerApi";
@@ -239,17 +239,19 @@ export function getInitialConversations(mode) {
 }
 
 export function ChatSessionsProvider({ children }) {
-  const { jwt } = useContext(AuthContext);
-  return <MemberChatSessionsProvider key={jwt} jwt={jwt}>{children}</MemberChatSessionsProvider>;
+  const { jwt, authRevision } = useContext(AuthContext);
+  return <MemberChatSessionsProvider key={`${authRevision}:${Boolean(jwt)}`} jwt={jwt}>{children}</MemberChatSessionsProvider>;
 }
 
 function MemberChatSessionsProvider({ children, jwt }) {
+  const authenticated = Boolean(jwt);
+  const currentToken = useEffectEvent(() => jwt);
   const [conversations, setConversations] = useState({});
   const deletedConversations = useRef(new Set());
   useEffect(() => {
-    if (!jwt) return;
+    if (!authenticated) return;
     const controller = new AbortController();
-    getOwnerConversations(jwt, controller.signal).then(({ data }) => {
+    getOwnerConversations(currentToken(), controller.signal).then(({ data }) => {
       setConversations((previous) => {
         const current = previous.user ?? [];
         const saved = data.map((session) => ({
@@ -263,7 +265,7 @@ function MemberChatSessionsProvider({ children, jwt }) {
       // 목록 조회 실패 시에도 새 대화는 시작할 수 있다.
     });
     // 정보이용자 모드의 AI 대변인 대화 목록. 새로고침해도 서버에 저장된 대화를 다시 보여준다.
-    getViewerConversations(jwt, controller.signal).then(({ data }) => {
+    getViewerConversations(currentToken(), controller.signal).then(({ data }) => {
       setConversations((previous) => {
         const current = previous.viewer ?? getInitialConversations("viewer");
         const saved = data.items.map((item) => ({
@@ -279,7 +281,7 @@ function MemberChatSessionsProvider({ children, jwt }) {
       // 목록 조회 실패 시에도 새 대화는 시작할 수 있다.
     });
     return () => controller.abort();
-  }, [jwt]);
+  }, [authenticated]);
   function startConversation() {
     return createUuid();
   }

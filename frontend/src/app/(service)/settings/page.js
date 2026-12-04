@@ -13,7 +13,8 @@ import PrivacySettings from "./PrivacySettings";
 
 export default function Page() {
   const router = useRouter();
-  const { clearAuth, jwt } = useContext(AuthContext);
+  const { clearAuth, jwt, authRevision } = useContext(AuthContext);
+  const authenticated = Boolean(jwt);
   const [modal, setModal] = useState(null);
   const [saved, setSaved] = useState(false);
   const [voice, setVoice] = useState("marin");
@@ -43,7 +44,7 @@ export default function Page() {
     }
   };
   useEffect(() => {
-    if (!jwt) return;
+    if (!authenticated) return;
     let cancelled = false;
     getConversationSettings().then(({ data }) => {
       if (cancelled) return;
@@ -52,7 +53,7 @@ export default function Page() {
     }).catch(() => { if (!cancelled) setSettingsError("설정을 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요."); })
       .finally(() => { if (!cancelled) setSettingsBusy(false); });
     return () => { cancelled = true; };
-  }, [jwt]);
+  }, [authenticated, authRevision]);
   const saveSettings = async () => {
     if (settingsBusy) return;
     setSettingsBusy(true); setSettingsError(""); setSaved(false);
@@ -68,7 +69,7 @@ export default function Page() {
   const [connectionBusy, setConnectionBusy] = useState(false);
   const [connectionPassword, setConnectionPassword] = useState("");
   useEffect(() => {
-    if (!jwt) return;
+    if (!authenticated) return;
     let cancelled = false;
     getGoogleConnection().then(({data}) => { if (!cancelled) setGoogleConnected(data.connected); })
       .catch(() => { if (!cancelled) setConnectionError("연결 상태를 불러오지 못했습니다."); });
@@ -77,7 +78,7 @@ export default function Page() {
     else if (result === "error") Promise.resolve().then(() => { if (!cancelled) setConnectionError("Google 계정을 연결하지 못했습니다. 다시 시도해 주세요."); });
     if (result) { Promise.resolve().then(() => { if (!cancelled) setModal("connections"); }); window.history.replaceState(null, "", window.location.pathname); }
     return () => { cancelled = true; };
-  }, [jwt]);
+  }, [authenticated, authRevision]);
   const handleConnection = async () => {
     setConnectionBusy(true); setConnectionError("");
     try {

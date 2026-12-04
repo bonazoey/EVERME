@@ -2,7 +2,7 @@
 
 import { createUuid } from "@/common/uuid";
 
-import { Fragment, useContext, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useContext, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
 import { correctOwnerMessage, deleteOwnerMessage, getOwnerConversation, getOwnerMessageAudio, refreshOwnerTopics, regenerateOwnerMessage, stopOwnerMessage, stopOwnerMessageAudio, streamOwnerMessage } from "@/app/apis/conversationApi";
 import { useRouter } from "next/navigation";
@@ -209,7 +209,9 @@ export default function ChatContent({
 }) {
   const base = viewer ? "/viewer/chat" : "/owner/chat";
   const router = useRouter();
-  const { jwt } = useContext(AuthContext);
+  const { jwt, authRevision } = useContext(AuthContext);
+  const authenticated = Boolean(jwt);
+  const currentToken = useEffectEvent(() => jwt);
   const [sending, setSending] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [loading, setLoading] = useState(!viewer && /^\d+$/.test(conversationId ?? ""));
@@ -220,8 +222,8 @@ export default function ChatContent({
     const active = streamRef.current;
     if (!active) return;
     active.controller.abort();
-    void stopOwnerMessage(jwt, active.requestId).catch(() => {});
-  }, [jwt]);
+    void stopOwnerMessage(currentToken(), active.requestId).catch(() => {});
+  }, [authenticated, authRevision]);
   const audioRef = useRef(null);
   const audioStoppingRef = useRef(Promise.resolve());
   const warmingAudioRef = useRef(new Map());
@@ -386,8 +388,8 @@ export default function ChatContent({
     const active = viewerStreamRef.current;
     if (!active) return;
     active.controller.abort();
-    void stopViewerMessage(jwt, active.requestId).catch(() => {});
-  }, [jwt]);
+    void stopViewerMessage(currentToken(), active.requestId).catch(() => {});
+  }, [authenticated, authRevision]);
   const viewerPending = viewerTurns.some((turn) => turn.pending);
   function updateViewerTurn(key, values) {
     setViewerTurns((previous) =>
@@ -448,9 +450,9 @@ export default function ChatContent({
     void stopViewerMessage(jwt, active.requestId).catch(() => {});
   }
   useEffect(() => {
-    if (!serverConversation || !jwt) return;
+    if (!serverConversation || !authenticated) return;
     const controller = new AbortController();
-    getOwnerConversation(jwt, conversationId, controller.signal)
+    getOwnerConversation(currentToken(), conversationId, controller.signal)
       .then(({ data }) => {
         setSentTurns(data.turns.map((turn) => ({
           id: turn.id, user: turn.user_text, assistant: turn.assistant_text,
@@ -462,10 +464,10 @@ export default function ChatContent({
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [serverConversation, conversationId, jwt, completeConversation, mode, base]);
+  }, [serverConversation, conversationId, authenticated, authRevision, completeConversation, mode, base]);
 
   useEffect(() => {
-    if (viewer || serverConversation || !jwt) return;
+    if (viewer || serverConversation || !authenticated) return;
     const controller = new AbortController();
     Promise.resolve().then(() => {
       if (controller.signal.aborted) return;
@@ -473,7 +475,7 @@ export default function ChatContent({
       setTopicsError(false);
       setSuggestedQuestions([]);
     });
-    refreshOwnerTopics(jwt)
+    refreshOwnerTopics(currentToken())
       .then((questions) => {
         if (controller.signal.aborted) return;
         setSuggestedQuestions(questions);
@@ -482,7 +484,7 @@ export default function ChatContent({
       .catch(() => { if (!controller.signal.aborted) setTopicsError(true); })
       .finally(() => { if (!controller.signal.aborted) setTopicsLoading(false); });
     return () => controller.abort();
-  }, [viewer, serverConversation, jwt, topicsRetry]);
+  }, [viewer, serverConversation, authenticated, authRevision, topicsRetry]);
 
   async function send(text, { voice = false } = {}) {
     if (viewer) {
@@ -986,7 +988,7 @@ export default function ChatContent({
               </Button>
             </div>
           ) : (
-            !viewerBlocked && <ChatInput key={`${jwt}:${viewer}:${conversationId ?? "new"}`} jwt={jwt} onSend={send} onStop={viewer ? stopViewerResponse : stopResponse}
+            !viewerBlocked && <ChatInput key={`${authRevision}:${authenticated}:${viewer}:${conversationId ?? "new"}`} jwt={jwt} onSend={send} onStop={viewer ? stopViewerResponse : stopResponse}
               onVoiceTurn={viewer ? undefined : (text) => send(text, { voice: true })}
               onVoiceStart={() => { stopAudio(); setVoiceActive(true); }}
               onVoiceEnd={() => { setVoiceActive(false); }}
