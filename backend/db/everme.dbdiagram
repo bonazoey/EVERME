@@ -10,8 +10,8 @@
       {
         "name": "social_identities",
         "schemaName": "public",
-        "x": 16,
-        "y": 453.5590919522803
+        "x": 17.334523214142763,
+        "y": 518.9507294452745
       },
       {
         "name": "clone_assessments",
@@ -58,8 +58,8 @@
       {
         "name": "session_messages",
         "schemaName": "public",
-        "x": 1929.211420751905,
-        "y": 1261.676141925463
+        "x": 2232.148190362307,
+        "y": 611.7633366379489
       },
       {
         "name": "context",
@@ -156,6 +156,12 @@
         "schemaName": "public",
         "x": 16,
         "y": 7394
+      },
+      {
+        "name": "conversation_search_documents",
+        "schemaName": "public",
+        "x": -14.437017627173304,
+        "y": 1294.3872346400703
       }
     ],
     "tableGroupCollapseStates": [],
@@ -733,6 +739,21 @@
         "secondTableName": "context",
         "secondSchemaName": "public",
         "secondRelation": "0..*",
+        "checkPoints": []
+      },
+      {
+        "firstFieldNames": [
+          "session_id"
+        ],
+        "firstTableName": "sessions",
+        "firstSchemaName": "public",
+        "firstRelation": "1",
+        "secondFieldNames": [
+          "session_id"
+        ],
+        "secondTableName": "conversation_search_documents",
+        "secondSchemaName": "public",
+        "secondRelation": "*",
         "checkPoints": []
       }
     ],

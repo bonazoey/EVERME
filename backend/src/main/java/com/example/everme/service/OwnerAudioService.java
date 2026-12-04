@@ -182,7 +182,7 @@ public class OwnerAudioService {
       }
       byte[] wav = entry.completed.get(90, TimeUnit.SECONDS);
       org.slf4j.LoggerFactory.getLogger(OwnerAudioService.class).info(
-          "owner_audio_segment cacheHit={} waitMs={}", !producer, (System.nanoTime() - startedAt) / 1_000_000);
+          "owner_audio_segment req={} cacheHit={} waitMs={}", com.example.everme.common.Log.requestNumber(), !producer, (System.nanoTime() - startedAt) / 1_000_000);
       return wav;
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();

@@ -62,7 +62,8 @@ public class OwnerStreamService {
 
   private void run(String email, UUID requestId, SessionMessages message, String content,
       String selectedQuestion, boolean voice, OwnerStreamEvents events, AtomicBoolean cancelled) {
-    try (StreamingAnswerAudio prepared = new StreamingAnswerAudio(
+    try (com.example.everme.common.Log.Scope trace = com.example.everme.common.Log.open();
+        StreamingAnswerAudio prepared = new StreamingAnswerAudio(
         text -> audioService.prepareAudio(email, requestId, text))) {
       events.ready(requestId);
       if (cancelled.get()) { events.complete(); return; }
@@ -107,7 +108,7 @@ public class OwnerStreamService {
     }
     if (cancelled.get()) return;
     events.audio(wav, segments.size());
-    log.info("owner_audio_prepared requestId={} preparationMs={} waitAfterSaveMs={}",
-        requestId, prepared.elapsedMs(), (System.nanoTime() - waitingAt) / 1_000_000);
+    log.info("owner_audio_prepared req={} preparationMs={} waitAfterSaveMs={}",
+        com.example.everme.common.Log.requestNumber(), prepared.elapsedMs(), (System.nanoTime() - waitingAt) / 1_000_000);
   }
 }

@@ -2,6 +2,8 @@
 
 Java 21·Spring Boot 기반 API 서버입니다. 전체 구현 상태는 [루트 README](../README.md)를 참고합니다.
 
+대화의 원문·문맥 검색과 LLM 검색 도구는 `ConversationKnowledgeService`에서 처리합니다. 스키마 적용, 전체 이력 전환, 기능 플래그와 실제 AI 검증 명령은 [대화 지식 검색](docs/KNOWLEDGE_SEARCH.md)을 참고합니다. 기존 `vector_store`는 이번 전환에서도 유지합니다.
+
 ## 실행 준비
 
 - JDK 21과 PostgreSQL·pgvector를 준비합니다. Gradle Wrapper를 사용합니다.
@@ -50,7 +52,7 @@ SQL은 `src/main/resources/mybatis/mapper`에 있고 `mybatis_config.xml`에서 
 - `OwnerConversationService`: 대화 생성·저장, 기록·주제·정정·재생성 관리. 컨트롤러 기본 경로 `/api/owner`.
 - `OwnerDialogueService`: 대화 호출 후 분석·평가 조율 및 수동 미처리 갱신. 스트리밍 후속 문맥 동기화·분석·평가는 가상 스레드에서 실행하며 실패를 로그에 남깁니다.
 - `AnalysisService`: 대화 구간 분석, 프로필 조회·초기화·점수 병합·저장.
-- `AssessmentService`: 프로필 정보 충분성 평가, 전체·영역별 평가 저장, 평가·통계·추천 질문 조회.
+- `AssessmentService`: 프로필 정보 충분성 평가, 전체·영역별 평가 저장, 평가·통계·추천 질문 조회. 최초 평가는 분석·반영된 대화가 20쌍 이상일 때, 이후 평가는 마지막 평가 이후 회원 전체에서 20쌍 이상 새로 반영됐을 때 실행합니다. 잔여 대화의 분석·저장은 유지하며, 평가 스냅샷에 반영 원문 ID를 저장해 다음 기준으로 사용합니다. 이전 스냅샷은 마지막 평가 근거 ID 이후 원문을 신규로 취급합니다.
 - `AnalysisController`: `/api/analysis/refresh` 수동 갱신, `/api/analysis/{domain}/elements` 영역별 요소 점수 조회.
 - `CloneController`: `/api/clone` 대시보드 조회, `/api/viewer/clones` 이용 가능한 클론 목록 조회.
 - `InvitationService`: `/api/invitation`, `/api/invitation/viewer` 등록·조회·수락·거절. 수락과 권한 부여는 같은 트랜잭션.

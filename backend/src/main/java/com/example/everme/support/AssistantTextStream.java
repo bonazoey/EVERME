@@ -49,6 +49,8 @@ public class AssistantTextStream {
                 output.accept(decoded.substring(emitted));
                 emitted = decoded.length();
             }
+        } catch (java.util.concurrent.CancellationException failure) {
+            throw failure;
         } catch (Exception failure) {
             throw new IllegalArgumentException("스트리밍 응답을 해석할 수 없습니다.", failure);
         }

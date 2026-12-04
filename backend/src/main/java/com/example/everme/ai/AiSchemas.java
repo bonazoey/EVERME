@@ -70,6 +70,15 @@ public class AiSchemas {
         "text", string(), "sourceMessageIds", array(string(), 1, 100))), 1, 100)));
   }
 
+  // 근거 선택은 내부 검증용이며 기존 owner 응답에는 노출하지 않는다.
+  public Map<String, Object> ownerKnowledgeReply() {
+    Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
+    for (Map.Entry<String, Object> entry : com.example.everme.common.JsonUtils.map(ownerReplyWithClassification().get("properties")).entrySet())
+      properties.put(entry.getKey(), com.example.everme.common.JsonUtils.map(entry.getValue()));
+    properties.put("selectedMessageIds", array(string()));
+    return object(properties);
+  }
+
   public Map<String, Object> dashboardAssessment(Catalog catalog, Map<String, List<String>> allowedEvidence) {
     Map<String, Map<String, Object>> domains = new LinkedHashMap<>();
     for (String domain : catalog.getElementCodesByDomain().keySet()) {

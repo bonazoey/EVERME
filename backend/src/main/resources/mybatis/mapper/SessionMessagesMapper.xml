@@ -26,7 +26,7 @@
   ]]></select>
 
   <select id="selectAllSavedSources" resultType="map"><![CDATA[
-    SELECT e->>'user_text' AS user_text FROM sessions s
+    SELECT e->>'id' AS id, e->>'user_text' AS user_text FROM sessions s
     CROSS JOIN LATERAL jsonb_array_elements(COALESCE(s.analysis->'processedEvidence','[]'::jsonb)) e
     WHERE owner_email=#{ownerEmail} AND conversation_type='owner' AND s.is_active=true
   ]]></select>

@@ -31,6 +31,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class AssessmentService {
   private static final Logger log = LoggerFactory.getLogger(AssessmentService.class);
   private static final String POLICY = "dashboard-readiness-v2";
+  private static final int MIN_NEW_PAIRS = 20;
   private static final List<String> CRITERIA = List.of("evidenceQuality", "contextualDiversity", "consistency");
   private static final Map<String, Integer> WEIGHTS = Map.of("coverage", 25, "evidenceQuality", 35, "contextualDiversity", 25, "consistency", 15);
   private static final List<String> LEVELS = List.of("유효한 근거 없음", "단편적 언급", "구체적 사례나 조건 일부", "여러 독립 사례와 상황·조건", "다양한 사례와 경계 조건·예외까지 확인");
@@ -54,7 +55,7 @@ public class AssessmentService {
     this.catalog = catalog;
   }
 
-  // 평가 실패 시 다음 메시지에서 같은 프로필 버전을 재평가하며 성공한 버전은 생략한다.
+  // 마지막 평가 이후 새로 반영된 대화가 20쌍 이상일 때 평가하고, 실패한 평가는 다음 요청에서 재시도한다.
   public void assessIfChanged(String email) {
     long started = System.nanoTime();
     try {
@@ -87,7 +88,14 @@ public class AssessmentService {
   private void assess(String email) {
     Map<String, Object> snapshot = analysis.getProfileSnapshot(email);
     long version = JsonUtils.longValue(snapshot.get("version"));
-    if (version == 0 || current(profileDao.selectLatestCloneAssessment(email), version)) return;
+    CloneAssessments latest = profileDao.selectLatestCloneAssessment(email);
+    if (version == 0 || current(latest, version)) return;
+    Set<String> analyzedSourceIds = new HashSet<>();
+    for (Map<String, Object> source : messageDao.selectAllSavedSources(email)) {
+      String id = JsonUtils.text(source.get("id"));
+      if (!id.isBlank()) analyzedSourceIds.add(id);
+    }
+    if (newPairCount(analyzedSourceIds, latest) < MIN_NEW_PAIRS) return;
     Map<String, Object> elements = JsonUtils.map(snapshot.get("elements"));
     Set<Long> ids = new HashSet<>();
     for (Object value : elements.values()) {
@@ -123,6 +131,7 @@ public class AssessmentService {
         "modelConfig", ai.models()));
     // 프롬프트는 시스템 지침으로만 전달하고, 감사용 스냅샷에는 별도로 보존한다.
     Map<String, Object> inputSnapshot = JsonUtils.copy(input);
+    inputSnapshot.put("analyzedSourceIds", new ArrayList<>(analyzedSourceIds));
     JsonUtils.child(inputSnapshot, "policy").put("prompt", AssessmentPrompts.DASHBOARD_ASSESSMENT);
     Ai.Result result = ai.structured("analysis", AssessmentPrompts.DASHBOARD_ASSESSMENT, input, schemas.dashboardAssessment(catalog, allowedEvidence));
     Validation.text(JsonUtils.text(JsonUtils.path(result.data(), "summaryProfile", "title")), 200, "요약 프로필 제목");
@@ -167,6 +176,27 @@ public class AssessmentService {
     });
     log.info("dashboard_assessment_completed policy={} profileVersion={} model={} elapsedMs={} inputTokens={} outputTokens={}",
         POLICY, version, result.model(), result.elapsedMs(), result.inputTokens(), result.outputTokens());
+  }
+
+  // 평가 스냅샷의 원문 ID와 비교해 여러 세션의 신규 반영 쌍을 합산한다.
+  int newPairCount(Set<String> analyzedSourceIds, CloneAssessments latest) {
+    if (latest == null) return analyzedSourceIds.size();
+    Map<String, Object> snapshot = latest.getInputSnapshot();
+    if (snapshot != null && snapshot.containsKey("analyzedSourceIds")) {
+      Set<String> previousIds = new HashSet<>();
+      for (Object id : JsonUtils.list(snapshot.get("analyzedSourceIds"))) previousIds.add(id.toString());
+      int count = 0;
+      for (String id : analyzedSourceIds) if (!previousIds.contains(id)) count++;
+      return count;
+    }
+    // 이전 평가에는 전체 체크포인트가 없으므로 마지막 평가 근거 ID 이후의 원문만 신규로 취급한다.
+    long lastId = 0;
+    for (Object source : JsonUtils.list(JsonUtils.path(snapshot, "sources"))) {
+      lastId = Math.max(lastId, JsonUtils.longValue(JsonUtils.path(source, "id")));
+    }
+    int count = 0;
+    for (String id : analyzedSourceIds) if (Long.parseLong(id) > lastId) count++;
+    return count;
   }
 
   private boolean current(CloneAssessments assessment, long version) {

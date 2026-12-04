@@ -438,6 +438,7 @@ Table public.conversation_starters {
 }
 
 Table public.sessions {
+  knowledge_state jsonb [not null, default: '{}', note: '검색 인덱싱 버전·진행 위치·재시도·세션 실행 lease. analysis와 별도 관리']
   session_id bigint [pk, increment, note: '주제별 대화방 ID. 정보이용자는 서버가 소유자·이용자 조합으로 현재 대화방을 선택']
   memory_key varchar(36) [not null, unique, note: 'GENERATED ALWAYS AS (session_id::varchar(36)) STORED 예정. JDBC conversation_id의 문자열 FK 대상']
   owner_email varchar(254) [not null, ref: > public.member.email, note: '클론 소유자']
@@ -902,3 +903,19 @@ Ref: context.source_message_id <>? context.is_active
 
 
 Ref: context.id <? context.is_active
+
+Table public.conversation_search_documents {
+  id bigint [pk, increment]
+  session_id bigint [not null, ref: > public.sessions.session_id]
+  segment_no int [not null]
+  content text [not null]
+  embedding "vector(1536)"
+  sources jsonb [not null]
+  access_level int [not null]
+  status varchar(16) [not null]
+  source_fingerprint text [not null]
+  index_version int [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+  indexes { (session_id, segment_no) [unique] }
+}

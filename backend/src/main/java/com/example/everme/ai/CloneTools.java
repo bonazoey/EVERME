@@ -19,12 +19,11 @@ import org.springframework.ai.tool.method.MethodToolCallback;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.exception.ApiException;
 import com.example.everme.support.Catalog;
-import com.example.everme.service.KeywordSearchService;
-import com.example.everme.service.MemoryService;
-import com.example.everme.service.NeighborContextService;
+import com.example.everme.service.ConversationKnowledgeService;
 import com.example.everme.service.AnalysisService;
 
 import com.example.everme.support.Validation;
+import com.example.everme.support.KnowledgeToolSession;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 서버가 선택한 소유자 범위를 도구에 고정하고 일반 기억·프로필 서비스를 호출한다.
@@ -54,20 +53,15 @@ public class CloneTools {
   private final AnalysisService analysis;
   private final Catalog catalog;
   private final AiSchemas schemas;
-  private final MemoryService retrieval;
-  private final KeywordSearchService keywordSearch;
-  private final NeighborContextService neighborContext;
+  private final ConversationKnowledgeService retrieval;
 
   // 생성자
   public CloneTools(
-      AnalysisService analysis, Catalog catalog, AiSchemas schemas, MemoryService retrieval,
-      KeywordSearchService keywordSearch, NeighborContextService neighborContext) {
+      AnalysisService analysis, Catalog catalog, AiSchemas schemas, ConversationKnowledgeService retrieval) {
     this.analysis = analysis;
     this.catalog = catalog;
     this.schemas = schemas;
     this.retrieval = retrieval;
-    this.keywordSearch = keywordSearch;
-    this.neighborContext = neighborContext;
   }
 
   // 정보이용자 접근 등급 이하의 최근 원문과 장기 기억을 검색하는 도구를 구성하는 메소드
@@ -101,6 +95,7 @@ public class CloneTools {
   @Tool(description = "정보이용자 본인의 현재 대화방 이력을 검색합니다. 소유자 사실 근거가 아닙니다.")
   public List<Object> searchViewerHistory(
       @ToolParam(description = "이전 대화 검색어") String query, ToolContext toolContext) {
+    if (toolContext.getContext().containsKey("knowledgeSession")) return search(toolContext, query, List.of(), "ALL", "", true);
     Validation.text(query, 1000, "검색어");
     String owner = owner(toolContext);
     if (!(toolContext.getContext().get("viewerEmail") instanceof String viewer)
@@ -155,7 +150,7 @@ public class CloneTools {
     }
     // 이미 실은 원문을 건너뛰어도 5건을 채울 수 있게 DB에서는 두 배를 받아 온다.
     int keywordCount = 0;
-    for (Map<String, Object> row : keywordSearch.search(owner, query, keywords, maxAccessLevel, KEYWORD_TOOL_LIMIT * 2)) {
+    for (Map<String, Object> row : retrieval.keywordSearch(owner, query, keywords, maxAccessLevel, KEYWORD_TOOL_LIMIT * 2)) {
       if (keywordCount >= KEYWORD_TOOL_LIMIT) break;
       String id = String.valueOf(row.get("id"));
       if (!seen.add(id)) continue;
@@ -174,7 +169,7 @@ public class CloneTools {
     // 찾은 최근 원문마다 같은 대화방의 바로 앞뒤 원문을 context로 붙인다. 이미 실은 원문은 다시 싣지 않는다.
     List<String> anchorIds = new ArrayList<String>();
     for (Object item : items) anchorIds.add(JsonUtils.text(JsonUtils.path(item, "id")));
-    Map<String, List<Map<String, Object>>> neighbors = neighborContext.neighbors(owner, anchorIds, maxAccessLevel, seen);
+    Map<String, List<Map<String, Object>>> neighbors = retrieval.neighbors(owner, anchorIds, maxAccessLevel, seen);
     for (Object item : items) {
       List<Map<String, Object>> context = neighbors.get(JsonUtils.text(JsonUtils.path(item, "id")));
       if (context != null) JsonUtils.map(item).put("context", context);
@@ -203,9 +198,8 @@ public class CloneTools {
 
   // 정보이용자 접근 등급으로 볼 수 있는 분석 프로필 요소만 조회하는 도구를 구성하는 메소드
   public ToolCallback createProfileElementScoresTool(String owner, int maxAccessLevel) {
-    List<String> codes = catalog.getElementCodes().stream()
-        .filter(code -> isProfileElementVisible(code, maxAccessLevel))
-        .toList();
+    List<String> codes = new ArrayList<>();
+    for (String code : catalog.getElementCodes()) if (isProfileElementVisible(code, maxAccessLevel)) codes.add(code);
     return callback(
         owner,
         schemas.tool(
@@ -241,6 +235,102 @@ public class CloneTools {
       }
     }
     return points;
+  }
+
+  // 도구 호출의 권한 범위는 모델 인자가 아니라 서버가 만든 컨텍스트로 고정한다.
+  public KnowledgeToolSession knowledgeSession(String owner, String actor, Long sessionId, int level, boolean viewer) {
+    KnowledgeToolSession session = new KnowledgeToolSession();
+    Map<String, Object> scope = JsonUtils.object();
+    scope.put("ownerEmail", owner); scope.put("actorEmail", actor); scope.put("maxAccessLevel", level);
+    scope.put("sessionId", sessionId); scope.put("knowledgeSession", session); scope.put("viewer", viewer);
+    Map<String, Map<String, Object>> searchArgs = Map.of("query", schemas.string(), "keywords", schemas.array(schemas.string(), 0, 5),
+        "scope", schemas.enumeration(List.of("RECENT", "ALL")), "cursor", schemas.string());
+    session.add(budgeted(callback(owner, schemas.tool("searchOwnerRecords", "소유자의 원문과 문맥 검색. RECENT는 최근 100쌍, ALL은 전체. cursor는 첫 검색에서 빈 문자열.", searchArgs), scope,
+        String.class, List.class, String.class, String.class), session, owner, actor, level));
+    session.add(budgeted(callback(owner, schemas.tool("readConversation", "검색 결과의 실제 문답 읽기. 처음에는 대상 문답과 필요한 직전 문맥만 읽고 생략·부정·후속 정정이 의심되면 범위를 확장한다. AI 발언은 질문 해석 문맥이며 사용자 사실이 아니다.",
+        Map.of("messageId", schemas.string(), "beforePairs", schemas.integer(0, 5), "afterPairs", schemas.integer(0, 5))), scope,
+        String.class, int.class, int.class), session, owner, actor, level));
+    if (viewer) session.add(budgeted(callback(owner, schemas.tool("searchViewerHistory", "현재 viewer 본인 대화방의 과거 대화 검색. 소유자 사실 근거가 아니다.",
+        Map.of("query", schemas.string())), scope, String.class), session, owner, actor, level));
+    session.add(budgeted(createProfileElementScoresTool(owner, level), session, owner, actor, level));
+    return session;
+  }
+
+  private ToolCallback budgeted(ToolCallback delegate, KnowledgeToolSession session, String owner, String actor, int level) {
+    return new ToolCallback() {
+      public ToolDefinition getToolDefinition() { return delegate.getToolDefinition(); }
+      public String call(String input) {
+        retrieval.requireAccess(owner, actor, level);
+        return session.invoke(getToolDefinition().name(), input, () -> delegate.call(input));
+      }
+    };
+  }
+
+  @Tool(description = "허용된 소유자 원문과 문맥 검색 문서를 검색합니다.")
+  public List<Object> searchOwnerRecords(String query, List<String> keywords, String scope, String cursor, ToolContext context) {
+    return search(context, query, keywords, scope, cursor, false);
+  }
+
+  private List<Object> search(ToolContext context, String query, List<String> keywords, String scope, String cursor, boolean viewer) {
+    if (!List.of("RECENT", "ALL").contains(scope)) throw ApiException.invalid("검색 범위를 확인해 주세요.");
+    KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
+    String key = JsonUtils.write(TOOL_JSON, List.of(viewer, query, keywords, scope));
+    int offset = session.offset(cursor, key);
+    String owner = owner(context), actor = (String) context.getContext().get("actorEmail");
+    Long viewerSession = viewer ? (Long) context.getContext().get("sessionId") : null;
+    List<Map<String, Object>> rows = retrieval.searchRecords(owner, actor, viewerSession, maxAccessLevel(context), query, keywords, "RECENT".equals(scope), offset);
+    List<Object> items = JsonUtils.array();
+    for (int i = 0; i < Math.min(rows.size(), 8); i++) {
+      Map<String, Object> row = rows.get(i), item = JsonUtils.object();
+      String id = String.valueOf(row.get("id"));
+      item.put("id", viewer ? "viewer:" + id : id); item.put("sessionId", String.valueOf(row.get("session_id")));
+      item.put("content", row.get("content")); item.put("similarity", row.get("similarity"));
+      item.put("scope", viewer ? "VIEWER_CONVERSATION" : "OWNER_FACT");
+      if ("CONTEXTUAL".equals(row.get("kind"))) {
+        item.put("requiresRead", true);
+        List<Object> sources;
+        try { sources = JsonUtils.list(TOOL_JSON.readValue(String.valueOf(row.get("sources")), Object.class)); }
+        catch (Exception failure) { throw ApiException.invalid("검색 문서의 근거를 읽지 못했습니다."); }
+        List<String> ids = new ArrayList<>();
+        for (Object source : sources) {
+          String sourceId = JsonUtils.text(JsonUtils.path(source, "message_id")); ids.add(viewer ? "viewer:" + sourceId : sourceId); session.allow(sourceId, viewer);
+        }
+        item.put("messageIds", ids);
+      } else {
+        item.put("messageId", id); item.put("userText", row.get("user_text")); item.put("assistantText", row.get("assistant_text"));
+        // AI 응답 전체를 검색하되 사실 검증에 제공하는 content는 사용자 발화다.
+        item.put("content", row.get("user_text")); session.allow(id, viewer);
+      }
+      session.preserve(JsonUtils.text(item.get("id")), new java.util.LinkedHashMap<>(item));
+      boolean truncated = false;
+      for (String field : List.of("content", "userText", "assistantText")) {
+        String text = JsonUtils.text(item.get(field));
+        int limit = "CONTEXTUAL".equals(row.get("kind")) ? 1200 : "assistantText".equals(field) ? 300 : 600;
+        if (text.codePointCount(0, text.length()) > limit) {
+          item.put(field, text.substring(0, text.offsetByCodePoints(0, limit)));
+          truncated = true;
+        }
+      }
+      if (truncated) { item.put("truncated", true); item.put("requiresRead", true); }
+      items.add(item);
+    }
+    if (rows.size() > 8) items.add(Map.of("nextCursor", session.cursor(key, offset + 8)));
+    return items;
+  }
+
+  @Tool(description = "검색된 원문 위치에서 양쪽 화자의 실제 문답을 확인합니다.")
+  public List<Object> readConversation(String messageId, int beforePairs, int afterPairs, ToolContext context) {
+    KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
+    boolean viewer = messageId.startsWith("viewer:");
+    String id = messageId.replaceFirst("^viewer:", "");
+    if (!session.canRead(id, viewer)) throw ApiException.invalid("검색 결과로 확인한 원문만 읽을 수 있습니다.");
+    List<Object> items = retrieval.readConversation(owner(context), (String) context.getContext().get("actorEmail"), viewer,
+        maxAccessLevel(context), Long.valueOf(id), beforePairs, afterPairs);
+    for (Object item : items) {
+      String nextId = JsonUtils.text(JsonUtils.path(item, "messageId"));
+      if (!nextId.isEmpty()) session.allow(nextId, viewer);
+    }
+    return items;
   }
 
   public Map<String, Object> descriptor(ToolCallback callback) {
