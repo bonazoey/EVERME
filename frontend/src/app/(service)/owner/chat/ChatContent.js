@@ -1142,12 +1142,11 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
   }, [canFetch, conversationId, response.messageId]);
   const checked = Object.fromEntries(evidence.sources.map((source) => [source.id, source]));
   // 등급 밖으로 확인된 출처는 메모리에 남은 저장 내용까지 버리고 가린다.
-  // 직전 AI 질문(askedBefore)도 다시 확인한 결과만 쓴다. 지금 볼 수 없으면 답변 당시 값이 남지 않게 지운다.
   const sources = (response.provenance?.sources ?? []).map((source) =>
     checked[source.id]?.hidden
       ? { id: source.id, type: source.type, similarity: source.similarity, hidden: true }
       : checked[source.id]
-        ? { ...source, ...checked[source.id], askedBefore: checked[source.id].askedBefore }
+        ? { ...source, ...checked[source.id] }
         : source,
   );
   const hiddenCount = sources.filter((source) => source.hidden).length;
@@ -1398,19 +1397,7 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
                       </p>
                     ) : (
                       <>
-                        {/* 짧은 대답은 그 대답을 이끌어 낸 AI 질문과 함께 보여 줘야 왜 사실인지 확인할 수 있다. */}
-                        {source.askedBefore && (
-                          <p className="mt-1 mb-0 break-words text-[12px] text-muted">
-                            <span className="mr-1 font-semibold">AI 질문</span>
-                            {source.askedBefore}
-                          </p>
-                        )}
                         <p className="mt-1 mb-0 whitespace-pre-line break-words text-ink">
-                          {source.askedBefore && (
-                            <span className="mr-1 text-[12px] font-semibold text-muted">
-                              소유자 답변
-                            </span>
-                          )}
                           {sourceText(source)}
                         </p>
                         {(recordedDate(source.recordedAt) || source.sessionId) && (

@@ -32,7 +32,7 @@ public final class StreamingAnswerAudio implements AutoCloseable {
       try { return generate.apply(first); }
       finally { finishedAt = System.nanoTime(); }
     });
-    Thread.ofVirtual().name("owner-audio-prepare").start(task);
+    Thread.ofVirtual().name("owner-audio-prepare").start(com.example.everme.common.Log.wrap(task));
   }
 
   public byte[] finish(String savedFirstSegment) throws InterruptedException, ExecutionException {

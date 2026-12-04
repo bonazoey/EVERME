@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.example.everme.common.ApiMemberContext;
-import com.example.everme.common.LogFormatter;
+import com.example.everme.common.Log;
 import com.example.everme.entity.CloneAssessmentDomains;
 import com.example.everme.entity.CloneAssessments;
 import com.example.everme.service.AssessmentService;
@@ -30,10 +30,10 @@ public class CloneController {
     private final ApiMemberContext members;
     private final ConversationAccessService access;
     private final AssessmentService assessmentService;
-    private final LogFormatter logFormatter;
+    private final Log logFormatter;
 
     public CloneController(ApiMemberContext members, ConversationAccessService access,
-            AssessmentService assessmentService, LogFormatter logFormatter) {
+            AssessmentService assessmentService, Log logFormatter) {
         this.members = members;
         this.access = access;
         this.assessmentService = assessmentService;

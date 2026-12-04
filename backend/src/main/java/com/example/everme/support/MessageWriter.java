@@ -73,6 +73,7 @@ public class MessageWriter {
     meta.put("user_received_at", received.toString());
     meta.put("assistant_received_at", answered.toString());
     meta.put("synthetic", synthetic);
+    if (vector != null) meta.put("knowledge_raw_version", 1);
     if (classification != null && !classification.isEmpty()) {
       String level = JsonUtils.text(classification.get("level"));
       if (!List.of("L1", "L2", "L3", "L4").contains(level)) throw ApiException.invalid("공개 등급을 확인해 주세요.");
