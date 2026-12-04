@@ -19,6 +19,7 @@
         <mapper resource="mybatis/mapper/ContextMapper.xml" />
         <mapper resource="mybatis/mapper/ContextSummariesMapper.xml" />
         <mapper resource="mybatis/mapper/VectorStoreMapper.xml" />
+        <mapper resource="mybatis/mapper/ConversationSearchDocumentsMapper.xml" />
         <mapper resource="mybatis/mapper/ProfileEmotionMapper.xml" />
         <mapper resource="mybatis/mapper/ProfileValuesMapper.xml" />
         <mapper resource="mybatis/mapper/ProfileInterestsMapper.xml" />

@@ -73,6 +73,13 @@ public interface Ai {
       Map<String, Object> schema,
       List<Map<String, Object>> tools);
 
+  // 도구와 최종 구조화 답변을 같은 Responses 흐름에서 스트리밍한다.
+  default Map<String, Object> streamRespond(String instructions, List<Object> input,
+      Map<String, Object> schema, List<Map<String, Object>> tools, Consumer<String> onChunk,
+      java.util.function.BooleanSupplier cancelled) {
+    throw new UnsupportedOperationException("Responses streaming is unavailable");
+  }
+
   List<float[]> embed(List<String> texts);
 
   Map<String, Object> models();

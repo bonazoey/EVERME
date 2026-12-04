@@ -4,6 +4,7 @@ import com.example.everme.support.MessageWriter;
 import com.example.everme.support.Catalog;
 import com.example.everme.support.Validation;
 import com.example.everme.support.AnswerEvidence;
+import com.example.everme.support.KnowledgeToolSession;
 import com.example.everme.support.AnswerClaims;
 import com.example.everme.support.ViewerAnswerControl;
 
@@ -47,12 +48,11 @@ public class CloneConversationService {
   private final Ai ai;
   private final Catalog catalog;
   private final AiSchemas schemas;
-  private final MemoryService memory;
+  private final ConversationKnowledgeService memory;
   private final CloneTools cloneTools;
   private final EvidenceDao evidenceDao;
-  private final NeighborContextService neighborContext;
 
-  public CloneConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, ContextService contexts, MessageWriter messages, Ai ai, Catalog catalog, AiSchemas schemas, MemoryService memory, CloneTools cloneTools, EvidenceDao evidenceDao, NeighborContextService neighborContext) {
+  public CloneConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, ContextService contexts, MessageWriter messages, Ai ai, Catalog catalog, AiSchemas schemas, ConversationKnowledgeService memory, CloneTools cloneTools, EvidenceDao evidenceDao) {
     this.sessionDao = sessionDao;
     this.messageDao = messageDao;
     this.records = records;
@@ -66,7 +66,6 @@ public class CloneConversationService {
     this.memory = memory;
     this.cloneTools = cloneTools;
     this.evidenceDao = evidenceDao;
-    this.neighborContext = neighborContext;
   }
 
   private static final Logger log = LoggerFactory.getLogger(CloneConversationService.class);
@@ -319,6 +318,14 @@ public class CloneConversationService {
   // control이 알리는 진행 단계: searching(답변 전 검색) → thinking(AI 판단) → viewer_history·memory·profile(도구 검색) → checking(검증·저장).
   // 중지 여부는 AI 호출·도구 실행 사이와 저장 직전에 확인한다. 저장을 시작한 뒤에는 중지되지 않는다.
   public Map<String, Object> answer(String user, String actor, Long sessionId, String question, int maxAccessLevel, ViewerAnswerControl control) {
+    try (com.example.everme.common.Log.Timing timing = com.example.everme.common.Log.timing("viewer.answer")) {
+      Map<String, Object> result = answerInternal(user, actor, sessionId, question, maxAccessLevel, control);
+      timing.success();
+      return result;
+    }
+  }
+
+  private Map<String, Object> answerInternal(String user, String actor, Long sessionId, String question, int maxAccessLevel, ViewerAnswerControl control) {
     Instant receivedAt = Instant.now();
     Validation.text(question, 4000, "질문");
     if (maxAccessLevel < 1 || maxAccessLevel > ConversationAccessService.OWNER_LEVEL) {
@@ -338,45 +345,49 @@ public class CloneConversationService {
     // 답변 전 검색으로 제공한 최근 원문 id. 기억 검색 도구가 같은 원문을 다시 싣지 않도록 넘긴다.
     HashSet<String> sessionSourceIds = new HashSet<String>();
     AnswerEvidence evidence = new AnswerEvidence();
-    evidence.checked("SESSION_RAG");
     control.status("searching");
-    List<Document> sessionDocuments = memory.context(user, null, question, maxAccessLevel);
-    List<String> anchorIds = new ArrayList<String>();
-    for (Document document : sessionDocuments) {
-      anchorIds.add(document.getId());
-      sessionSourceIds.add(document.getId());
-    }
-    // 검색된 원문마다 같은 대화방의 바로 앞뒤 원문을 함께 준다. 검색된 원문끼리 겹치면 다시 싣지 않는다.
-    Map<String, List<Map<String, Object>>> neighbors =
-        neighborContext.neighbors(user, anchorIds, maxAccessLevel, sessionSourceIds);
-    for (Document document : sessionDocuments) {
-      Map<String, Object> source = JsonUtils.object();
-      source.put("id", document.getId());
-      source.put("userText", String.valueOf(document.getMetadata().get("user_text")));
-      allowed.add(document.getId());
-      Map<String, Object> detail = JsonUtils.object();
-      detail.put("content", String.valueOf(document.getMetadata().get("user_text")));
-      detail.put("sessionId", String.valueOf(document.getMetadata().get("session_id")));
-      detail.put("messageId", document.getId());
-      detail.put("scope", "OWNER_FACT");
-      if (document.getScore() != null) detail.put("similarity", document.getScore());
-      evidence.add("SESSION_RAG", document.getId(), detail);
-      List<Map<String, Object>> neighborList = neighbors.get(document.getId());
-      if (neighborList != null) {
-        List<Object> contextSources = JsonUtils.array();
-        for (Map<String, Object> neighbor : neighborList) {
-          String neighborId = JsonUtils.text(neighbor.get("id"));
-          Map<String, Object> contextSource = JsonUtils.object();
-          contextSource.put("id", neighborId);
-          contextSource.put("position", neighbor.get("position"));
-          contextSource.put("userText", neighbor.get("content"));
-          contextSources.add(contextSource);
-          allowed.add(neighborId);
-          evidence.add("SESSION_RAG", neighborId, neighborDetail(neighbor, document.getId()));
-        }
-        source.put("context", contextSources);
+    boolean knowledgeEnabled = memory.enabled();
+    KnowledgeToolSession knowledgeTools = knowledgeEnabled ? cloneTools.knowledgeSession(user, actor, sessionId, maxAccessLevel, true) : null;
+    if (!knowledgeEnabled) {
+      evidence.checked("SESSION_RAG");
+      List<Document> sessionDocuments = memory.context(user, null, question, maxAccessLevel);
+      List<String> anchorIds = new ArrayList<String>();
+      for (Document document : sessionDocuments) {
+        anchorIds.add(document.getId());
+        sessionSourceIds.add(document.getId());
       }
-      sources.add(source);
+      // 검색된 원문마다 같은 대화방의 바로 앞뒤 원문을 함께 준다. 검색된 원문끼리 겹치면 다시 싣지 않는다.
+      Map<String, List<Map<String, Object>>> neighbors =
+          memory.neighbors(user, anchorIds, maxAccessLevel, sessionSourceIds);
+      for (Document document : sessionDocuments) {
+        Map<String, Object> source = JsonUtils.object();
+        source.put("id", document.getId());
+        source.put("userText", String.valueOf(document.getMetadata().get("user_text")));
+        allowed.add(document.getId());
+        Map<String, Object> detail = JsonUtils.object();
+        detail.put("content", String.valueOf(document.getMetadata().get("user_text")));
+        detail.put("sessionId", String.valueOf(document.getMetadata().get("session_id")));
+        detail.put("messageId", document.getId());
+        detail.put("scope", "OWNER_FACT");
+        if (document.getScore() != null) detail.put("similarity", document.getScore());
+        evidence.add("SESSION_RAG", document.getId(), detail);
+        List<Map<String, Object>> neighborList = neighbors.get(document.getId());
+        if (neighborList != null) {
+          List<Object> contextSources = JsonUtils.array();
+          for (Map<String, Object> neighbor : neighborList) {
+            String neighborId = JsonUtils.text(neighbor.get("id"));
+            Map<String, Object> contextSource = JsonUtils.object();
+            contextSource.put("id", neighborId);
+            contextSource.put("position", neighbor.get("position"));
+            contextSource.put("userText", neighbor.get("content"));
+            contextSources.add(contextSource);
+            allowed.add(neighborId);
+            evidence.add("SESSION_RAG", neighborId, neighborDetail(neighbor, document.getId()));
+          }
+          source.put("context", contextSources);
+        }
+        sources.add(source);
+      }
     }
     Map<String, Object> request = JsonUtils.object();
     request.put("cloneName", row.get("name").toString());
@@ -403,22 +414,27 @@ public class CloneConversationService {
     HashSet<String> profileIds = new HashSet<String>();
     boolean memoryUsed = false, profileUsed = false, viewerUsed = false;
     long inTokens = 0, outTokens = 0, start = System.nanoTime();
+    com.example.everme.support.KnowledgeResults knowledgeResults = new com.example.everme.support.KnowledgeResults();
     Map<String, Object> finalAnswer = null;
-    for (int step = 0; step < 6; step++) {
+    for (int step = 0; step < 7; step++) {
       requireNotCancelled(control);
       control.status("thinking");
       LinkedHashMap<String, ToolCallback> callbacks = new LinkedHashMap<String, ToolCallback>();
-      if (!viewerUsed)
-        callbacks.put("searchViewerHistory", cloneTools.viewerHistory(user, actor, sessionId));
-      if (!memoryUsed) {
-        callbacks.put("searchLongTermMemory", cloneTools.memory(user, maxAccessLevel, sessionSourceIds));
-      } else if (!profileUsed) {
-        callbacks.put("getAnalysisProfile", cloneTools.createProfileElementScoresTool(user, maxAccessLevel));
+      if (knowledgeEnabled) {
+        if (step < 6 && !knowledgeTools.exhausted()) callbacks.putAll(knowledgeTools.tools());
+      } else {
+        if (!viewerUsed)
+          callbacks.put("searchViewerHistory", cloneTools.viewerHistory(user, actor, sessionId));
+        if (!memoryUsed) {
+          callbacks.put("searchLongTermMemory", cloneTools.memory(user, maxAccessLevel, sessionSourceIds));
+        } else if (!profileUsed) {
+          callbacks.put("getAnalysisProfile", cloneTools.createProfileElementScoresTool(user, maxAccessLevel));
+        }
       }
-      List<Map<String, Object>> tools =
-          callbacks.values().stream().map(cloneTools::descriptor).toList();
+      List<Map<String, Object>> tools = new ArrayList<>();
+      for (ToolCallback callback : callbacks.values()) tools.add(cloneTools.descriptor(callback));
       Map<String, Object> response =
-          ai.respond(ViewerPrompts.CLONE_ANSWER, input, schemas.answer(), tools);
+          ai.respond(knowledgeEnabled ? ViewerPrompts.KNOWLEDGE_ANSWER : ViewerPrompts.CLONE_ANSWER, knowledgeEnabled ? com.example.everme.support.KnowledgeResults.compact(json, input) : input, schemas.answer(), tools);
       requireNotCancelled(control);
       if (!"completed".equals(JsonUtils.text(response.get("status")))) {
         throw ApiException.invalid("도구 응답이 완료되지 않았습니다.");
@@ -434,7 +450,7 @@ public class CloneConversationService {
       }
       if (!called) {
         Map<String, Object> candidate = OpenAiClient.output(json, response);
-        if ("INSUFFICIENT".equals(JsonUtils.text(candidate.get("stage"))) && !memoryUsed) {
+        if (!knowledgeEnabled && "INSUFFICIENT".equals(JsonUtils.text(candidate.get("stage"))) && !memoryUsed) {
           input.add(Map.of("role", "user", "content", ViewerPrompts.REQUIRE_MEMORY_TOOL));
           continue;
         }
@@ -460,13 +476,12 @@ public class CloneConversationService {
           if (callback == null) {
             throw ApiException.invalid("현재 검색 단계에서 허용되지 않은 도구입니다.");
           }
-          if (("searchLongTermMemory".equals(tool) && memoryUsed)
-              || ("getAnalysisProfile".equals(tool) && (!memoryUsed || profileUsed))) {
+          if (!knowledgeEnabled && (("searchLongTermMemory".equals(tool) && memoryUsed)
+              || ("getAnalysisProfile".equals(tool) && (!memoryUsed || profileUsed)))) {
             throw ApiException.invalid("이미 실행했거나 순서가 잘못된 도구입니다.");
           }
-          control.status(
-              "searchViewerHistory".equals(tool) ? "viewer_history"
-                  : "searchLongTermMemory".equals(tool) ? "memory" : "profile");
+          control.status("searchViewerHistory".equals(tool) ? "viewer_history"
+              : "getAnalysisProfile".equals(tool) ? "profile" : "memory");
           Object data;
           try {
             data = json.readValue(callback.call(JsonUtils.write(json, args)), Object.class);
@@ -475,7 +490,18 @@ public class CloneConversationService {
           } catch (Exception failure) {
             throw ApiException.invalid("도구 결과 JSON 오류입니다.");
           }
-          if ("searchViewerHistory".equals(tool)) {
+          if (knowledgeEnabled && ("searchOwnerRecords".equals(tool) || "readConversation".equals(tool) || "searchViewerHistory".equals(tool))) {
+            knowledgeResults.add(data, null);
+            evidence.checked("searchViewerHistory".equals(tool) ? "VIEWER_RAG" : "SESSION_RAG");
+            for (Object item : JsonUtils.list(data)) {
+              String id = JsonUtils.text(JsonUtils.path(item, "id"));
+              if (id.isEmpty() || JsonUtils.bool(JsonUtils.path(item, "requiresRead"))) continue;
+              boolean viewerSource = id.startsWith("viewer:");
+              String type = viewerSource ? "VIEWER_RAG" : "SESSION_RAG";
+              allowed.add(id); evidence.add(type, id, item);
+              if (!viewerSource) toolSessionIds.add(id);
+            }
+          } else if ("searchViewerHistory".equals(tool)) {
             evidence.checked("VIEWER_RAG");
             for (Object item : JsonUtils.list(data)) {
               String id = JsonUtils.text(JsonUtils.path(item, "id"));
@@ -538,15 +564,17 @@ public class CloneConversationService {
     control.status("checking");
     // 문장별 사실·추론과 불확실성을 검증하고 answer·evidenceIds·inferred를 계산한 뒤 기존 단계 검증을 적용한다.
     finalAnswer = AnswerClaims.normalize(finalAnswer, evidence);
+    if (knowledgeEnabled) knowledgeResults.log(JsonUtils.list(finalAnswer.get("evidenceIds")).size());
     String stage = JsonUtils.text(finalAnswer.get("stage"));
     List<Object> evidenceIds = JsonUtils.list(finalAnswer.get("evidenceIds"));
-    if (("MEMORY".equals(stage) && !memoryUsed)
+    if ((!knowledgeEnabled && "MEMORY".equals(stage) && !memoryUsed)
         || ("PROFILE".equals(stage) && (!profileUsed || !JsonUtils.bool(finalAnswer.get("inferred"))))
-        || ("INSUFFICIENT".equals(stage) && !memoryUsed)) {
+        || (!knowledgeEnabled && "INSUFFICIENT".equals(stage) && !memoryUsed)) {
       throw ApiException.invalid("답변의 근거 단계가 올바르지 않습니다.");
     }
     if (!JsonUtils.isList(finalAnswer.get("evidenceIds"))
-        || (!"INSUFFICIENT".equals(stage) && evidenceIds.isEmpty())) {
+        || (!"INSUFFICIENT".equals(stage) && evidenceIds.isEmpty()
+            && !(knowledgeEnabled && "CHAT_CONTEXT".equals(stage) && AnswerEvidence.notesOnly(finalAnswer)))) {
       throw ApiException.invalid("답변 근거가 없습니다.");
     }
     for (Object id : evidenceIds) {
@@ -594,6 +622,7 @@ public class CloneConversationService {
     result.put("messageId", messageId.toString());
     // 여기서부터는 중지 요청을 받지 않는다. 이미 중지됐으면 질문·답변을 저장하지 않고 끝낸다.
     if (!control.beginSave()) throw new CancellationException("답변 생성을 중지했습니다.");
+    memory.requireAccess(user, actor, maxAccessLevel);
     tx.executeWithoutResult(
         transaction -> {
           records.lockMember(user);

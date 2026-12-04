@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLException;
 
-import org.slf4j.MDC;
+import com.example.everme.common.Log;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpRequest;
 import org.springframework.http.HttpStatusCode;
@@ -30,7 +30,6 @@ import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
 
 import com.example.everme.common.JsonUtils;
-import com.example.everme.common.Timing;
 import com.example.everme.exception.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -45,6 +44,7 @@ public final class AiTransport {
   private final String key;
   private final String base;
   private final RestClient client;
+  private final HttpClient streamClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
   private final ThreadLocal<Integer> retries = ThreadLocal.withInitial(() -> 0);
 
   // 생성자
@@ -96,6 +96,91 @@ public final class AiTransport {
     retries.set(0);
   }
 
+  // 스트림 본문은 버퍼링·자동 재시도하지 않고 완료 이벤트까지 순차 처리한다.
+  public Map<String, Object> stream(String route, Map<String, Object> body,
+      java.util.function.Consumer<String> onText, java.util.function.BooleanSupplier cancelled) {
+    if (key.isBlank()) throw new ApiException(503, "OPENAI_API_KEY를 설정해 주세요.");
+    java.util.concurrent.atomic.AtomicReference<InputStream> active = new java.util.concurrent.atomic.AtomicReference<>();
+    java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean();
+    java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(
+        java.net.URI.create(base.replaceAll("/+$", "") + route))
+        .timeout(Duration.ofMinutes(5)).header("Authorization", "Bearer " + key)
+        .header("Content-Type", "application/json").header("Accept", "text/event-stream")
+        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(JsonUtils.write(json, body))).build();
+    java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<InputStream>> pending =
+        streamClient.sendAsync(request, java.net.http.HttpResponse.BodyHandlers.ofInputStream());
+    long deadline = System.nanoTime() + Duration.ofMinutes(5).toNanos();
+    Thread worker = Thread.currentThread();
+    Thread watcher = Thread.ofVirtual().name("responses-cancel").start(() -> {
+      try {
+        while (!finished.get()) {
+          if (cancelled.getAsBoolean() || worker.isInterrupted() || System.nanoTime() >= deadline) {
+            pending.cancel(true);
+            InputStream stream = active.get();
+            if (stream != null) stream.close();
+            return;
+          }
+          Thread.sleep(50);
+        }
+      } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+      catch (IOException ignored) { /* 닫힌 연결은 호출 스레드에서 처리한다. */ }
+    });
+    try (Log.Timing timing = Log.timing("http" + route + ".stream")) {
+      java.net.http.HttpResponse<InputStream> response = pending.get();
+      try (InputStream stream = response.body()) {
+        active.set(stream);
+        if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
+        log.info("ai_http req={} route={} status={} retries=0 mode=stream", Log.requestNumber(), route, response.statusCode());
+        if (response.statusCode() < 200 || response.statusCode() >= 300)
+          throw new ApiException(response.statusCode() == 429 ? 429 : 502, "OpenAI 스트리밍 요청 실패 (HTTP " + response.statusCode() + ").");
+        Map<String, Object> result = readEvents(stream, onText, cancelled);
+        timing.success();
+        return result;
+      }
+    } catch (InterruptedException failure) {
+      Thread.currentThread().interrupt();
+      throw new java.util.concurrent.CancellationException();
+    } catch (IOException | java.util.concurrent.ExecutionException failure) {
+      if (cancelled.getAsBoolean() || worker.isInterrupted()) throw new java.util.concurrent.CancellationException();
+      throw new ApiException(502, "OpenAI 스트리밍 연결이 완료되지 않았습니다.");
+    } finally {
+      finished.set(true);
+      pending.cancel(true);
+      watcher.interrupt();
+    }
+  }
+
+  // SSE data 행을 이벤트 단위로 합쳐 UTF-8 분할·여러 줄·usage 전용 완료를 처리한다.
+  Map<String, Object> readEvents(InputStream stream, java.util.function.Consumer<String> onText,
+      java.util.function.BooleanSupplier cancelled) throws IOException {
+    java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8));
+    StringBuilder data = new StringBuilder();
+    Map<String, Object> completed = null;
+    String line;
+    while ((line = reader.readLine()) != null) {
+      if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+      if (line.isEmpty()) {
+        if (data.isEmpty()) continue;
+        Map<String, Object> event = JsonUtils.map(json.readerFor(Object.class)
+            .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION).readValue(data.toString()));
+        data.setLength(0);
+        String type = JsonUtils.text(event.get("type"));
+        if ("response.output_text.delta".equals(type)) onText.accept(JsonUtils.text(event.get("delta")));
+        else if ("response.completed".equals(type)) {
+          completed = JsonUtils.map(event.get("response"));
+          break;
+        } else if (java.util.Set.of("error", "response.failed", "response.incomplete").contains(type))
+          throw ApiException.invalid("모델 스트리밍 응답이 완료되지 않았습니다.");
+      } else if (line.startsWith("data:")) {
+        if (!data.isEmpty()) data.append('\n');
+        data.append(line.substring(5).stripLeading());
+      }
+    }
+    if (completed == null || !"completed".equals(completed.get("status")))
+      throw ApiException.invalid("모델 스트리밍 완료 응답이 없습니다.");
+    return completed;
+  }
+
   public String baseUrl() {
     return base;
   }
@@ -113,7 +198,7 @@ public final class AiTransport {
     if (key.isBlank()) {
       throw new ApiException(503, "OPENAI_API_KEY를 설정해 주세요.");
     }
-    try (Timing timing = new Timing("http" + request.getURI().getPath())) {
+    try (Log.Timing timing = Log.timing("http" + request.getURI().getPath())) {
       for (int attempt = 0; ; attempt++) {
         checkInterrupted();
         BufferedResponse response;
@@ -166,13 +251,12 @@ public final class AiTransport {
       // JSON이 아닌 오류 응답은 본문 대신 상태 코드와 요청 ID로 추적한다.
     }
     log.warn(
-        "http_error requestId={} route={} status={} attempt={}"
-            + " providerRequestId={} errorCode={} errorType={} errorMessage={}",
-        MDC.get("requestId"),
+        "http_error req={} route={} status={} attempt={}"
+            + " errorCode={} errorType={} errorMessage={}",
+        Log.requestNumber(),
         request.getURI().getPath(),
         response.status.value(),
         attempt,
-        logValue(response.headers.getFirst("x-request-id")),
         logValue(JsonUtils.text(JsonUtils.path(error, "code"), "unavailable")),
         logValue(JsonUtils.text(JsonUtils.path(error, "type"), "unavailable")),
         logValue(JsonUtils.text(JsonUtils.path(error, "message"), "unavailable")));
@@ -231,8 +315,8 @@ public final class AiTransport {
     long wait =
         specified > 0 ? specified : (1000L << attempt) + ThreadLocalRandom.current().nextLong(251);
     log.info(
-        "http_retry requestId={} route={} attempt={} waitMs={}",
-        MDC.get("requestId"),
+        "http_retry req={} route={} attempt={} waitMs={}",
+        Log.requestNumber(),
         route,
         attempt + 1,
         wait);

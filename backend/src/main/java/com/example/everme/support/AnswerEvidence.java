@@ -52,7 +52,7 @@ public final class AnswerEvidence {
     }
     boolean valid =
         switch (stage) {
-          case "CHAT_CONTEXT" -> types.equals(Set.of("CHAT_CONTEXT"));
+          case "CHAT_CONTEXT" -> types.equals(Set.of("CHAT_CONTEXT")) || (types.isEmpty() && notesOnly(answer));
           case "SUMMARY" ->
               types.contains("SUMMARY") && Set.of("CHAT_CONTEXT", "SUMMARY").containsAll(types);
           case "VIEWER_RAG" ->
@@ -101,5 +101,13 @@ public final class AnswerEvidence {
       routes.add(route);
     }
     return result;
+  }
+
+  // 인사·되묻기만 있는 응답은 검색 없이도 허용하되 사실·추론에는 적용하지 않는다.
+  public static boolean notesOnly(Map<String, Object> answer) {
+    List<Object> claims = JsonUtils.list(answer.get("claims"));
+    if (claims.isEmpty()) return false;
+    for (Object claim : claims) if (!"NOTE".equals(JsonUtils.path(claim, "type"))) return false;
+    return true;
   }
 }

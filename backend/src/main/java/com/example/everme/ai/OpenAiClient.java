@@ -22,7 +22,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 
 import com.example.everme.common.JsonUtils;
-import com.example.everme.common.LogFormatter;
+import com.example.everme.common.Log;
 import com.example.everme.exception.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -38,7 +38,7 @@ public class OpenAiClient implements Ai {
   private final ChatClient chatClient;
   private final ChatClient cloneChatClient;
   private final EmbeddingModel embeddingModel;
-  private final LogFormatter formatter;
+  private final Log formatter;
 
   // 생성자
   // Spring이 쓰는 유일한 생성자. 단계별 reasoning effort도 여기서 받아 configureEfforts로 검증한다.
@@ -57,7 +57,7 @@ public class OpenAiClient implements Ai {
       @Qualifier("chatModel") ChatModel model,
       @Qualifier("responsesChatModel") ChatModel responseModel,
       @Qualifier("embeddingModel") EmbeddingModel embeddingModel,
-      LogFormatter formatter) {
+      Log formatter) {
     configureEfforts(generationEffort, analysisEffort, summaryEffort, answerEffort);
     this.json = json;
     this.key = key;
@@ -109,8 +109,10 @@ public class OpenAiClient implements Ai {
         }
         if ("output_text".equals(JsonUtils.text(JsonUtils.path(content, "type")))) {
           try {
-            return JsonUtils.map(
-                json.readValue(JsonUtils.text(JsonUtils.path(content, "text")), Object.class));
+            Object parsed = json.readerFor(Object.class).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                .readValue(JsonUtils.text(JsonUtils.path(content, "text")));
+            if (!(parsed instanceof Map<?, ?>)) throw ApiException.invalid("모델 JSON 결과가 객체가 아닙니다.");
+            return JsonUtils.map(parsed);
           } catch (Exception e) {
             throw ApiException.invalid("모델 JSON 응답이 올바르지 않습니다.");
           }
@@ -126,7 +128,7 @@ public class OpenAiClient implements Ai {
       String stage, String instructions, Map<String, Object> input, Map<String, Object> schema) {
     transport.begin();
     long start = System.nanoTime();
-    try (LogFormatter.LlmTiming timing = formatter.llmTiming(stage, models.get(stage), "structured")) {
+    try (Log.LlmTiming timing = formatter.llmTiming(stage, models.get(stage), "structured")) {
       Map<String, Object> dynamic = JsonUtils.copy(input);
       String fixed = instructions;
       if (dynamic.containsKey("catalog")) {
@@ -205,7 +207,7 @@ public class OpenAiClient implements Ai {
       Map<String, Object> schema, Consumer<String> onChunk) {
     transport.begin();
     long start = System.nanoTime();
-    try (LogFormatter.LlmTiming timing = formatter.llmTiming(stage, models.get(stage), "stream")) {
+    try (Log.LlmTiming timing = formatter.llmTiming(stage, models.get(stage), "stream")) {
       String variable = JsonUtils.write(json, input);
       String effort = efforts.getOrDefault(stage, "");
       ResponseFormat format = ResponseFormat.builder()
@@ -213,24 +215,30 @@ public class OpenAiClient implements Ai {
           .jsonSchema(ResponseFormat.JsonSchema.builder().name("everme").strict(true)
               .schema(JsonUtils.write(json, schema)).build())
           .build();
-      OpenAiChatOptions options = OpenAiChatOptions.builder().model(models.get(stage)).store(false)
+      OpenAiChatOptions options = OpenAiChatOptions.builder().model(models.get(stage)).store(false).streamUsage(true)
           .responseFormat(format).reasoningEffort(effort.isBlank() ? null : effort).build();
       StringBuilder raw = new StringBuilder();
       final ChatResponse[] last = {null};
       final Usage[] observedUsage = {null};
+      final String[] observedFinish = {null};
+      Consumer<String> contextualChunk = com.example.everme.common.Log.wrapConsumer(onChunk);
       timing.mark("prepared");
       timing.input(instructions, variable, schema, List.of(), effort);
       chatClient.prompt().system(instructions).user(variable).options(options)
           .stream().chatResponse().doOnNext(chunk -> {
             last[0] = chunk;
-            if (chunk.getMetadata() != null && chunk.getMetadata().getUsage() != null) {
+            if (chunk.getResult() != null && chunk.getResult().getMetadata().getFinishReason() != null)
+              observedFinish[0] = chunk.getResult().getMetadata().getFinishReason();
+            if (chunk.getMetadata() != null && chunk.getMetadata().getUsage() != null
+                && chunk.getMetadata().getUsage().getPromptTokens() != null
+                && chunk.getMetadata().getUsage().getPromptTokens() > 0) {
               observedUsage[0] = chunk.getMetadata().getUsage();
             }
             if (chunk.getResult() != null && chunk.getResult().getOutput().getText() != null) {
               String text = chunk.getResult().getOutput().getText();
               if (!text.isEmpty()) timing.firstChunk();
               raw.append(text);
-              onChunk.accept(text);
+              contextualChunk.accept(text);
             }
           }).blockLast();
       timing.mark("complete");
@@ -240,9 +248,7 @@ public class OpenAiClient implements Ai {
           .readValue(raw.toString());
       if (!JsonUtils.isMap(parsed)) throw ApiException.invalid("모델 JSON 결과가 없습니다.");
       if (last[0] == null) throw ApiException.invalid("모델 응답이 없습니다.");
-      String finishReason = last[0].getResult() == null ? null
-          : last[0].getResult().getMetadata().getFinishReason();
-      if (finishReason != null && !"STOP".equalsIgnoreCase(finishReason)) {
+      if (!"STOP".equalsIgnoreCase(observedFinish[0])) {
         throw ApiException.invalid("모델 응답이 완료되지 않았습니다.");
       }
       timing.mark("parsed");
@@ -272,7 +278,7 @@ public class OpenAiClient implements Ai {
       Map<String, Object> schema,
       List<Map<String, Object>> tools) {
     transport.begin();
-    try (LogFormatter.LlmTiming timing = formatter.llmTiming("answer", models.get("answer"), "tools")) {
+    try (Log.LlmTiming timing = formatter.llmTiming("answer", models.get("answer"), "tools")) {
       ResponsesOptions options =
           new ResponsesOptions(
               models.get("answer"), efforts.getOrDefault("answer", ""), input, schema, tools);
@@ -304,6 +310,43 @@ public class OpenAiClient implements Ai {
     }
   }
 
+  @Override
+  public Map<String, Object> streamRespond(String instructions, List<Object> input,
+      Map<String, Object> schema, List<Map<String, Object>> tools, Consumer<String> onChunk,
+      java.util.function.BooleanSupplier cancelled) {
+    transport.begin();
+    try (Log.LlmTiming timing = formatter.llmTiming("answer", models.get("answer"), "tools_stream")) {
+      Map<String, Object> body = JsonUtils.object();
+      body.put("model", models.get("answer"));
+      body.put("store", false);
+      body.put("stream", true);
+      String effort = efforts.getOrDefault("answer", "");
+      if (!effort.isBlank()) body.put("reasoning", Map.of("effort", effort));
+      body.put("instructions", instructions);
+      body.put("input", input);
+      body.put("tools", tools);
+      body.put("parallel_tool_calls", false);
+      body.put("text", Map.of("format", Map.of("type", "json_schema", "name", "everme", "strict", true, "schema", schema)));
+      timing.input(instructions, JsonUtils.write(json, input), schema, tools, effort);
+      Map<String, Object> result = transport.stream("/responses", body, text -> {
+        if (!text.isEmpty()) timing.firstChunk();
+        onChunk.accept(text);
+      }, cancelled);
+      timing.mark("complete");
+      Map<String, Object> usage = JsonUtils.map(result.get("usage"));
+      timing.usage(usage.isEmpty() ? null : new org.springframework.ai.chat.metadata.DefaultUsage(
+          JsonUtils.integer(usage.get("input_tokens")), JsonUtils.integer(usage.get("output_tokens")), null, usage));
+      timing.success();
+      return result;
+    } catch (java.util.concurrent.CancellationException failure) {
+      throw failure;
+    } catch (ApiException failure) {
+      throw failure;
+    } catch (Exception failure) {
+      throw providerFailure(failure);
+    } finally { transport.end(); }
+  }
+
   // 텍스트 임베딩을 생성하는 메소드
   @Override
   public List<float[]> embed(List<String> texts) {
@@ -311,7 +354,7 @@ public class OpenAiClient implements Ai {
       return List.of();
     }
     transport.begin();
-    try (LogFormatter.LlmTiming timing = formatter.llmTiming("embedding", embedding, "embedding")) {
+    try (Log.LlmTiming timing = formatter.llmTiming("embedding", embedding, "embedding")) {
       List<float[]> vectors = embeddingModel.embed(texts);
       timing.mark("complete");
       if (vectors.size() != texts.size()) {

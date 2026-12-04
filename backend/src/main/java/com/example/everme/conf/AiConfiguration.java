@@ -16,7 +16,7 @@ import org.springframework.retry.support.RetryTemplate;
 import com.example.everme.ai.AiTransport;
 import com.example.everme.ai.OpenAiClient;
 import com.example.everme.ai.ResponsesChatModel;
-import com.example.everme.common.LogFormatter;
+import com.example.everme.common.Log;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 // AI 통신과 생성·분석·답변 단계별 모델을 구성한다.
@@ -31,7 +31,7 @@ public class AiConfiguration {
       @Qualifier("chatModel") OpenAiChatModel chatModel,
       @Qualifier("responsesChatModel") ResponsesChatModel responsesChatModel,
       @Qualifier("embeddingModel") OpenAiEmbeddingModel embeddingModel,
-      LogFormatter logFormatter) {
+      Log logFormatter) {
     return new OpenAiClient(
         json,
         environment.getRequiredProperty("spring.ai.openai.api-key"),

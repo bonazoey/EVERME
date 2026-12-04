@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.everme.dao.ConversationSearchDao">
+  <sql id="fingerprint">md5(concat_ws('|',m.id::text,m.user_text,m.assistant_text,m.access_level::text,COALESCE(m.metadata->>'deleted_at',''),COALESCE(m.metadata->>'synthetic','false')))</sql>
+  <!-- insert -->
+  <insert id="insertDocument">
+    INSERT INTO conversation_search_documents(session_id,segment_no,content,embedding,sources,access_level,status,source_fingerprint,index_version)
+    VALUES(#{document.sessionId},#{document.segmentNo},#{document.content},CAST(#{document.embedding} AS vector),CAST(#{document.sources} AS jsonb),#{document.accessLevel},#{document.status},#{document.sourceFingerprint},#{document.indexVersion})
+    ON CONFLICT(session_id,segment_no) DO UPDATE SET content=EXCLUDED.content,embedding=EXCLUDED.embedding,
+      sources=EXCLUDED.sources,access_level=EXCLUDED.access_level,status=EXCLUDED.status,
+      source_fingerprint=EXCLUDED.source_fingerprint,index_version=EXCLUDED.index_version,updated_at=now()
+  </insert>
+  <!-- update -->
+  <update id="updateState">UPDATE sessions SET knowledge_state=CAST(#{state} AS jsonb) WHERE session_id=#{sessionId}</update>
+  <update id="updateRawEmbedding">
+    WITH changed AS (
+      UPDATE session_messages m SET content=#{content},embedding=CAST(#{embedding} AS vector),
+        metadata=m.metadata || jsonb_build_object('knowledge_raw_version',1)
+      WHERE m.id=#{id} AND <include refid="fingerprint"/> = #{fingerprint}
+      RETURNING m.*
+    )
+    UPDATE vector_store v SET content=c.content,embedding=c.embedding,
+      metadata=v.metadata || c.metadata || jsonb_build_object('record_type','conversation_archive')
+    FROM changed c WHERE v.source_session_record_id=c.id
+  </update>
+  <!-- delete (논리 삭제 / 물리 삭제) -->
+  <update id="updateDocumentsStale">UPDATE conversation_search_documents SET status='STALE',updated_at=now() WHERE session_id=#{sessionId}</update>
+  <!-- select -->
+  <select id="selectReady" resultType="boolean">SELECT to_regclass('conversation_search_documents') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='sessions' AND column_name='knowledge_state')</select>
+  <select id="selectSessionForUpdate" resultType="map">SELECT session_id,owner_email,viewer_email,conversation_type::text,is_active,knowledge_state::text FROM sessions WHERE session_id=#{sessionId} FOR UPDATE</select>
+  <select id="selectSession" resultType="map">SELECT session_id,owner_email,viewer_email,conversation_type::text,is_active,knowledge_state::text FROM sessions WHERE session_id=#{sessionId}</select>
+  <select id="selectLatestDocument" resultType="map">SELECT *,sources::text AS source_json FROM conversation_search_documents WHERE session_id=#{sessionId} AND status='READY' ORDER BY segment_no DESC LIMIT 1</select>
+  <!-- selectAll -->
+  <select id="selectAllPendingSessions" resultType="long"><![CDATA[
+    SELECT session_id FROM sessions WHERE is_active AND
+      (COALESCE((knowledge_state->>'dirty')::boolean,false) OR COALESCE((knowledge_state->>'version')::int,0)<>#{version})
+      AND COALESCE((knowledge_state->>'retryAt')::timestamptz,'epoch'::timestamptz) <= now()
+      AND COALESCE((knowledge_state->>'leaseUntil')::timestamptz,'epoch'::timestamptz) <= now()
+      AND EXISTS(SELECT 1 FROM session_messages m WHERE m.session_id=sessions.session_id AND m.metadata->>'deleted_at' IS NULL AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false)
+    ORDER BY session_id LIMIT #{limit}
+  ]]></select>
+  <select id="selectAllIndexPairs" resultType="map">
+    SELECT m.id,m.session_id,m.pair_no,m.sequence_no,m.user_text,m.assistant_text,m.access_level,
+      m.metadata->>'knowledge_raw_version' AS raw_version,<include refid="fingerprint"/> AS fingerprint
+    FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
+    WHERE m.session_id=#{sessionId} AND s.is_active AND m.metadata->>'deleted_at' IS NULL
+      AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false ORDER BY m.pair_no
+  </select>
+  <select id="selectAllSearchResults" resultType="map">
+    WITH scope AS MATERIALIZED (
+      SELECT m.* FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
+      WHERE s.owner_email=#{ownerEmail} AND s.is_active AND m.metadata->>'deleted_at' IS NULL
+        AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
+        <choose><when test="viewerEmail != null">AND s.conversation_type='viewer' AND s.viewer_email=#{viewerEmail} AND s.session_id=#{sessionId}</when><otherwise>AND s.conversation_type='owner'</otherwise></choose>
+      ORDER BY m.sequence_no DESC <if test="recent">LIMIT 100</if>
+    ), candidates AS MATERIALIZED (
+      SELECT * FROM scope WHERE access_level &lt;= #{maxAccessLevel}
+    ), results AS (
+      SELECT m.id::text AS id,m.id AS message_id,m.session_id,m.content,m.user_text,m.assistant_text,
+        'RAW' AS kind,'[]'::text AS sources,
+        CASE WHEN m.embedding IS NULL THEN 0 ELSE 1-(m.embedding &lt;=&gt; CAST(#{queryVector} AS vector)) END AS similarity,
+        0 <foreach collection="keywords" item="keyword">+ CASE WHEN m.content ILIKE '%' || #{keyword} || '%' ESCAPE '\' THEN 1 ELSE 0 END</foreach> AS matched
+      FROM candidates m
+      UNION ALL
+      SELECT 'knowledge:'||d.id,d.id,d.session_id,d.content,NULL,NULL,'CONTEXTUAL',d.sources::text,
+        1-(d.embedding &lt;=&gt; CAST(#{queryVector} AS vector)),
+        0 <foreach collection="keywords" item="keyword">+ CASE WHEN d.content ILIKE '%' || #{keyword} || '%' ESCAPE '\' THEN 1 ELSE 0 END</foreach>
+      FROM conversation_search_documents d JOIN sessions s ON s.session_id=d.session_id
+      WHERE s.owner_email=#{ownerEmail} AND s.is_active AND d.status='READY' AND d.access_level &lt;= #{maxAccessLevel}
+        <choose><when test="viewerEmail != null">AND s.conversation_type='viewer' AND s.viewer_email=#{viewerEmail} AND s.session_id=#{sessionId}</when><otherwise>AND s.conversation_type='owner'</otherwise></choose>
+        AND EXISTS(SELECT 1 FROM jsonb_array_elements(d.sources) e JOIN candidates c ON c.id=(e->>'message_id')::bigint WHERE e->>'role'='USER_ASSERTION')
+        AND NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements(d.sources) e LEFT JOIN session_messages m ON m.id=(e->>'message_id')::bigint
+          WHERE m.id IS NULL OR m.session_id&lt;&gt;d.session_id OR m.access_level>#{maxAccessLevel}
+            OR m.metadata->>'deleted_at' IS NOT NULL OR COALESCE((m.metadata->>'synthetic')::boolean,false)
+            OR e->>'fingerprint' IS DISTINCT FROM <include refid="fingerprint"/>
+        )
+    )
+    SELECT * FROM results WHERE similarity>=0.35 OR matched>0 ORDER BY matched DESC,similarity DESC,id LIMIT 9 OFFSET #{offset}
+  </select>
+  <select id="selectAllWindow" resultType="map">
+    WITH anchor AS (
+      SELECT m.session_id,m.pair_no FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
+      WHERE m.id=#{id} AND s.owner_email=#{ownerEmail} AND s.is_active
+        AND m.metadata->>'deleted_at' IS NULL AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
+        <choose><when test="viewerEmail != null">AND s.conversation_type='viewer' AND s.viewer_email=#{viewerEmail}</when><otherwise>AND s.conversation_type='owner'</otherwise></choose>
+    )
+    SELECT m.id,m.session_id,m.pair_no,m.user_text,m.assistant_text,m.access_level,
+      (m.metadata->>'deleted_at' IS NOT NULL OR COALESCE((m.metadata->>'synthetic')::boolean,false)) AS excluded
+    FROM session_messages m JOIN anchor a ON m.session_id=a.session_id
+    WHERE m.pair_no BETWEEN a.pair_no-#{beforePairs} AND a.pair_no+#{afterPairs} ORDER BY m.pair_no
+  </select>
+</mapper>
