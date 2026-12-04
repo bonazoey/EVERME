@@ -118,7 +118,7 @@ public class OwnerConversationService {
 
   private Map<String, Object> rewriteMessage(String email, Long sessionId, Long messageId,
       String requestedContent, boolean regenerate) {
-    records.requireMember(email);
+    Map<String, Object> member = records.requireMember(email);
     Map<String, Object> session = records.requireOwnerSession(email, sessionId);
     Map<String, Object> message = messageDao.selectOwnerMessage(email, sessionId, messageId);
     if (message == null) throw new ApiException(404, "메시지를 찾을 수 없습니다.");
@@ -127,6 +127,7 @@ public class OwnerConversationService {
     String content = regenerate ? JsonUtils.text(message.get("user_text")) : requestedContent;
     Validation.text(content, 8000, "메시지");
     Map<String, Object> input = new LinkedHashMap<>(contexts.prepareBefore(sessionId, messageId));
+    input.put("memberInformation", JsonUtils.parseMap(json, member.get("information")));
     input.put("content", content);
     input.put("topic", JsonUtils.text(session.get("topic")));
     input.put("suggestedQuestions", List.of());
@@ -267,7 +268,7 @@ public class OwnerConversationService {
     try (Timing timing = new Timing("dialogue.message")) {
       Instant receivedAt = Instant.now();
       Validation.text(content, 8000, "메시지");
-      records.requireMember(user);
+      Map<String, Object> member = records.requireMember(user);
       Map<String, Object> target = existing == null ? null : records.requireOwnerSession(user, existing);
       String topic = target != null
           ? target.get("topic").toString()
@@ -278,6 +279,7 @@ public class OwnerConversationService {
       List<Map<String, Object>> original = existing == null ? List.<Map<String, Object>>of()
           : messageDao.selectAllSessionMessages(existing);
       Map<String, Object> input = new LinkedHashMap<>();
+      input.put("memberInformation", JsonUtils.parseMap(json, member.get("information")));
       input.put("topic", topic);
       input.put("content", content);
       input.put("suggestedQuestions", suggestedQuestions);

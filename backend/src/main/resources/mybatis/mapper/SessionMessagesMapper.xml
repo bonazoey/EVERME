@@ -68,6 +68,31 @@
   ]]></select>
 
 
+  <!-- 검색 원문과 인접한 실제 대화쌍을 사용자·AI 역할과 시각을 유지해 읽는다. -->
+  <select id="selectAllOwnerSearchContexts" resultType="map">
+    WITH valid AS (
+      SELECT m.* FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
+      WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active=true
+        AND m.metadata->>'deleted_at' IS NULL
+        AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
+        <if test="excludedSessionId != null">AND m.session_id != #{excludedSessionId}</if>
+    )
+    SELECT a.id AS anchor_id, n.id, n.session_id, n.user_text, n.assistant_text,
+           n.user_received_at, n.assistant_received_at
+    FROM valid a
+    CROSS JOIN LATERAL (
+      (SELECT m.* FROM valid m WHERE m.session_id=a.session_id AND m.pair_no &lt; a.pair_no
+       ORDER BY m.pair_no DESC LIMIT 1)
+      UNION ALL
+      SELECT a.*
+      UNION ALL
+      (SELECT m.* FROM valid m WHERE m.session_id=a.session_id AND m.pair_no &gt; a.pair_no
+       ORDER BY m.pair_no LIMIT 1)
+    ) n
+    WHERE a.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    ORDER BY a.id, n.pair_no
+  </select>
+
   <update id="updateMessageEmbedding"><![CDATA[
     UPDATE session_messages SET embedding=CAST(#{embedding} AS vector)
     WHERE id=#{id} AND embedding IS NULL AND metadata->>'deleted_at' IS NULL

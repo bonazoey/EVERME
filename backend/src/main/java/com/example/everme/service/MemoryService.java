@@ -2,6 +2,9 @@ package com.example.everme.service;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import com.example.everme.common.JsonUtils;
 
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -23,6 +26,8 @@ import com.example.everme.support.MessageWriter;
 public class MemoryService {
   // 메타데이터 access_level(1~4)은 추출 단계에서 AI가 매긴 자료 등급이다. 등급이 없는 자료는 L4 이용자에게만 보인다.
   private static final String ACCESS_LEVEL_KEY = "access_level";
+  private static final int OWNER_SEARCH_CANDIDATES = 20;
+  private static final int OWNER_RELATED_LIMIT = 15;
   private final PgVectorStore context;
   private final PgVectorStore memory;
   private final SessionDao sessionDao;
@@ -46,6 +51,11 @@ public class MemoryService {
 
   // 정보이용자 접근 등급 이하로 분류된 소유자 최신 100쌍 원문만 벡터 검색한다.
   public List<Document> context(String owner, Long session, String question, int maxAccessLevel) {
+    return context(owner, session, question, maxAccessLevel, 8, null);
+  }
+
+  private List<Document> context(String owner, Long session, String question, int maxAccessLevel,
+      int topK, Long excludedSession) {
     // 보관 원문은 이력에 남기되 최근 100쌍만 벡터 검색 대상으로 제한한다.
     List<Object> candidates =
         messageDao.selectAllRecentOwnerMessages(owner).stream()
@@ -55,11 +65,13 @@ public class MemoryService {
     FilterExpressionBuilder builder = new FilterExpressionBuilder();
     var filter = builder.and(scope(owner, owner, "owner"), builder.in("message_id", candidates));
     if (session != null) filter = builder.and(filter, builder.eq("session_id", session.toString()));
+    if (excludedSession != null)
+      filter = builder.and(filter, builder.ne("session_id", excludedSession.toString()));
     filter = withAccessLevel(filter, maxAccessLevel);
     return context.similaritySearch(
         SearchRequest.builder()
             .query(question)
-            .topK(8)
+            .topK(topK)
             .similarityThreshold(0.35)
             .filterExpression(filter.build())
             .build());
@@ -102,22 +114,45 @@ public class MemoryService {
 
   // 삭제되지 않은 본인 대화의 사용자 발언만 답변의 참고 자료로 제공한다.
   public List<String> ownerRelated(String owner, Long currentSession, String question) {
-    List<Document> found = new java.util.ArrayList<>(context(owner, null, question));
+    List<Document> found = new java.util.ArrayList<>(context(owner, null, question,
+        ConversationAccessService.OWNER_LEVEL, OWNER_SEARCH_CANDIDATES, currentSession));
     List<Object> archivedIds = memoryDao.selectActiveArchivedMessageIds(owner).stream()
         .map(id -> (Object) id).toList();
     if (!archivedIds.isEmpty()) {
       FilterExpressionBuilder builder = new FilterExpressionBuilder();
-      found.addAll(memory.similaritySearch(SearchRequest.builder().query(question).topK(8)
+      var filter = builder.and(scope(owner, owner, "owner"), builder.in("message_id", archivedIds));
+      if (currentSession != null)
+        filter = builder.and(filter, builder.ne("session_id", currentSession.toString()));
+      found.addAll(memory.similaritySearch(SearchRequest.builder().query(question).topK(OWNER_SEARCH_CANDIDATES)
           .similarityThreshold(0.35)
-          .filterExpression(builder.and(scope(owner, owner, "owner"),
-              builder.in("message_id", archivedIds)).build()).build()));
+          .filterExpression(filter.build()).build()));
     }
-    return found.stream()
+    Map<String, Document> selected = new LinkedHashMap<>();
+    found.stream()
         .filter(doc -> currentSession == null || !currentSession.toString().equals(
             String.valueOf(doc.getMetadata().get("session_id"))))
-        .map(doc -> doc.getMetadata().get("user_text"))
-        .filter(String.class::isInstance).map(String.class::cast)
-        .filter(text -> !text.isBlank()).distinct().limit(8).toList();
+        // 두 저장소의 유사도 점수를 합쳐 정렬하고, 중복 발언은 높은 점수를 우선한다.
+        .sorted(Comparator.comparing(Document::getScore,
+            Comparator.nullsLast(Comparator.reverseOrder())))
+        .filter(doc -> !JsonUtils.text(doc.getMetadata().get("user_text")).isBlank())
+        .forEach(doc -> selected.putIfAbsent(JsonUtils.text(doc.getMetadata().get("user_text")), doc));
+    List<Document> anchors = selected.values().stream().limit(OWNER_RELATED_LIMIT).toList();
+    List<Long> ids = anchors.stream().map(doc -> JsonUtils.text(doc.getMetadata().get("message_id")))
+        .filter(id -> id.matches("[0-9]{1,18}")).map(Long::valueOf).distinct().toList();
+    Map<String, List<String>> blocks = new LinkedHashMap<>();
+    if (!ids.isEmpty()) {
+      for (Map<String, Object> row : messageDao.selectAllOwnerSearchContexts(owner, ids, currentSession)) {
+        String anchorId = row.get("anchor_id").toString();
+        String turn = "[sessionId=" + row.get("session_id") + ", messageId=" + row.get("id") + "]\n"
+            + "USER (" + JsonUtils.text(row.get("user_received_at")) + "): " + JsonUtils.text(row.get("user_text"))
+            + "\nASSISTANT (" + JsonUtils.text(row.get("assistant_received_at")) + "): " + JsonUtils.text(row.get("assistant_text"));
+        blocks.computeIfAbsent(anchorId, key -> new java.util.ArrayList<>()).add(turn);
+      }
+    }
+    return anchors.stream().map(doc -> {
+      List<String> turns = blocks.get(JsonUtils.text(doc.getMetadata().get("message_id")));
+      return turns == null ? JsonUtils.text(doc.getMetadata().get("user_text")) : String.join("\n\n", turns);
+    }).toList();
   }
 
   // L4 미만이면 access_level이 허용 등급 이하인 자료만 남긴다. 등급이 없는 자료는 조건을 만족하지 않아 제외된다.
