@@ -121,7 +121,8 @@ function sourceNumbers(response, ids) {
 function AnswerBadges({ response }) {
   const uncertainty = uncertaintyLevels[response.uncertainty?.level];
   return (
-    <p className="flex flex-wrap gap-2">
+    // 아래 pb-4는 말풍선 간격(space-y-4, 16px)에 더해 배지와 본문 사이를 32px로 띄운다.
+    <p className="flex flex-wrap gap-2 pb-4">
       {response.stage === "INSUFFICIENT" && <Badge tone="amber">근거 부족</Badge>}
       {uncertainty ? (
         response.stage !== "INSUFFICIENT" && (
@@ -139,16 +140,20 @@ function AnswerBadges({ response }) {
 // 답변 본문: 문장마다 사실·추론·안내를 구분하고 근거 출처 번호를 붙인다. 문장 정보가 없는 예전 답변은 원문만 표시한다.
 // 검증 전 초안을 타자 치듯 조금씩 보여 준다. 모델은 문장을 1초 안에 다 쓰고 근거 확인에 몇 초가 더 걸려,
 // 받은 대로 그리면 한꺼번에 나타나 보인다. 남은 글자가 많을수록 빠르게, 끝으로 갈수록 초당 약 30자로 그린다.
+// 움직임 줄이기를 켠 사용자에게는 타자 효과 없이 받은 초안을 그대로 보여 준다.
 function DraftText({ text }) {
   const [shown, setShown] = useState(0);
+  const [reduceMotion] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
   useEffect(() => {
-    if (shown >= text.length) return;
+    if (reduceMotion || shown >= text.length) return;
     const timer = setTimeout(() => {
       setShown((count) => Math.min(text.length, count + Math.max(1, Math.ceil((text.length - count) / 40))));
     }, 30);
     return () => clearTimeout(timer);
-  }, [shown, text.length]);
-  return <p className="whitespace-pre-wrap text-ink">{text.slice(0, shown)}</p>;
+  }, [reduceMotion, shown, text.length]);
+  return <p className="whitespace-pre-wrap text-muted">{reduceMotion ? text : text.slice(0, shown)}</p>;
 }
 
 // onShowSource(문장 순번)이 있으면 출처 번호를 누를 때 응답 근거 패널의 그 문장 카드로 이동한다.
@@ -380,10 +385,13 @@ export default function ChatContent({
   const [evidenceTurn, setEvidenceTurn] = useState(null);
   // 답변의 출처 번호로 패널을 열 때 이동할 문장 순번. 같은 번호를 다시 눌러도 이동하도록 누른 시각을 함께 둔다.
   const [evidenceTarget, setEvidenceTarget] = useState(null);
+  // 권한이 없어진 것을 확인한 시각. 있으면 오류가 아니라 보호 조치로 안내한다.
+  const [revokedAt, setRevokedAt] = useState(null);
   // 대화 중 권한이 철회·만료되면(403) 대화 내용과 입력창을 숨기고 이용 가능 클론으로 안내한다.
   function blockIfRevoked(error) {
     if (error?.response?.status !== 403) return;
     setEvidenceTurn(null);
+    setRevokedAt(new Date());
     setCloneError("이 클론을 이용할 권한이 없어졌어요. 초대한 분이 권한을 거두었을 수 있어요.");
   }
   const empty = viewer
@@ -563,18 +571,27 @@ export default function ChatContent({
       return voice ? { text: data.answer, conversationId: sessionId, messageId: data.messageId } : data;
     } catch (error) {
       blockIfRevoked(error);
-      updateViewerTurn(requestId, {
-        pending: false,
-        status: null,
-        draft: null,
-        error: error.response || error.request
-          ? viewerErrorMessage(error)
-          : error.message,
-      });
+      const message = error.response || error.request
+        ? viewerErrorMessage(error)
+        : error.message;
+      // 검증 전 초안이 보였다면 지운 이유를 함께 알린다(확인되지 않은 내용은 남기지 않는다).
+      setViewerTurns((previous) =>
+        previous.map((turn) =>
+          turn.key === requestId
+            ? { ...turn, pending: false, status: null, draftDiscarded: Boolean(turn.draft), draft: null, error: message }
+            : turn,
+        ),
+      );
       return null;
     } finally {
       if (viewerStreamRef.current === active) viewerStreamRef.current = null;
     }
+  }
+  // 실패한 마지막 질문을 같은 문장으로 다시 보낸다. 실패한 턴은 지우고 새 턴으로 다시 시작한다.
+  function retryViewer(turn) {
+    if (viewerStreamRef.current || !turn.user) return;
+    setViewerTurns((previous) => previous.filter((item) => item.key !== turn.key));
+    void sendViewer(turn.user);
   }
   // 진행 중인 대변인 질문을 멈춘다(중지 버튼·음성 끼어들기). 서버가 저장을 시작하기 전이면 질문·답변이 저장되지 않는다.
   function stopViewerResponse() {
@@ -912,6 +929,30 @@ export default function ChatContent({
                   ) : null}
                 </div> : null /* 대변인 화면에는 추천 질문을 두지 않는다. 기록을 끌어내는 질문은 소유자 대화용이다. */}
             </div>
+          ) : viewerBlocked && revokedAt ? (
+            // 권한이 바뀌어 가린 경우: 실패가 아니라 기록 주인의 공개 범위를 지키는 조치로 안내한다.
+            <section
+              role="status"
+              aria-labelledby="viewer-revoked-title"
+              className="mx-auto w-full max-w-160 py-10 text-center"
+            >
+              <h2 id="viewer-revoked-title" className="mb-3">
+                이 대화는 더 이상 볼 수 없어요
+              </h2>
+              <p className="mb-2 text-ink">
+                공유 권한이 바뀌어 이 대화와 이전 답변을 함께 가렸어요. 초대한 분이 권한을 거두었거나 기간이 끝났을 수 있어요.
+              </p>
+              <p className="mb-6 text-sm text-muted">
+                기록 주인이 정한 공개 범위를 지키기 위한 보호 조치예요 ·{" "}
+                {revokedAt.toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" })}에 확인했어요
+              </p>
+              <div className="flex flex-wrap justify-center gap-3">
+                <Button href="/viewer/invitations" variant="secondary">
+                  받은 초대 확인
+                </Button>
+                <Button href="/viewer/clones">이용 가능 클론 보기</Button>
+              </div>
+            </section>
           ) : viewerBlocked ? (
             <div className="mx-auto w-full max-w-200 py-10 text-center">
               <p role="alert" className="mb-4 text-muted">
@@ -936,7 +977,7 @@ export default function ChatContent({
                       className="group/message ml-auto flex w-fit max-w-[85%] flex-col items-end gap-1 [@media(max-width:_760px)]:max-w-[95%]"
                       aria-label="내 메시지"
                     >
-                      <p className="m-0 rounded-[20px] bg-green-light px-5 py-3 leading-[1.8] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                      <p className="m-0 rounded-[18px] bg-green-light px-4 py-2 leading-[1.7] whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
                         {turn.user}
                       </p>
                       {!viewer && (
@@ -979,25 +1020,42 @@ export default function ChatContent({
                     <span className="block text-[12px] font-medium text-muted">
                       {viewer ? `${ownerName}님의 AI 대변인` : "EVERME"}
                     </span>
-                    <div data-answer className="relative max-w-full space-y-4 rounded-[20px] rounded-tl-sm bg-surface px-5 py-3 before:absolute before:-left-1.5 before:top-3 before:size-3 before:rotate-45 before:rounded-[2px] before:bg-surface">
+                    <div data-answer className="relative max-w-full space-y-4 py-1">
                       {viewer ? (
                         turn.pending ? (
                           turn.draft ? (
                             // 검증 전 초안: 근거 확인이 끝나면 확인된 답변으로 바뀌고, 확인에 실패하면 지워진다.
+                            // 확정된 답변처럼 읽히지 않게 안내를 먼저 두고 초안은 흐린 글씨로 보여 준다.
                             <>
-                              <DraftText text={turn.draft} />
-                              <p role="status" className="text-[12px] text-muted">
-                                {viewerProgressLabels[turn.status] ?? "답변을 준비하고 있어요"} · 근거 확인 전이라 바뀔 수 있어요
+                              <p role="status" className="text-xs font-semibold text-muted">
+                                {viewerProgressLabels[turn.status] ?? "답변을 준비하고 있어요"} · 근거 확인 전 초안이라 바뀌거나 지워질 수 있어요
                               </p>
+                              <DraftText text={turn.draft} />
                             </>
                           ) : (
                             <p role="status" className="text-muted">
                               {viewerProgressLabels[turn.status] ?? "답변을 준비하고 있어요"}
                             </p>
                           )
-                        ) : turn.error || !turn.response ? (
+                        ) : turn.error ? (
+                          // 실패한 질문: 이유와 함께 같은 질문을 다시 보낼 수 있게 한다(마지막 질문만).
+                          <div className="flex flex-col items-start gap-3">
+                            <p role="alert" className="font-semibold text-[#946015]">{turn.error}</p>
+                            {turn.draftDiscarded && (
+                              <p className="text-sm text-muted">
+                                근거를 확인하지 못한 초안은 보여 드리지 않아요.
+                              </p>
+                            )}
+                            {index === turns.length - 1 && !viewerBlocked && viewerContinuable && (
+                              <Button variant="secondary" onClick={() => retryViewer(turn)}>
+                                <Icon name="refresh-single" size={16} />
+                                다시 묻기
+                              </Button>
+                            )}
+                          </div>
+                        ) : !turn.response ? (
                           <p role="alert" className="text-muted">
-                            {turn.error ?? "저장된 답변이 없어요."}
+                            저장된 답변이 없어요.
                           </p>
                         ) : turn.response.hidden ? (
                           <p className="text-muted">
@@ -1013,9 +1071,17 @@ export default function ChatContent({
                                 setEvidenceTarget({ claim: claimIndex, at: Date.now() });
                               }}
                             />
+                            {turn.response.inferred && (
+                              <small className="block text-muted">
+                                AI 추론은 현재의 생각이나 확정된 의사가 아닙니다.
+                              </small>
+                            )}
+                            {/* 응답 근거 보기는 말풍선 안 오른쪽 아래에 두고, 본문과는 32px(간격 16px + pt-4) 띄운다. */}
+                            <div className="flex justify-end pt-4">
                             <button
                               type="button"
-                              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-white px-3.5 text-sm font-semibold text-green hover:bg-green-light"
+                              // 보기 크기는 위의 상태 배지(13px, 4px 12px)와 맞추고, 터치 영역만 투명하게 위아래로 넓힌다.
+                              className="relative inline-flex cursor-pointer items-center gap-1 rounded-[7px] border border-line bg-white px-3 py-1 text-[13px] leading-[1.6] font-semibold text-green after:absolute after:-inset-y-2 after:inset-x-0 after:content-[''] hover:bg-green-light"
                               aria-expanded={evidenceTurn === index}
                               aria-controls="answer-evidence"
                               onClick={() => {
@@ -1026,13 +1092,9 @@ export default function ChatContent({
                               }}
                             >
                               응답 근거 보기
-                              <Icon name="arrow-right" size={16} />
+                              <Icon name="arrow-right" size={14} />
                             </button>
-                            {turn.response.inferred && (
-                              <small className="block text-muted">
-                                AI 추론은 현재의 생각이나 확정된 의사가 아닙니다.
-                              </small>
-                            )}
+                            </div>
                           </>
                         )
                       ) : (
@@ -1109,7 +1171,7 @@ export default function ChatContent({
             </div>
           )}
         </div>
-        <div className={`relative shrink-0 bg-white p-[8px_28px_16px] [&_>_small]:block [&_>_small]:text-center [@media(max-width:_760px)]:p-[8px_20px_20px] [@media(max-width:_760px)]:[&_>_small]:text-[10px] ${empty ? "mb-auto" : ""}`}>
+        <div className={`relative shrink-0 bg-white p-[8px_28px_16px] [&_>_small]:block [&_>_small]:text-center [@media(max-width:_760px)]:p-[8px_20px_20px] ${viewer ? "[@media(max-width:_760px)]:[&_>_small]:text-xs" : "[@media(max-width:_760px)]:[&_>_small]:text-[10px]"} ${empty ? "mb-auto" : ""}`}>
           {!empty && showJump && (
             <button
               type="button"
@@ -1606,7 +1668,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
             </h3>
             <ol className="m-0 space-y-2 p-0">
               {response.candidates.map((candidate, index) => (
-                <li key={index} className="list-none rounded-lg bg-surface p-3.5 text-[15px] leading-[1.7]">
+                <li key={index} className="list-none rounded-lg p-3.5 text-[15px] leading-[1.7]">
                   <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
                     <Badge tone="blue">추정 {candidate.probability}%</Badge>
                   </div>
@@ -1647,7 +1709,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
                       claimRefs.current[index] = card;
                     }}
                     tabIndex={-1}
-                    className={`list-none scroll-mt-4 rounded-lg bg-surface p-3.5 text-[15px] leading-[1.7] ${target?.claim === index ? "outline-2 outline-offset-2 outline-green" : "outline-none"}`}
+                    className={`list-none scroll-mt-4 rounded-lg p-3.5 text-[15px] leading-[1.7] ${target?.claim === index ? "outline-2 outline-offset-2 outline-green" : "outline-none"}`}
                   >
                     <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
                       <Badge tone={claim.type === "INFERENCE" ? "blue" : ""}>
