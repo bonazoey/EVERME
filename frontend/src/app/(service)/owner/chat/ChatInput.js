@@ -10,8 +10,14 @@ const voiceLabels = {
   thinking: "답변을 준비하고 있어요", replying: "답변하고 있어요", muted: "마이크가 꺼져 있어요",
 };
 
+// 음성 대화 API 기본값: 소유자 대화. 대변인 대화는 voiceApi prop으로 같은 모양의 함수를 넘긴다.
+const ownerVoiceApi = {
+  connect: connectOwnerRealtime, disconnect: disconnectOwnerRealtime,
+  audio: getOwnerMessageAudio, stopAudio: stopOwnerMessageAudio,
+};
+
 export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceStart, onVoiceEnd,
-  generating = false, disabled = false }) {
+  voiceApi = ownerVoiceApi, generating = false, disabled = false }) {
   const [message, setMessage] = useState("");
   const [voiceState, setVoiceState] = useState(null);
   const [muted, setMuted] = useState(false);
@@ -58,8 +64,8 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
     setSeconds(0);
     setMuted(false);
     const session = createOwnerVoiceSession({
-      connect: async (sdp) => (await connectOwnerRealtime(jwt, sdp)).data,
-      disconnect: (id) => disconnectOwnerRealtime(jwt, id),
+      connect: async (sdp) => (await voiceApi.connect(jwt, sdp)).data,
+      disconnect: (id) => voiceApi.disconnect(jwt, id),
       onAudio: async (answer, signal, segment) => {
         try {
           if (segment === 0 && answer.initialAudio) {
@@ -67,7 +73,7 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
             const bytes = Uint8Array.from(atob(answer.initialAudio.wav), (character) => character.charCodeAt(0));
             return { blob: new Blob([bytes], { type: "audio/wav" }), segmentCount: answer.initialAudio.segmentCount };
           }
-          const response = await getOwnerMessageAudio(jwt, answer.conversationId, answer.messageId, signal, segment);
+          const response = await voiceApi.audio(jwt, answer.conversationId, answer.messageId, signal, segment);
           return { blob: response.data, segmentCount: Number(response.headers["x-audio-segments"] ?? 1) };
         } catch (failure) {
           const body = failure.response?.data;
@@ -78,7 +84,7 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
           throw failure;
         }
       },
-      onAudioStop: (answer) => stopOwnerMessageAudio(jwt, answer.conversationId, answer.messageId),
+      onAudioStop: (answer) => voiceApi.stopAudio(jwt, answer.conversationId, answer.messageId),
       onTurn: onVoiceTurn, onInterrupt: () => onStop?.(),
       onState: (state) => { setVoiceState(state); if (state === "speaking" || state === "replying") setError(""); },
       onStream: setMicStream,

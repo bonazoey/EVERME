@@ -2,6 +2,7 @@ package com.example.everme.controller;
 
 import com.example.everme.dto.*;
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -320,12 +321,13 @@ public class ViewerConversationController {
         return null;
     }
 
-    // 대변인 답변 음성: 지금 권한·등급을 다시 확인하고, 서버 규칙으로 만든 문장(추론 앞 "제 추측으로는", 불확실 안내)을 읽는다. FR-059
+    // 대변인 답변 음성: 지금 권한·등급을 다시 확인하고, 서버 규칙으로 만든 문장(추론 앞 "제 추측으로는"·"내 생각엔", 불확실 안내)을 읽는다. FR-059
     // 생성·검증은 소유자 대화와 같은 OwnerAudioService를 쓴다. 읽은 내용의 전사가 문장과 다르면 502로 막는다.
     // 오류 응답은 JSON으로 받을 수 있게 produces에 application/json도 둔다.
     @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = { "audio/wav", MediaType.APPLICATION_JSON_VALUE })
     public ResponseEntity<byte[]> audio(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
+            @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId,
+            @RequestParam(value = "segment", required = false) Integer segment) {
         String viewer = members.email(authorization);
         String owner = access.participantOwner(viewer, conversationId);
         int accessLevel = checkAccess(owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO);
@@ -336,10 +338,17 @@ public class ViewerConversationController {
             recordLevelDenied(failure, owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO, accessLevel);
             throw failure;
         }
-        accessHistory.allowed(owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO, accessLevel, null);
+        // 음성 대화 화면은 긴 답변을 구간(segment)으로 나눠 차례로 받는다(소유자 대화 음성과 같은 규칙). 구간을 안 주면 전체를 한 번에 읽는다.
+        OwnerAudioService audio = audioService();
+        List<String> segments = segment == null ? List.of(speech) : audio.audioSegments(speech);
+        if (segment != null && (segment < 0 || segment >= segments.size()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "음성 구간을 확인해 주세요.");
+        if (segment == null || segment == 0)
+            accessHistory.allowed(owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO, accessLevel, null);
         // OwnerAudioService는 첫 인자 회원의 설정으로 목소리를 고른다. 클론은 소유자가 고른 목소리로 말하므로 소유자 이메일을 넘긴다.
-        byte[] wav = audioService().audio(owner, conversationId, messageId, speech);
+        byte[] wav = audio.audio(owner, conversationId, messageId, segments.get(segment == null ? 0 : segment));
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
+                .header("X-Audio-Segments", Integer.toString(segments.size()))
                 .header("Cache-Control", "private, no-store").body(wav);
     }
 

@@ -12,8 +12,12 @@ import {
   getAvailableClones,
 } from "@/app/apis/cloneApi";
 import {
+  connectViewerRealtime,
   createViewerConversation,
+  disconnectViewerRealtime,
   getAnswerEvidence,
+  getViewerMessageAudio,
+  stopViewerMessageAudio,
   getViewerConversation,
   getViewerPending,
   stopViewerMessage,
@@ -475,6 +479,13 @@ export default function ChatContent({
     viewerStreamRef.current?.controller.abort();
   }, []);
   const viewerPending = viewerTurns.some((turn) => turn.pending);
+  // 대변인 음성 대화: 듣기·전사 연결은 대화할 클론의 이용 권한을 확인한 뒤 열고, 답변 음성은 검증된 대변인 답변을 소유자 목소리로 읽는다.
+  const viewerVoiceApi = {
+    connect: (token, sdp) => connectViewerRealtime(token, viewerTargetRef.current.ownerEmail, sdp),
+    disconnect: disconnectViewerRealtime,
+    audio: getViewerMessageAudio,
+    stopAudio: stopViewerMessageAudio,
+  };
   function updateViewerTurn(key, values) {
     setViewerTurns((previous) =>
       previous.map((turn) => (turn.key === key ? { ...turn, ...values } : turn)),
@@ -1084,7 +1095,8 @@ export default function ChatContent({
             </div>
           ) : (
             !viewerBlocked && <ChatInput key={`${jwt}:${viewer}:${conversationId ?? "new"}`} jwt={jwt} onSend={send} onStop={viewer ? stopViewerResponse : stopResponse}
-              onVoiceTurn={viewer ? undefined : (text) => send(text, { voice: true })}
+              onVoiceTurn={viewer && !clone ? undefined : (text) => send(text, { voice: true })}
+              voiceApi={viewer ? viewerVoiceApi : undefined}
               onVoiceStart={() => { stopAudio(); setVoiceActive(true); }}
               onVoiceEnd={() => { setVoiceActive(false); }}
               generating={viewer ? viewerPending : sending} disabled={loading || editing} />

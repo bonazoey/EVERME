@@ -154,9 +154,11 @@ export function disconnectViewerRealtime(jwt, id) {
 }
 
 // 저장된 대변인 답변의 검증된 음성(WAV)을 받는다. 소유자가 고른 목소리로, 추론 문장은 "제 추측으로는"을 붙여 읽는다.
-export function getViewerMessageAudio(jwt, conversationId, messageId, signal) {
+// segment를 주면 긴 답변을 나눈 구간 하나만 받고, 전체 구간 수는 X-Audio-Segments 헤더로 온다(소유자 대화 음성과 같은 규칙).
+export function getViewerMessageAudio(jwt, conversationId, messageId, signal, segment) {
   return api.get(`/api/viewer/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio`, {
     headers: { Authorization: `Bearer ${jwt}` }, responseType: "blob", signal, timeout: 100000,
+    params: segment == null ? undefined : { segment },
   });
 }
 
