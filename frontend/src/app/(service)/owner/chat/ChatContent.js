@@ -151,7 +151,8 @@ function DraftText({ text }) {
   return <p className="whitespace-pre-wrap text-ink">{text.slice(0, shown)}</p>;
 }
 
-function AnswerText({ response }) {
+// onShowSource(문장 순번)이 있으면 출처 번호를 누를 때 응답 근거 패널의 그 문장 카드로 이동한다.
+function AnswerText({ response, onShowSource }) {
   const claims = response.claims;
   if (!Array.isArray(claims) || !claims.length) {
     return <p className="whitespace-pre-wrap">{response.answer}</p>;
@@ -180,7 +181,20 @@ function AnswerText({ response }) {
                 {claim.type === "INFERENCE" && <span className="sr-only"> (AI 추론)</span>}
               </span>
               {claim.type !== "NOTE" && numbers.length > 0 && (
-                <sup className="ml-0.5 text-[10px] text-muted">[{numbers.join(",")}]</sup>
+                <sup className="ml-0.5 text-[12px]">
+                  {onShowSource ? (
+                    <button
+                      type="button"
+                      className="relative cursor-pointer rounded-[4px] px-0.5 leading-none text-green underline decoration-dotted underline-offset-2 after:absolute after:-inset-2 after:content-[''] hover:bg-green-light"
+                      aria-label={`이 문장의 출처 ${numbers.join(", ")}번 보기`}
+                      onClick={() => onShowSource(index)}
+                    >
+                      [{numbers.join(",")}]
+                    </button>
+                  ) : (
+                    <span className="text-muted">[{numbers.join(",")}]</span>
+                  )}
+                </sup>
               )}
             </Fragment>
           );
@@ -211,7 +225,7 @@ function CandidateBars({ candidates }) {
       <p className="m-0 mb-2 text-[12px] font-semibold text-green">이렇게 판단할 가능성</p>
       <ul className="m-0 space-y-2 p-0">
         {candidates.map((candidate, index) => (
-          <li key={index} className="list-none text-[13px]">
+          <li key={index} className="list-none text-sm">
             <div className="flex items-start justify-between gap-3">
               <span className="break-words">{candidate.answer}</span>
               <strong className="shrink-0 text-[#3d5a94]">{candidate.probability}%</strong>
@@ -232,7 +246,7 @@ function CandidateBars({ candidates }) {
           </li>
         ))}
       </ul>
-      <p className="m-0 mt-2 text-[11px] text-muted">
+      <p className="m-0 mt-2 text-xs text-muted">
         기록을 바탕으로 AI가 추정한 비율이에요. 실제 확률이나 통계가 아니에요.
       </p>
     </div>
@@ -240,6 +254,17 @@ function CandidateBars({ candidates }) {
 }
 
 // 대화 이력의 질문·응답 쌍을 화면 대화 형식으로 바꾼다.
+// 대변인 답변이 도착하면 화면 낭독기에 읽어 줄 한 줄: 도착 · 불확실성 단계 · AI 추론 문장 수.
+function answerNoticeOf(response) {
+  const parts = ["답변이 도착했어요"];
+  const uncertainty = uncertaintyLevels[response.uncertainty?.level];
+  if (response.stage === "INSUFFICIENT") parts.push("근거 부족");
+  else if (uncertainty) parts.push(uncertainty.label);
+  const inferred = (response.claims ?? []).filter((claim) => claim.type === "INFERENCE").length;
+  if (inferred) parts.push(`AI 추론 ${inferred}문장`);
+  return parts.join(" · ");
+}
+
 function toViewerTurns(history) {
   return (history?.messages ?? []).map((item) => ({
     user: item.question,
@@ -340,6 +365,12 @@ export default function ChatContent({
   }, [viewer, ownerEmail]);
   const [viewerSessionId, setViewerSessionId] = useState(backendConversation);
   const [viewerTurns, setViewerTurns] = useState([]);
+  // 답변 도착 알림(화면 낭독기용). 같은 문장이 이어져도 다시 읽히도록 비웠다가 채운다.
+  const [answerNotice, setAnswerNotice] = useState("");
+  function announceAnswer(response) {
+    setAnswerNotice("");
+    window.setTimeout(() => setAnswerNotice(answerNoticeOf(response)), 100);
+  }
   const [viewerLoading, setViewerLoading] = useState(
     viewer && Boolean(backendConversation),
   );
@@ -347,6 +378,8 @@ export default function ChatContent({
   // 지금 등급보다 높은 등급으로 받은 답변이 있는 이전 대화는 읽기만 할 수 있다(서버가 continuable=false로 알려 줌).
   const [viewerContinuable, setViewerContinuable] = useState(true);
   const [evidenceTurn, setEvidenceTurn] = useState(null);
+  // 답변의 출처 번호로 패널을 열 때 이동할 문장 순번. 같은 번호를 다시 눌러도 이동하도록 누른 시각을 함께 둔다.
+  const [evidenceTarget, setEvidenceTarget] = useState(null);
   // 대화 중 권한이 철회·만료되면(403) 대화 내용과 입력창을 숨기고 이용 가능 클론으로 안내한다.
   function blockIfRevoked(error) {
     if (error?.response?.status !== 403) return;
@@ -522,6 +555,7 @@ export default function ChatContent({
         return null;
       }
       updateViewerTurn(requestId, { pending: false, status: null, draft: null, response: data });
+      announceAnswer(data);
       // 대화가 3쌍이 되어 서버가 제목을 새로 만들었으면 사이드바 제목을 바꾼다.
       if (data.title) {
         completeConversation(mode, text, sessionId, base, viewerConversationTitle(target.clone.ownerName, data.title));
@@ -845,6 +879,12 @@ export default function ChatContent({
                   ? "AI 대변인이 공유된 이야기와 기억을 바탕으로 답해요."
                   : "오늘의 일상부터 오래 간직한 기억까지, 편하게 이야기해 주세요."}
               </p>
+              {/* 소유자는 접근 기록(AccessHistory)에서 정보이용자의 질문 원문을 본다. 질문하기 전에 알린다. */}
+              {viewer && (
+                <p className="m-0 mt-2 text-sm text-muted">
+                  음성으로 한 질문을 포함해 질문 내용은 {ownerName}님이 접근 기록에서 볼 수 있어요.
+                </p>
+              )}
                 {!viewer && (!topicsLoading || suggestedQuestions.length > 0) && !topicsError ? (
                   <div className="mx-auto mt-5 max-w-160 text-left">
                     <p className="mb-3 text-center text-sm font-semibold text-green">이런 이야기부터 시작해 볼까요?</p>
@@ -966,19 +1006,27 @@ export default function ChatContent({
                         ) : (
                           <>
                             <AnswerBadges response={turn.response} />
-                            <AnswerText response={turn.response} />
+                            <AnswerText
+                              response={turn.response}
+                              onShowSource={(claimIndex) => {
+                                setEvidenceTurn(index);
+                                setEvidenceTarget({ claim: claimIndex, at: Date.now() });
+                              }}
+                            />
                             <button
                               type="button"
-                              className="block text-[12px] text-muted hover:text-green"
+                              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-white px-3.5 text-sm font-semibold text-green hover:bg-green-light"
                               aria-expanded={evidenceTurn === index}
                               aria-controls="answer-evidence"
-                              onClick={() =>
+                              onClick={() => {
+                                setEvidenceTarget(null);
                                 setEvidenceTurn((current) =>
                                   current === index ? null : index,
-                                )
-                              }
+                                );
+                              }}
                             >
-                              응답 근거 보기 →
+                              응답 근거 보기
+                              <Icon name="arrow-right" size={16} />
                             </button>
                             {turn.response.inferred && (
                               <small className="block text-muted">
@@ -1103,7 +1151,7 @@ export default function ChatContent({
           )}
           <small className="ui-muted text-muted">
             {viewer
-              ? "AI 답변은 참고용이며, 본인의 의사결정이나 동의를 대신하지 않습니다."
+              ? `질문 내용은 ${ownerName}님이 볼 수 있어요. AI 답변은 참고용이며, 본인의 의사결정이나 동의를 대신하지 않습니다.`
               : "AI가 잘못 이해할 수 있어요. 나의 발언은 언제든 정정할 수 있어요."}
           </small>
         </div>
@@ -1127,13 +1175,23 @@ export default function ChatContent({
           </form>
         </Modal>
       )}
+      {/* 답변이 도착하면 화면 낭독기가 읽는다(진행 상태 문구는 답변이 오면 사라져 알림이 없었다). */}
+      {viewer && (
+        <p className="sr-only" role="status" aria-live="polite">
+          {answerNotice}
+        </p>
+      )}
       {viewer && !empty && turns[evidenceTurn]?.response && (
         <EvidencePanel
           key={turns[evidenceTurn].response.messageId ?? evidenceTurn}
           response={turns[evidenceTurn].response}
           conversationId={viewerSessionId}
           level={level}
-          onClose={() => setEvidenceTurn(null)}
+          target={evidenceTarget}
+          onClose={() => {
+            setEvidenceTarget(null);
+            setEvidenceTurn(null);
+          }}
         />
       )}
     </div>
@@ -1156,34 +1214,28 @@ const claimVerdicts = {
   WEAK: { label: "약한 추론", tone: "amber" },
 };
 
-function ReliabilityDonut({ value }) {
-  const radius = 52;
-  const circumference = 2 * Math.PI * radius;
-  const length = ((value ?? 0) / 100) * circumference;
+// 종합 신뢰성 점수를 정보이용자에게는 세 단계 말로 보여 준다(확률로 읽히지 않게). 정확한 점수는 "자세히"에서 본다.
+const matchLevels = [
+  { min: 70, label: "높음", filled: 3 },
+  { min: 40, label: "보통", filled: 2 },
+  { min: 0, label: "낮음", filled: 1 },
+];
+
+// AI 판단이므로 추론과 같은 파란색을 쓴다. 단계는 항상 글자로도 표시한다(막대만으로 구분하지 않는다).
+function MatchLevel({ value }) {
+  const level = matchLevels.find((item) => value >= item.min);
   return (
-    <div className="relative mx-auto size-40">
-      <svg viewBox="0 0 128 128" className="size-full -rotate-90" aria-hidden="true">
-        <circle cx="64" cy="64" r={radius} fill="none" stroke="var(--line)" strokeWidth="14" />
-        {value != null && (
-          <circle
-            cx="64"
-            cy="64"
-            r={radius}
-            fill="none"
-            stroke="var(--green)"
-            strokeWidth="14"
-            strokeLinecap={value > 0 && value < 100 ? "round" : "butt"}
-            strokeDasharray={`${length} ${circumference - length}`}
+    <p className="m-0 flex items-center gap-3">
+      <span className="flex gap-1" aria-hidden="true">
+        {[0, 1, 2].map((step) => (
+          <span
+            key={step}
+            className={`h-2.5 w-8 rounded-full border border-[#496aa8] ${step < level.filled ? "bg-[#496aa8]" : "bg-white"}`}
           />
-        )}
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <strong className="text-[30px] leading-none text-ink">
-          {value == null ? "—" : `${value}%`}
-        </strong>
-        <span className="mt-1 text-[12px] text-muted">종합 신뢰성</span>
-      </div>
-    </div>
+        ))}
+      </span>
+      <strong className="text-[15px] font-bold text-[#3d5a94]">{level.label}</strong>
+    </p>
   );
 }
 
@@ -1227,7 +1279,67 @@ function freshText(text, seen) {
   return kept.join(" ");
 }
 
-function EvidencePanel({ response, conversationId, level, onClose }) {
+// 이 너비 이하에서는 응답 근거를 화면을 덮는 대화상자로 연다(서비스 레이아웃의 1100px 경계와 같다).
+const EVIDENCE_DIALOG_QUERY = "(max-width: 1100px)";
+
+function EvidencePanel({ response, conversationId, level, target, onClose }) {
+  const [narrow, setNarrow] = useState(() => window.matchMedia(EVIDENCE_DIALOG_QUERY).matches);
+  useEffect(() => {
+    const query = window.matchMedia(EVIDENCE_DIALOG_QUERY);
+    const sync = () => setNarrow(query.matches);
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
+  const panelRef = useRef(null);
+  const headingRef = useRef(null);
+  // 패널을 연 버튼(처음 그릴 때의 포커스)을 기억했다가 닫으면 그 버튼으로 포커스를 돌려준다.
+  const [opener] = useState(() => document.activeElement);
+  const openedAtClaim = useRef(target != null);
+  useEffect(() => {
+    // 출처 번호로 열었으면 아래 효과가 문장 카드로 옮기므로 제목에는 두지 않는다.
+    if (!openedAtClaim.current) headingRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [opener]);
+  // Esc로 닫는다. 대화상자일 때는 Tab이 패널 밖으로 나가지 않게 한다.
+  useEffect(() => {
+    function handleKeyDown(event) {
+      const panel = panelRef.current;
+      if (!panel) return;
+      if (event.key === "Escape" && (narrow || panel.contains(document.activeElement))) {
+        event.preventDefault();
+        onClose();
+      } else if (event.key === "Tab" && narrow) {
+        const focusable = [
+          ...panel.querySelectorAll('button, a[href], input, select, textarea, [tabindex="0"]'),
+        ].filter((element) => !element.disabled && element.getClientRects().length);
+        const first = focusable[0];
+        const last = focusable.at(-1);
+        if (!panel.contains(document.activeElement)) {
+          event.preventDefault();
+          first?.focus();
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [narrow, onClose]);
+  // 답변의 출처 번호를 눌러 열었으면 그 문장 카드로 스크롤하고 포커스를 옮긴다.
+  const claimRefs = useRef([]);
+  useEffect(() => {
+    const card = target ? claimRefs.current[target.claim] : null;
+    if (!card) return;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+  }, [target]);
   const [width, setWidth] = useState(() => {
     const saved = Number(window.localStorage.getItem(EVIDENCE_WIDTH.key));
     return saved ? clampEvidenceWidth(saved) : EVIDENCE_WIDTH.initial;
@@ -1293,6 +1405,9 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
   );
   const hiddenCount = sources.filter((source) => source.hidden).length;
   const reliability = reliabilityOf(response);
+  // "자세히"를 열면 정확한 판정 점수와 출처별 질문과의 유사도를 보여 준다.
+  const [showDetail, setShowDetail] = useState(false);
+  const hasDetail = reliability != null || sources.some((source) => typeof source.similarity === "number");
   const claims = Array.isArray(response.claims) ? response.claims : [];
   const claimCounts = claims.reduce((counts, claim) => {
     counts[claim.type] = (counts[claim.type] ?? 0) + 1;
@@ -1310,19 +1425,21 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
   const sourceNotices = (
     <>
       {evidence.error && (
-        <p role="alert" className="m-0 mb-3 text-[12px] text-muted">
+        <p role="alert" className="m-0 mb-3 text-sm text-muted">
           원문을 다시 확인하지 못했어요. {evidence.error}
         </p>
       )}
       {hiddenCount > 0 && (
-        <p className="m-0 mb-3 text-[12px] text-muted">
+        <p className="m-0 mb-3 text-sm text-muted">
           현재 접근 등급 밖의 출처 {hiddenCount}건은 가렸어요.
         </p>
       )}
     </>
   );
+  // 출처 번호는 답변 본문의 [1,2]와 같은 순서(저장된 출처 목록 순서, 1부터)다.
+  const sourceNumber = (id) => sources.findIndex((source) => source.id === id) + 1;
   // 문장·판단 후보가 인용한 출처 원문을 카드 안에 보여 준다(따로 있던 출처 목록은 중복이라 없앴다).
-  // 등급 밖으로 다시 확인된 출처는 가린다. 유사도는 질문과 출처가 얼마나 비슷한지다.
+  // 등급 밖으로 다시 확인된 출처는 가린다. 유사도는 질문과 출처가 얼마나 비슷한지로, "자세히"를 열 때만 보인다.
   const sourceList = (ids) => {
     const cited = (ids ?? []).map((id) => sources.find((source) => source.id === id)).filter(Boolean);
     if (!cited.length) return null;
@@ -1334,10 +1451,10 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
             : null;
           const meta = recordedDate(source.recordedAt) ?? "";
           return (
-            <li key={source.id} className="list-none rounded-md border-l-2 border-green bg-white px-2.5 py-1.5 text-[12px] leading-[1.6]">
+            <li key={source.id} className="list-none rounded-md border border-line bg-white px-3 py-2 text-sm leading-[1.6]">
               <div className="flex items-center justify-between gap-2 text-muted">
-                <span className="font-semibold">출처</span>
-                {match != null && <span className="font-semibold text-green">유사도 {match}%</span>}
+                <span className="font-semibold tabular-nums">출처 {sourceNumber(source.id)}</span>
+                {showDetail && match != null && <span className="tabular-nums">질문과의 유사도 {match}%</span>}
               </div>
               {source.hidden ? (
                 <p className="m-0 text-muted">현재 접근 등급으로는 볼 수 없는 출처예요.</p>
@@ -1346,7 +1463,7 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
               ) : (
                 <>
                   <p className="m-0 whitespace-pre-line break-words text-ink">{sourceText(source)}</p>
-                  {meta && <p className="m-0 text-[11px] text-muted">{meta}</p>}
+                  {meta && <p className="m-0 mt-0.5 text-xs text-muted">{meta}</p>}
                 </>
               )}
             </li>
@@ -1356,13 +1473,22 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
     );
   };
   return (
+    <>
+    {/* 대화상자일 때 뒤 화면을 어둡게 덮는다. 누르면 닫힌다. */}
+    {narrow && (
+      <div className="fixed inset-0 z-40 bg-[#17212b55]" aria-hidden="true" onClick={onClose} />
+    )}
     <aside
+      ref={panelRef}
       id="answer-evidence"
-      aria-label="응답 근거"
+      {...(narrow
+        ? { role: "dialog", "aria-modal": true, "aria-labelledby": "evidence-title" }
+        : { "aria-label": "응답 근거" })}
       style={{ width }}
       className="relative flex h-full shrink-0 flex-col bg-white [border-left:1px_solid_var(--line)] [@media(max-width:_1100px)]:fixed [@media(max-width:_1100px)]:inset-y-0 [@media(max-width:_1100px)]:right-0 [@media(max-width:_1100px)]:z-50 [@media(max-width:_1100px)]:max-w-full [@media(max-width:_1100px)]:shadow-[0_20px_70px_#17212b30]"
     >
-      <div
+      {/* 너비 조절은 옆에 붙은 패널(넓은 화면)에서만 쓴다. */}
+      {!narrow && <div
         role="separator"
         aria-orientation="vertical"
         aria-label="응답 근거 너비 조절"
@@ -1375,11 +1501,11 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
         onKeyDown={resizeWithKeys}
         onDoubleClick={() => setWidth(EVIDENCE_WIDTH.initial)}
         className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none hover:bg-green-light focus-visible:bg-green-light focus-visible:outline-none"
-      />
+      />}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-      {/* 높이는 왼쪽 대변인 대화 헤더(제목+설명 두 줄 ≈ 109px)와 같은 min-h-[110px]로 맞춘다. */}
-      <header className="flex shrink-0 items-center justify-between gap-3 p-[22px_24px] [border-bottom:1px_solid_var(--line)] min-h-[110px]">
-        <h2 className="m-0 text-[18px]">응답 근거</h2>
+      {/* 높이는 왼쪽 대변인 대화 헤더(제목+설명 두 줄 ≈ 109px)와 같은 min-h-[110px]로 맞춘다. 대화상자에서는 낮춘다. */}
+      <header className="flex shrink-0 items-center justify-between gap-3 p-[22px_24px] [border-bottom:1px_solid_var(--line)] min-h-[110px] [@media(max-width:_1100px)]:min-h-0 [@media(max-width:_1100px)]:py-4">
+        <h2 id="evidence-title" ref={headingRef} tabIndex={-1} className="m-0 text-[18px] outline-none">응답 근거</h2>
         <button
           type="button"
           className="inline-flex size-9 items-center justify-center rounded-lg text-[22px] leading-none text-muted hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green"
@@ -1391,21 +1517,40 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
       </header>
       <div className="space-y-7 p-6">
         <section aria-labelledby="evidence-reliability">
-          <h3 id="evidence-reliability" className="mb-4 text-[14px] font-bold text-green">
-            종합 신뢰성
+          <h3 id="evidence-reliability" className="mb-3 text-base font-bold text-green">
+            기록과 일치하는 정도
           </h3>
-          <ReliabilityDonut value={reliability} />
-          {/* 판정 설명(summary)을 우선 보여 준다. 판정 기능 전에 만든 답변에는 판정이 없다. */}
-          <p className="mt-4 mb-0 text-center text-[12px] leading-[1.6] text-muted">
-            {response.reliability?.summary ||
-              "이 답변은 종합 신뢰성 판정이 없어요."}
-          </p>
           {reliability != null && (
-            <p className="m-0 mt-1 text-center text-[11px] text-muted">
-              인용한 출처가 답변 문장을 얼마나 뒷받침하는지 AI가 판정했어요.
-            </p>
+            <>
+              <MatchLevel value={reliability} />
+              <p className="m-0 mt-2 text-sm leading-[1.6] text-muted">
+                답변 문장이 인용한 기록과 얼마나 맞는지 AI가 판단한 수준이에요. 사실일 확률은 아니에요.
+              </p>
+            </>
           )}
-          <div className="mt-4 flex flex-wrap justify-center gap-2">
+          {/* 판정 설명(summary)을 우선 보여 준다. 판정 기능 전에 만든 답변에는 판정이 없다. */}
+          <p className="m-0 mt-3 text-[15px] leading-[1.7] text-ink">
+            {response.reliability?.summary || "이 답변에는 판정 결과가 없어요."}
+          </p>
+          {hasDetail && (
+            <>
+              <button
+                type="button"
+                className="mt-2 -ml-1 inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-1 text-sm text-muted hover:text-green"
+                aria-expanded={showDetail}
+                onClick={() => setShowDetail((open) => !open)}
+              >
+                {showDetail ? "접기" : "자세히"}
+                <span className={showDetail ? "" : "rotate-180"}>
+                  <Icon name="chevron-up" size={16} />
+                </span>
+              </button>
+              {showDetail && reliability != null && (
+                <p className="m-0 text-sm text-muted tabular-nums">AI 판정 점수 {reliability}%</p>
+              )}
+            </>
+          )}
+          <div className="mt-4 flex flex-wrap gap-2">
             {claims.length ? (
               <>
                 {claimCounts.FACT > 0 && <Badge>사실 {claimCounts.FACT}문장</Badge>}
@@ -1433,14 +1578,15 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
           <section aria-label="기록 충돌">
             {/* 불확실성 영역은 없앴지만, 서로 맞지 않는 기록은 판단에 중요해 있을 때만 카드로 남긴다. */}
             {uncertainty.conflicts.map((conflict, index) => (
-              <div key={index} className="mt-3 rounded-xl border border-[#f1dcb6] bg-[#fff6e7] p-3 text-[13px] first:mt-0">
-                <strong className="block text-[12px] text-[#946015]">기록 충돌</strong>
+              <div key={index} className="mt-3 rounded-xl border border-[#f1dcb6] bg-[#fff6e7] p-3.5 text-[15px] leading-[1.7] first:mt-0">
+                <strong className="block text-sm text-[#946015]">기록 충돌</strong>
                 <p className="mt-1 mb-2">{conflict.note}</p>
-                <ul className="m-0 space-y-1 p-0 text-[12px] text-muted">
+                <ul className="m-0 space-y-1 p-0 text-sm text-muted">
                   {conflict.evidenceIds.map((id) => {
                     const source = sources.find((item) => item.id === id);
                     return (
                       <li key={id} className="list-none">
+                        {source && <span className="font-semibold tabular-nums">출처 {sourceNumber(id)} · </span>}
                         {!source || source.hidden
                           ? "현재 접근 등급으로는 볼 수 없는 기록이에요."
                           : sourceText(source)}
@@ -1455,24 +1601,24 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
 
         {Array.isArray(response.candidates) && response.candidates.length >= 2 && (
           <section aria-labelledby="evidence-candidates">
-            <h3 id="evidence-candidates" className="mb-3 text-[14px] font-bold text-green">
+            <h3 id="evidence-candidates" className="mb-3 text-base font-bold text-green">
               판단 후보
             </h3>
             <ol className="m-0 space-y-2 p-0">
               {response.candidates.map((candidate, index) => (
-                <li key={index} className="list-none rounded-lg bg-surface p-3 text-[13px] leading-[1.7]">
+                <li key={index} className="list-none rounded-lg bg-surface p-3.5 text-[15px] leading-[1.7]">
                   <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
                     <Badge tone="blue">추정 {candidate.probability}%</Badge>
                   </div>
                   <p className="m-0">{candidate.answer}</p>
                   {candidate.reasoning && (
-                    <p className="m-0 mt-1 text-[12px] text-muted">{candidate.reasoning}</p>
+                    <p className="m-0 mt-1 text-sm text-muted">{candidate.reasoning}</p>
                   )}
                   {sourceList(candidate.evidenceIds)}
                 </li>
               ))}
             </ol>
-            <p className="m-0 mt-2 text-[11px] text-muted">
+            <p className="m-0 mt-2 text-xs text-muted">
               비율은 기록이 각 판단을 얼마나 뒷받침하는지 AI가 추정한 값이에요.
             </p>
           </section>
@@ -1481,7 +1627,7 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
         {claims.length > 0 && (
           <section aria-labelledby="evidence-claims">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 id="evidence-claims" className="m-0 text-[14px] font-bold text-green">
+              <h3 id="evidence-claims" className="m-0 text-base font-bold text-green">
                 문장별 판단
               </h3>
               {level && <Badge>{level}</Badge>}
@@ -1495,7 +1641,14 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
                 );
                 const verdict = claimVerdicts[judged?.verdict];
                 return (
-                  <li key={index} className="list-none rounded-lg bg-surface p-3 text-[13px] leading-[1.7]">
+                  <li
+                    key={index}
+                    ref={(card) => {
+                      claimRefs.current[index] = card;
+                    }}
+                    tabIndex={-1}
+                    className={`list-none scroll-mt-4 rounded-lg bg-surface p-3.5 text-[15px] leading-[1.7] ${target?.claim === index ? "outline-2 outline-offset-2 outline-green" : "outline-none"}`}
+                  >
                     <div className="mb-1 flex flex-wrap items-center gap-2 text-[12px] text-muted">
                       <Badge tone={claim.type === "INFERENCE" ? "blue" : ""}>
                         {claimTypes[claim.type] ?? claim.type}
@@ -1504,10 +1657,10 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
                     </div>
                     <p className="m-0">{claim.text}</p>
                     {verdict && claimNotes[index] && (
-                      <p className="m-0 mt-1 text-[12px] text-muted">{claimNotes[index]}</p>
+                      <p className="m-0 mt-1 text-sm text-muted">{claimNotes[index]}</p>
                     )}
                     {claim.relabeled && (
-                      <p className="m-0 mt-1 text-[12px] text-muted">
+                      <p className="m-0 mt-1 text-sm text-muted">
                         소유자 기록으로 확인되지 않아 추론으로 표시했어요.
                       </p>
                     )}
@@ -1524,7 +1677,7 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
         {claims.length === 0 && sources.length > 0 && (
           <section aria-labelledby="evidence-cited">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 id="evidence-cited" className="m-0 text-[14px] font-bold text-green">
+              <h3 id="evidence-cited" className="m-0 text-base font-bold text-green">
                 인용 출처
               </h3>
               {level && <Badge>{level}</Badge>}
@@ -1535,7 +1688,16 @@ function EvidencePanel({ response, conversationId, level, onClose }) {
         )}
 
       </div>
+      {/* 대화상자에서는 엄지가 닿는 아래쪽에 닫기 버튼을 둔다. */}
+      {narrow && (
+        <div className="sticky bottom-0 mt-auto border-t border-line bg-white p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
+          <Button variant="secondary" className="w-full" onClick={onClose}>
+            닫기
+          </Button>
+        </div>
+      )}
       </div>
     </aside>
+    </>
   );
 }
