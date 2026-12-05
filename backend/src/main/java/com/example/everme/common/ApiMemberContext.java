@@ -3,6 +3,8 @@ package com.example.everme.common;
 import com.example.everme.entity.Member;
 import com.example.everme.service.JwtService;
 import com.example.everme.service.MemberService;
+
+import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -28,7 +30,9 @@ public class ApiMemberContext {
     String email;
     try {
       email = jwtService.getEmail(authorization);
-    } catch (JwtException | IllegalArgumentException exception) {
+    }catch(ExpiredJwtException  exception){
+      throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "인증 정보가 만료되었습니다."); 
+    }catch (JwtException | IllegalArgumentException exception) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "유효하지 않은 인증 정보입니다.");
     }
     Member member = memberService.getMember(email);
