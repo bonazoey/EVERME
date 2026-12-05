@@ -22,6 +22,7 @@ import com.example.everme.support.Catalog;
 import com.example.everme.service.ConversationKnowledgeService;
 import com.example.everme.service.AnalysisService;
 
+import com.example.everme.support.SpeakingStyle;
 import com.example.everme.support.Validation;
 import com.example.everme.support.KnowledgeToolSession;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,6 +33,7 @@ public class CloneTools {
   // 필드
   // 도구 스키마·인자·결과는 단순 JSON이라 Spring 설정 없이 고정 ObjectMapper로 변환한다.
   private static final ObjectMapper TOOL_JSON = new ObjectMapper();
+  private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(CloneTools.class);
 
   // ==================================================================================================================
   // ⚠️ [검토 필요 · 임시 기준] 분석 프로필 요소의 접근 등급 (2026-12-01)
@@ -62,6 +64,18 @@ public class CloneTools {
     this.catalog = catalog;
     this.schemas = schemas;
     this.retrieval = retrieval;
+  }
+
+  // 소유자 분석 프로필의 언어·표현 점수로 AI 클론의 말투 카드(지시문 목록)를 만든다. 모든 답변에 쓴다.
+  // 조회만 하는 getProfile을 쓴다(getProfileSnapshot은 회원 행을 잠그고 빈 프로필 행을 만들 수 있다).
+  // 표현 방식은 기록 내용이 아니라 민감 요소가 아니므로 접근 등급과 관계없이 적용한다. 조회에 실패하면 말투 카드 없이 답한다.
+  public List<String> speakingStyle(String owner) {
+    try {
+      return SpeakingStyle.describe(analysis.getProfile(owner));
+    } catch (RuntimeException failure) {
+      log.warn("clone_speaking_style_skipped reason={}", failure.getClass().getSimpleName());
+      return List.of();
+    }
   }
 
   // 정보이용자 접근 등급 이하의 최근 원문과 장기 기억을 검색하는 도구를 구성하는 메소드

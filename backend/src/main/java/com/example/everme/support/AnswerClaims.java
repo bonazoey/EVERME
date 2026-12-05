@@ -27,7 +27,11 @@ public final class AnswerClaims {
           "OUTDATED_RECORD");
 
   // 음성으로 읽을 때 추론 문장 앞에 붙이는 표현. 화면의 '추론' 표시가 음성에서는 보이지 않아 말로 알린다.
-  private static final String INFERENCE_PREFIX = "제 추측으로는";
+  // 문장이 존댓말이면 "제 추측으로는", 반말이면 "내 생각엔"을 붙인다(클론 말투는 말투 카드에 따라 반말·존댓말이 정해진다).
+  private static final String FORMAL_INFERENCE_PREFIX = "제 추측으로는";
+  private static final String CASUAL_INFERENCE_PREFIX = "내 생각엔";
+  // 존댓말 종결: "~요", "~니다", "~니까"(문장부호·공백 앞).
+  private static final Pattern FORMAL_ENDING = Pattern.compile("(요|니다|니까)[.!?~…\\s]*$");
   // 소리 내어 읽지 않는 기호. 음성 전사를 원문과 비교할 때 불필요하게 막히지 않도록 뺀다.
   // 따옴표는 단어에 붙어 있으므로 그냥 지우고("수채화"를 → 수채화를), 괄호·마크다운 기호는 공백으로 바꾼다.
   private static final Pattern QUOTES = Pattern.compile("[\"“”‘’]");
@@ -36,18 +40,21 @@ public final class AnswerClaims {
   private AnswerClaims() {}
 
   // 저장된 답변으로 음성에서 읽을 문장을 만든다.
-  // 추론 문장 앞에는 "제 추측으로는"을 붙이고, 불확실성이 '확실'이 아니면 그 설명(없으면 기본 문장)을 마지막에 덧붙인다.
+  // 추론 문장 앞에는 그 문장 말투에 맞춰 "제 추측으로는"(존댓말)·"내 생각엔"(반말)을 붙이고,
+  // 불확실성이 '확실'이 아니면 그 설명(없으면 답변 말투에 맞춘 기본 문장)을 마지막에 덧붙인다.
   // 문장 목록이 없는 예전 답변은 답변 전체를 읽는다.
   public static String speech(Map<String, Object> response) {
     List<String> sentences = new ArrayList<>();
     for (Object claim : JsonUtils.list(response.get("claims"))) {
       String text = readable(JsonUtils.text(JsonUtils.path(claim, "text")));
       if (text.isEmpty()) continue;
-      if ("INFERENCE".equals(JsonUtils.text(JsonUtils.path(claim, "type"))) && !text.startsWith(INFERENCE_PREFIX)) {
-        text = INFERENCE_PREFIX + " " + text;
+      if ("INFERENCE".equals(JsonUtils.text(JsonUtils.path(claim, "type")))
+          && !text.startsWith(FORMAL_INFERENCE_PREFIX) && !text.startsWith(CASUAL_INFERENCE_PREFIX)) {
+        text = (formal(text) ? FORMAL_INFERENCE_PREFIX : CASUAL_INFERENCE_PREFIX) + " " + text;
       }
       sentences.add(text);
     }
+    boolean formalAnswer = !sentences.isEmpty() && formal(sentences.getLast());
     if (sentences.isEmpty()) {
       String answer = readable(JsonUtils.text(response.get("answer")));
       if (!answer.isEmpty()) sentences.add(answer);
@@ -56,10 +63,20 @@ public final class AnswerClaims {
     String level = JsonUtils.text(uncertainty.get("level"));
     if (!sentences.isEmpty() && !level.isEmpty() && !"CERTAIN".equals(level)) {
       String note = readable(JsonUtils.text(uncertainty.get("note")));
-      if (note.isEmpty()) note = "UNCERTAIN".equals(level) ? "확실하지 않은 내용이에요." : "일부는 확실하지 않아요.";
+      if (note.isEmpty()) {
+        boolean uncertain = "UNCERTAIN".equals(level);
+        note = formalAnswer
+            ? (uncertain ? "확실하지 않은 내용이에요." : "일부는 확실하지 않아요.")
+            : (uncertain ? "확실하지 않은 내용이야." : "일부는 확실하지 않아.");
+      }
       sentences.add(note);
     }
     return String.join(" ", sentences);
+  }
+
+  // 문장이 존댓말 종결("~요", "~니다", "~니까")로 끝나는지 본다. 아니면 반말로 본다.
+  static boolean formal(String text) {
+    return FORMAL_ENDING.matcher(text).find();
   }
 
   // 읽지 않는 기호를 빼고 연속 공백을 하나로 줄인다.

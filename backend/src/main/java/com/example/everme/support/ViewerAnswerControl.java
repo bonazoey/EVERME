@@ -1,5 +1,7 @@
 package com.example.everme.support;
 
+import java.time.Instant;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 // 대변인 답변 한 건의 진행 단계 알림과 중지 요청을 관리한다.
@@ -8,12 +10,28 @@ import java.util.function.Consumer;
 public final class ViewerAnswerControl {
   private final String viewerEmail;
   private final Consumer<String> status;
+  // 다른 대화를 보다 돌아온 화면이 진행 중인 답변을 다시 찾을 수 있게 남기는 정보(대화 ID·요청 ID·질문·시작 시각·현재 단계)
+  private final Long sessionId;
+  private final UUID requestId;
+  private final String question;
+  private final Instant startedAt = Instant.now();
+  private volatile String stage = "searching";
+  // 검증 전 답변 초안(지금까지 받은 문장 전체)과 초안을 화면에 보내는 함수
+  private volatile String draft = "";
+  private volatile Consumer<String> draftListener = text -> {};
   private Thread worker;
   private boolean cancelled;
   private boolean saving;
 
   public ViewerAnswerControl(String viewerEmail, Consumer<String> status) {
+    this(viewerEmail, null, null, null, status);
+  }
+
+  public ViewerAnswerControl(String viewerEmail, Long sessionId, UUID requestId, String question, Consumer<String> status) {
     this.viewerEmail = viewerEmail;
+    this.sessionId = sessionId;
+    this.requestId = requestId;
+    this.question = question;
     this.status = status;
   }
 
@@ -26,13 +44,50 @@ public final class ViewerAnswerControl {
     return viewerEmail;
   }
 
+  public Long getSessionId() {
+    return sessionId;
+  }
+
+  public UUID getRequestId() {
+    return requestId;
+  }
+
+  public String getQuestion() {
+    return question;
+  }
+
+  public Instant getStartedAt() {
+    return startedAt;
+  }
+
+  // 가장 최근에 알린 진행 단계(searching·thinking·…·checking)
+  public String getStage() {
+    return stage;
+  }
+
+  public String getDraft() {
+    return draft;
+  }
+
+  // 초안을 받을 함수를 정한다(스트림 요청만 쓴다).
+  public void onDraft(Consumer<String> listener) {
+    this.draftListener = listener;
+  }
+
+  // 검증 전 답변 초안을 기록하고 알린다. 중지된 뒤에는 보내지 않는다.
+  public void draft(String text) {
+    this.draft = text;
+    if (!isCancelled()) draftListener.accept(text);
+  }
+
   // 답변을 만드는 작업 스레드를 연결한다.
   public synchronized void attach(Thread worker) {
     this.worker = worker;
   }
 
-  // 진행 단계를 알린다. 중지된 뒤에는 보내지 않는다.
+  // 진행 단계를 기록하고 알린다. 중지된 뒤에는 보내지 않는다.
   public void status(String stage) {
+    this.stage = stage;
     if (!isCancelled()) status.accept(stage);
   }
 

@@ -224,7 +224,7 @@ public class CloneConversationService {
   }
 
   // FR-059: 저장된 답변을 음성으로 읽을 문장을 만든다. 지금 등급으로 가린 답변은 읽지 않는다.
-  // 문장 규칙(추론 앞 "제 추측으로는", 불확실 안내)은 AnswerClaims.speech가 정한다.
+  // 문장 규칙(추론 앞 "제 추측으로는"·"내 생각엔", 불확실 안내)은 AnswerClaims.speech가 정한다.
   public String speech(String owner, String viewer, Long sessionId, Long messageId, int maxAccessLevel) {
     Map<String, Object> response = storedResponse(owner, viewer, sessionId, messageId);
     if (!answerVisible(response, maxAccessLevel)) {
@@ -468,6 +468,14 @@ public class CloneConversationService {
     Map<String, Object> request = JsonUtils.object();
     request.put("cloneName", row.get("name").toString());
     request.put("accessLevel", maxAccessLevel);
+    // 지금 대화 중인 정보이용자의 회원 이름. "너 나 알아?"에 이 이름으로 소유자 기록을 검색하고, 기록이 없으면 모른다고 답한다.
+    // 소유자가 붙인 그룹 이름은 소유자만 보는 분류라 넣지 않는다.
+    Object viewerName = records.requireMember(actor).get("name");
+    if (viewerName != null && !viewerName.toString().isBlank()) request.put("viewerName", viewerName.toString());
+    // 말투 카드: 소유자 분석의 언어·표현 점수로 만든 지시문. 표현 방식에만 쓰고 근거로 인용하지 않는다(ViewerPrompts [말투 카드 persona]).
+    List<String> style = cloneTools.speakingStyle(user);
+    if (!style.isEmpty()) request.put("persona", Map.of("style", style));
+    log.info("viewer_persona sessionId={} styleLines={}", sessionId, style.size());
     request.put("ownerSources", sources);
     request.putAll(contexts.prepare(sessionId));
     for (String field : List.of("recent", "summaries")) {
@@ -509,8 +517,12 @@ public class CloneConversationService {
       }
       List<Map<String, Object>> tools = new ArrayList<>();
       for (ToolCallback callback : callbacks.values()) tools.add(cloneTools.descriptor(callback));
+      // 모델 응답은 스트림으로 받는다. 중지하면 받는 도중에도 연결을 바로 끊는다.
+      // 받는 동안 답변 문장을 "검증 전 초안"으로 화면에 흘려보내고, 검증·저장을 마친 답변(done)이 초안을 대신한다.
+      com.example.everme.support.ClaimTextStream drafts = new com.example.everme.support.ClaimTextStream(json, control::draft);
       Map<String, Object> response =
-          ai.respond(knowledgeEnabled ? ViewerPrompts.KNOWLEDGE_ANSWER : ViewerPrompts.CLONE_ANSWER, knowledgeEnabled ? com.example.everme.support.KnowledgeResults.compact(json, input) : input, schemas.answer(), tools);
+          ai.streamRespond(knowledgeEnabled ? ViewerPrompts.KNOWLEDGE_ANSWER : ViewerPrompts.CLONE_ANSWER, knowledgeEnabled ? com.example.everme.support.KnowledgeResults.compact(json, input) : input, schemas.answer(), tools,
+              drafts::accept, control::isCancelled);
       requireNotCancelled(control);
       if (!"completed".equals(JsonUtils.text(response.get("status")))) {
         throw ApiException.invalid("도구 응답이 완료되지 않았습니다.");
@@ -643,6 +655,12 @@ public class CloneConversationService {
     if (knowledgeEnabled) knowledgeResults.log(JsonUtils.list(finalAnswer.get("evidenceIds")).size());
     String stage = JsonUtils.text(finalAnswer.get("stage"));
     List<Object> evidenceIds = JsonUtils.list(finalAnswer.get("evidenceIds"));
+    // 근거 없이 안내(NOTE)만 한 답을 모델이 예전 단계명 CONTEXT로 표시하는 경우가 있다("너 나 알아?" → 이름 안내).
+    // 인용이 없으니 대화 문맥 단계(CHAT_CONTEXT)와 같으므로 그 단계로 맞춘다. 근거를 인용한 CONTEXT는 그대로 검증한다.
+    if (knowledgeEnabled && "CONTEXT".equals(stage) && evidenceIds.isEmpty() && AnswerEvidence.notesOnly(finalAnswer)) {
+      stage = "CHAT_CONTEXT";
+      finalAnswer.put("stage", stage);
+    }
     if ((!knowledgeEnabled && "MEMORY".equals(stage) && !memoryUsed)
         || ("PROFILE".equals(stage) && (!profileUsed || !JsonUtils.bool(finalAnswer.get("inferred"))))
         || (!knowledgeEnabled && "INSUFFICIENT".equals(stage) && !memoryUsed)) {
@@ -651,6 +669,8 @@ public class CloneConversationService {
     if (!JsonUtils.isList(finalAnswer.get("evidenceIds"))
         || (!"INSUFFICIENT".equals(stage) && evidenceIds.isEmpty()
             && !(knowledgeEnabled && "CHAT_CONTEXT".equals(stage) && AnswerEvidence.notesOnly(finalAnswer)))) {
+      log.warn("viewer_answer_rejected reason=no_evidence sessionId={} stage={} notesOnly={}",
+          sessionId, stage, AnswerEvidence.notesOnly(finalAnswer));
       throw ApiException.invalid("답변 근거가 없습니다.");
     }
     for (Object id : evidenceIds) {
