@@ -42,21 +42,11 @@ export function refreshOwnerTopics(jwt) {
   if (pendingOwnerTopics.has(jwt)) return pendingOwnerTopics.get(jwt);
   // 동시에 발생한 요청만 공유하고 완료된 결과는 저장하지 않는다.
   const pending = getOwnerTopics(jwt).then(({ data }) => {
-    const questions = Array.isArray(data) ? data.filter((item) => typeof item === "string" && item.trim()).slice(0, 3) : [];
+    const questions = Array.isArray(data) ? data.filter((item) => typeof item?.domain === "string" && typeof item?.text === "string" && item.text.trim()) : [];
     return questions;
   }).finally(() => pendingOwnerTopics.delete(jwt));
   pendingOwnerTopics.set(jwt, pending);
   return pending;
-}
-
-export function sendOwnerMessage(jwt, conversationId, content, selectedQuestion) {
-  const path = conversationId
-    ? `/api/owner/${conversationId}/messages`
-    : "/api/owner";
-  return api.post(path, { content, selectedQuestion }, {
-    headers: { Authorization: `Bearer ${jwt}` },
-    timeout: 120000,
-  });
 }
 
 export async function streamOwnerMessage(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice = false) {

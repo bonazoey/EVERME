@@ -12,7 +12,6 @@ import com.example.everme.service.AccessHistoryService;
 import com.example.everme.service.CloneConversationService;
 import com.example.everme.service.ConversationAccessService;
 import com.example.everme.service.OwnerAudioService;
-import com.example.everme.service.OwnerRealtimeService;
 import com.example.everme.dto.ApiResponse;
 import com.example.everme.entity.SessionMessages;
 import jakarta.validation.Valid;
@@ -34,20 +33,18 @@ public class ViewerConversationController {
     private final ConversationAccessService access;
     // 음성 입력 연결·답변 음성 생성은 소유자 대화의 음성 서비스(이민형 담당)를 그대로 호출한다.
     private final ObjectProvider<OwnerAudioService> audioProvider;
-    private final ObjectProvider<OwnerRealtimeService> realtimeProvider;
     // 진행 중인 스트림 질문(requestId별). 중지 요청은 질문한 이용자 본인만 할 수 있다.
     private final ConcurrentHashMap<UUID, ViewerAnswerControl> activeAnswers = new ConcurrentHashMap<>();
     // 클론 접근 이력(FR-078): 대화 시작·질문·근거 조회·음성 연결·답변 음성의 허용·거부를 남긴다.
     private final AccessHistoryService accessHistory;
 
     public ViewerConversationController(ApiMemberContext members, ObjectProvider<CloneConversationService> conversations, ConversationAccessService access,
-            ObjectProvider<OwnerAudioService> audioProvider, ObjectProvider<OwnerRealtimeService> realtimeProvider,
+            ObjectProvider<OwnerAudioService> audioProvider,
             AccessHistoryService accessHistory) {
         this.members = members;
         this.conversations = conversations;
         this.access = access;
         this.audioProvider = audioProvider;
-        this.realtimeProvider = realtimeProvider;
         this.accessHistory = accessHistory;
     }
 
@@ -83,11 +80,7 @@ public class ViewerConversationController {
         return service;
     }
 
-    private OwnerRealtimeService realtimeService() {
-        OwnerRealtimeService service = realtimeProvider.getIfAvailable();
-        if (service == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "음성 서비스를 사용할 수 없습니다.");
-        return service;
-    }
+
 
     private CloneConversationService service() {
         CloneConversationService service = conversations.getIfAvailable();
@@ -311,14 +304,14 @@ public class ViewerConversationController {
                 .header("Cache-Control", "private, no-store").body(wav);
     }
 
-    // 대변인 대화의 실시간 음성 입력 연결을 만든다. 듣기·발화 구분·전사만 하며 모델이 스스로 답하지 않는다(OwnerRealtimeService 설정).
+    // 대변인 대화의 실시간 음성 입력 연결을 만든다. 듣기·발화 구분·전사만 하며 모델이 스스로 답하지 않는다(OwnerAudioService 설정).
     // 대화할 클론의 이용 권한이 있어야 연결한다.
     @PostMapping(value = "/realtime", consumes = "application/sdp")
     public ResponseEntity<Map<String, String>> connectRealtime(@RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestParam("ownerEmail") String ownerEmail, @RequestBody String sdp) {
         String viewer = members.email(authorization);
         checkAndRecord(ownerEmail, viewer, null, AccessHistoryService.VOICE_CONNECT);
-        return ResponseEntity.ok().header("Cache-Control", "no-store").body(realtimeService().connect(viewer, sdp));
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(audioService().connect(viewer, sdp));
     }
 
     // 이용자 본인의 실시간 음성 연결을 종료한다. 이미 끝난 연결도 성공으로 처리한다.
@@ -326,7 +319,7 @@ public class ViewerConversationController {
     public ResponseEntity<Void> disconnectRealtime(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("id") UUID id) {
         String viewer = members.email(authorization);
-        realtimeService().disconnect(viewer, id);
+        audioService().disconnect(viewer, id);
         return ResponseEntity.noContent().build();
     }
 

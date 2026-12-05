@@ -34,7 +34,7 @@ import jakarta.servlet.http.HttpServletResponse;
 public class JwtService {
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+$");
     private static final String DEVICE_COOKIE = "everme_device";
-    private static final long ACCESS_SECONDS = 15 * 60;
+    private static final long ACCESS_SECONDS = 30;
     private static final long REFRESH_SECONDS = 14 * 24 * 60 * 60;
     private static final String DEVICE_ATTRIBUTE = JwtService.class.getName() + ".deviceId";
     private final SecretKey secretKey;

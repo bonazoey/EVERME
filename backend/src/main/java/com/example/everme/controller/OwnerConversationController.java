@@ -10,18 +10,14 @@ import com.example.everme.dto.owner.ConversationListRequest;
 import com.example.everme.dto.owner.ConversationStreamRequest;
 import com.example.everme.dto.owner.MessageAudioRequest;
 import com.example.everme.common.ApiMemberContext;
-import com.example.everme.service.OwnerDialogueService;
 import com.example.everme.service.OwnerConversationService;
 import com.example.everme.service.OwnerAudioService;
-import com.example.everme.service.OwnerRealtimeService;
 import com.example.everme.dto.QueryResponse;
 import com.example.everme.entity.Sessions;
 import com.example.everme.entity.SessionMessages;
 import com.example.everme.support.ActiveConversationStream;
 import com.example.everme.support.OwnerSseEvents;
-import com.example.everme.service.OwnerStreamService;
 import jakarta.validation.Valid;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.MediaType;
@@ -38,26 +34,19 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.RestController;
 
-// 대화 관리는 대화 서비스에, 메시지 전송과 후속 분석은 대화 조율 서비스에 연결한다.
+// 대화 관리·스트리밍 메시지 전송을 대화 서비스에 연결한다.
 @RestController
 @RequestMapping(value = "/api/owner", produces = "application/json")
 public class OwnerConversationController {
     private final ApiMemberContext members;
     private final OwnerConversationService conversationService;
-    private final OwnerDialogueService dialogueService;
     private final OwnerAudioService audioService;
-    private final OwnerRealtimeService realtimeService;
-    private final OwnerStreamService streamService;
 
     public OwnerConversationController(ApiMemberContext members, OwnerConversationService conversationService,
-            OwnerDialogueService dialogueService, OwnerAudioService audioService, OwnerRealtimeService realtimeService,
-            OwnerStreamService streamService) {
+            OwnerAudioService audioService) {
         this.members = members;
         this.conversationService = conversationService;
-        this.dialogueService = dialogueService;
         this.audioService = audioService;
-        this.realtimeService = realtimeService;
-        this.streamService = streamService;
     }
 
     // 인증된 사용자의 실시간 음성 입력 연결을 생성한다.
@@ -65,7 +54,7 @@ public class OwnerConversationController {
     public ResponseEntity<Map<String, String>> connectRealtime(
             @RequestHeader(value = "Authorization", required = false) String authorization, @RequestBody String sdp) {
         String email = members.email(authorization);
-        return ResponseEntity.ok().header("Cache-Control", "no-store").body(realtimeService.connect(email, sdp));
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(audioService.connect(email, sdp));
     }
 
     // 발급받은 사용자 본인의 실시간 음성 연결을 종료한다.
@@ -73,7 +62,7 @@ public class OwnerConversationController {
     public ResponseEntity<Void> disconnectRealtime(
             @RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("id") UUID id) {
         String email = members.email(authorization);
-        realtimeService.disconnect(email, id);
+        audioService.disconnect(email, id);
         return ResponseEntity.noContent().build();
     }
 
@@ -90,14 +79,6 @@ public class OwnerConversationController {
         int from = (int) Math.min((long) page * size, sessions.size());
         int to = (int) Math.min((long) from + size, sessions.size());
         return ResponseEntity.ok(sessions.subList(from, to));
-    }
-
-    /** FR-022: 본인 대화 생성. 서버가 kind=personal과 인증 참여자를 결정한다. */
-    @PostMapping("")
-    public ResponseEntity<?> create(@RequestHeader(value = "Authorization", required = false) String authorization, @Valid @RequestBody MessageRequest request) {
-        String email = members.email(authorization);
-        return ResponseEntity.status(HttpStatus.CREATED).body(QueryResponse.Detail.from(
-                dialogueService.create(email, request.getContent(), request.getSelectedQuestion(), null, () -> false)));
     }
 
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -122,7 +103,7 @@ public class OwnerConversationController {
     public ResponseEntity<Void> stopStream(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable UUID requestId) {
         String email = members.email(authorization);
-        if (!streamService.stop(email, requestId)) return ResponseEntity.notFound().build();
+        if (!conversationService.stop(email, requestId)) return ResponseEntity.notFound().build();
         return ResponseEntity.noContent().build();
     }
 
@@ -131,12 +112,12 @@ public class OwnerConversationController {
         SseEmitter emitter = new SseEmitter(180_000L);
         ActiveConversationStream active;
         if (conversationId == null) {
-            active = streamService.startNew(email, requestId, content, selectedQuestion, voice, new OwnerSseEvents(emitter));
+            active = conversationService.startNew(email, requestId, content, selectedQuestion, voice, new OwnerSseEvents(emitter));
         } else {
             SessionMessages message = new SessionMessages();
             message.setSessionId(conversationId);
             message.setUserText(content);
-            active = streamService.start(email, requestId, message, selectedQuestion, voice, new OwnerSseEvents(emitter));
+            active = conversationService.start(email, requestId, message, selectedQuestion, voice, new OwnerSseEvents(emitter));
         }
         emitter.onTimeout(active::cancel);
         emitter.onError(failure -> active.cancel());
@@ -172,17 +153,6 @@ public class OwnerConversationController {
             @PathVariable("conversationId") Long conversationId) {
         conversationService.deactivate(members.email(authorization), conversationId);
         return ResponseEntity.noContent().build();
-    }
-
-    /** FR-009,014~016,021: 사용자 메시지 저장·AI 대화. 정보 추출·ETL 예약은 후속 서비스 내부 작업. */
-    @PostMapping("/{conversationId}/messages")
-    public ResponseEntity<QueryResponse.Detail> send(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @Valid @RequestBody MessageRequest request) {
-        String email = members.email(authorization);
-        SessionMessages message = new SessionMessages();
-        message.setSessionId(conversationId);
-        message.setUserText(request.getContent());
-        return ResponseEntity.ok(QueryResponse.Detail.from(
-                dialogueService.message(email, message, request.getSelectedQuestion(), null, () -> false)));
     }
 
     /** FR-013: 저장된 답변을 SSE로 전송한다. 생성 중 실시간 조각은 메시지 전송 스트림에서 받는다. */
@@ -290,7 +260,7 @@ public class OwnerConversationController {
 
     /** FR-017: 대화 주제 추천. */
     @GetMapping("/topics")
-    public ResponseEntity<List<String>> topics(
+    public ResponseEntity<?> topics(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         return ResponseEntity.ok(conversationService.conversationStarters(members.email(authorization)));
     }

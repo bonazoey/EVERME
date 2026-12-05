@@ -475,6 +475,7 @@ public class MemberController {
     public ResponseEntity<Void> withdraw(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = apiMemberContext.email(authorization);
         if (!memberService.withdraw(email)) return ResponseEntity.status(401).build();
+        jwtService.clearRefreshCookie();
         return ResponseEntity.noContent().build();
     }
 
