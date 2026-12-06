@@ -2,7 +2,7 @@
 
 import { createUuid } from "@/common/uuid";
 
-import { Fragment, useContext, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useContext, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
 import { correctOwnerMessage, deleteOwnerMessage, getOwnerConversation, getOwnerMessageAudio, refreshOwnerTopics, regenerateOwnerMessage, stopOwnerMessage, stopOwnerMessageAudio, streamOwnerMessage } from "@/app/apis/conversationApi";
 import { useRouter } from "next/navigation";
@@ -50,6 +50,36 @@ const defaultQuestionSets = [
     "요즘 어떤 생각을 자주 하시나요?",
   ],
 ];
+
+const questionDomains = [
+    { domain: "emotion", label: "감정", fallback: ["요즘 가장 자주 느끼는 감정은 무엇인가요?", "기분이 가라앉을 때 어떻게 마음을 달래나요?", "최근 마음이 따뜻해진 순간은 언제였나요?"] },
+    { domain: "values", label: "가치관", fallback: ["삶에서 가장 중요하게 생각하는 것은 무엇인가요?", "어떤 상황에서도 지키고 싶은 원칙이 있나요?", "스스로 잘 살고 있다고 느끼는 순간은 언제인가요?"] },
+    { domain: "interests", label: "관심사", fallback: ["요즘 어떤 것에 푹 빠져 있나요?", "새롭게 배워 보고 싶은 것이 있나요?", "시간 가는 줄 모르고 즐기는 활동은 무엇인가요?"] },
+    { domain: "decision", label: "의사결정", fallback: ["중요한 결정을 내릴 때 무엇을 먼저 생각하나요?", "선택이 어려울 때 누구의 조언을 구하나요?", "최근 내린 결정 중 마음에 드는 선택은 무엇인가요?"] },
+    { domain: "habits", label: "습관", fallback: ["매일 빠뜨리지 않고 하는 습관이 있나요?", "하루를 시작할 때 가장 먼저 무엇을 하나요?", "새롭게 만들거나 바꾸고 싶은 습관이 있나요?"] },
+    { domain: "relations", label: "대인관계", fallback: ["어떤 사람과 함께할 때 가장 편안한가요?", "가까운 사람과 의견이 다르면 어떻게 풀어 가나요?", "소중한 사람과 관계를 유지하기 위해 무엇을 하나요?"] },
+    { domain: "expression", label: "표현 방식", fallback: ["내 생각이나 마음을 다른 사람에게 어떻게 표현하나요?", "고마운 마음이 들 때 어떻게 전하나요?", "말보다 글로 마음을 전하는 것이 편할 때가 있나요?"] },
+];
+
+// 새로고침 직전 질문은 제외하고 영역별 대표 질문을 고른다. 저장소에는 질문 대신 번호만 남긴다.
+function pickTopicQuestions(questions) {
+    return questionDomains.map((category) => {
+        const recommended = [...new Set(questions.filter((question) => question.domain === category.domain).map((question) => question.text.trim()))];
+        const candidates = recommended.length > 1 ? recommended : [...new Set([...recommended, ...category.fallback])];
+        const key = `everme.topic-index.${category.domain}`;
+        let previous = -1;
+        try {
+            const stored = sessionStorage.getItem(key);
+            if (stored !== null) previous = Number(stored);
+        } catch { /* 저장소가 차단되어도 질문 선택은 계속한다. */ }
+        const indices = candidates.map((_, index) => index).filter((index) => index !== previous);
+        const index = indices[Math.floor(Math.random() * indices.length)];
+        try {
+            sessionStorage.setItem(key, String(index));
+        } catch { /* 저장소가 차단된 경우 다음 새로고침의 중복 방지만 생략한다. */ }
+        return { domain: category.domain, text: candidates[index] };
+    });
+}
 
 // 대변인 스트림의 진행 단계(status 이벤트)를 대기 문구로 바꾼다.
 const viewerProgressLabels = {
@@ -288,7 +318,9 @@ export default function ChatContent({
 }) {
   const base = viewer ? "/viewer/chat" : "/owner/chat";
   const router = useRouter();
-  const { jwt } = useContext(AuthContext);
+  const { jwt, authRevision } = useContext(AuthContext);
+  const authenticated = Boolean(jwt);
+  const currentToken = useEffectEvent(() => jwt);
   const [sending, setSending] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [loading, setLoading] = useState(!viewer && /^\d+$/.test(conversationId ?? ""));
@@ -299,8 +331,8 @@ export default function ChatContent({
     const active = streamRef.current;
     if (!active) return;
     active.controller.abort();
-    void stopOwnerMessage(jwt, active.requestId).catch(() => {});
-  }, [jwt]);
+    void stopOwnerMessage(currentToken(), active.requestId).catch(() => {});
+  }, [authenticated, authRevision]);
   const audioRef = useRef(null);
   const audioStoppingRef = useRef(Promise.resolve());
   const warmingAudioRef = useRef(new Map());
@@ -330,6 +362,7 @@ export default function ChatContent({
   const [topicsError, setTopicsError] = useState(false);
   const [topicsRetry, setTopicsRetry] = useState(0);
   const [selectedQuestion, setSelectedQuestion] = useState(null);
+  const [featuredDomain, setFeaturedDomain] = useState("emotion");
   const [editing, setEditing] = useState(false);
   const [regeneratingTurn, setRegeneratingTurn] = useState(null);
   const [answerFeedback, setAnswerFeedback] = useState({});
@@ -610,9 +643,9 @@ export default function ChatContent({
     void stopViewerMessage(jwt, active.requestId).catch(() => {});
   }
   useEffect(() => {
-    if (!serverConversation || !jwt) return;
+    if (!serverConversation || !authenticated) return;
     const controller = new AbortController();
-    getOwnerConversation(jwt, conversationId, controller.signal)
+    getOwnerConversation(currentToken(), conversationId, controller.signal)
       .then(({ data }) => {
         setSentTurns(data.turns.map((turn) => ({
           id: turn.id, user: turn.user_text, assistant: turn.assistant_text,
@@ -624,10 +657,10 @@ export default function ChatContent({
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [serverConversation, conversationId, jwt, completeConversation, mode, base]);
+  }, [serverConversation, conversationId, authenticated, authRevision, completeConversation, mode, base]);
 
   useEffect(() => {
-    if (viewer || serverConversation || !jwt) return;
+    if (viewer || serverConversation || !authenticated) return;
     const controller = new AbortController();
     Promise.resolve().then(() => {
       if (controller.signal.aborted) return;
@@ -635,16 +668,17 @@ export default function ChatContent({
       setTopicsError(false);
       setSuggestedQuestions([]);
     });
-    refreshOwnerTopics(jwt)
+    refreshOwnerTopics(currentToken())
       .then((questions) => {
         if (controller.signal.aborted) return;
-        setSuggestedQuestions(questions);
+        setSuggestedQuestions(pickTopicQuestions(questions));
+        setSelectedQuestion(null);
         setTopicsError(false);
       })
       .catch(() => { if (!controller.signal.aborted) setTopicsError(true); })
       .finally(() => { if (!controller.signal.aborted) setTopicsLoading(false); });
     return () => controller.abort();
-  }, [viewer, serverConversation, jwt, topicsRetry]);
+  }, [viewer, serverConversation, authenticated, authRevision, topicsRetry]);
 
   async function send(text, { voice = false } = {}) {
     if (viewer) {
@@ -847,7 +881,16 @@ export default function ChatContent({
     }
   }
   const questionSets = defaultQuestionSets;
-  const ownerQuestions = [...new Set([...suggestedQuestions, ...questionSets[0]])].slice(0, 3);
+  const ownerQuestions = questionDomains.map((category) => ({
+      ...category,
+      text: suggestedQuestions.find((question) => question.domain === category.domain)?.text ?? category.fallback[0],
+  }));
+  const featuredQuestion = ownerQuestions.find((question) => question.domain === featuredDomain) ?? ownerQuestions[0];
+
+  function toggleQuestion(question) {
+      setFeaturedDomain(question.domain);
+      setSelectedQuestion((current) => current === question.text ? null : question.text);
+  }
   return (
     <div className="flex h-full min-h-0">
       <div
@@ -904,13 +947,19 @@ export default function ChatContent({
               )}
                 {!viewer && (!topicsLoading || suggestedQuestions.length > 0) && !topicsError ? (
                   <div className="mx-auto mt-5 max-w-160 text-left">
-                    <p className="mb-3 text-center text-sm font-semibold text-green">이런 이야기부터 시작해 볼까요?</p>
-                    <div className="space-y-2">
-                      {ownerQuestions.map((question, index) => (
-                        <button key={question} type="button" onClick={() => setSelectedQuestion(question)}
-                          aria-pressed={selectedQuestion === question}
-                          className={`block w-full rounded-2xl border px-4 py-3 text-left text-sm text-ink ${selectedQuestion === question ? "border-green bg-green-light" : "border-transparent bg-surface hover:border-green"}`}>
-                          <span className="mr-2 font-semibold text-green">{index + 1}.</span>{question}
+                    <p className="mb-3 text-center text-sm font-semibold text-green">오늘의 질문</p>
+                    <button type="button" onClick={() => toggleQuestion(featuredQuestion)}
+                      aria-pressed={selectedQuestion === featuredQuestion.text}
+                      className={`block min-h-36 w-full rounded-3xl border p-6 text-left text-ink [@media(max-width:_760px)]:p-5 ${selectedQuestion === featuredQuestion.text ? "border-green bg-green-light" : "border-line bg-surface hover:border-green"}`}>
+                      <span className="mb-3 block text-sm font-semibold text-green">{featuredQuestion.label}</span>
+                      <span className="block text-xl font-semibold leading-relaxed [@media(max-width:_760px)]:text-lg">{featuredQuestion.text}</span>
+                    </button>
+                    <div className="mt-4 flex flex-wrap justify-center gap-2">
+                      {ownerQuestions.map((question) => (
+                        <button key={question.domain} type="button" onClick={() => toggleQuestion(question)}
+                          aria-pressed={selectedQuestion === question.text}
+                          className={`rounded-full border px-4 py-2 text-sm text-green hover:border-green hover:bg-green-light ${selectedQuestion === question.text ? "border-green bg-green-light" : "border-line bg-white"}`}>
+                          {question.label}
                         </button>
                       ))}
                     </div>
@@ -1187,10 +1236,6 @@ export default function ChatContent({
           )}
           {loading && <p role="status" className="text-center text-muted">대화를 불러오는 중…</p>}
           {error && <p role="alert" className="text-center text-muted">{error}</p>}
-          {!viewer && empty && selectedQuestion && <p className="mx-auto mb-2 max-w-200 text-sm text-green">
-            이야기 소재: {selectedQuestion}
-            <button type="button" className="ml-2 underline" onClick={() => setSelectedQuestion(null)}>선택 해제</button>
-          </p>}
           {viewer && !viewerBlocked && !viewerContinuable ? (
             <div className="mx-auto mb-2 flex w-full max-w-200 flex-wrap items-center justify-center gap-3 text-center text-muted">
               <p role="status" className="m-0">
@@ -1204,7 +1249,7 @@ export default function ChatContent({
               </Button>
             </div>
           ) : (
-            !viewerBlocked && <ChatInput key={`${jwt}:${viewer}:${conversationId ?? "new"}`} jwt={jwt} onSend={send} onStop={viewer ? stopViewerResponse : stopResponse}
+            !viewerBlocked && <ChatInput key={`${authRevision}:${authenticated}:${viewer}:${conversationId ?? "new"}`} jwt={jwt} onSend={send} onStop={viewer ? stopViewerResponse : stopResponse}
               onVoiceTurn={viewer && !clone ? undefined : (text) => send(text, { voice: true })}
               voiceApi={viewer ? viewerVoiceApi : undefined}
               onVoiceStart={() => { stopAudio(); setVoiceActive(true); }}

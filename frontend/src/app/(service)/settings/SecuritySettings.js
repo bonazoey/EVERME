@@ -28,7 +28,8 @@ function deviceLocation(ipAddress) {
 }
 
 export default function SecuritySettings({ modal, onClose }) {
-  const { jwt, clearAuth } = useContext(AuthContext);
+  const { jwt, clearAuth, authRevision } = useContext(AuthContext);
+  const authenticated = Boolean(jwt);
   const router = useRouter();
   const [sessions, setSessions] = useState([]);
   const [twoFactor, setTwoFactor] = useState(false);
@@ -37,7 +38,7 @@ export default function SecuritySettings({ modal, onClose }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!jwt || (modal !== "devices" && modal !== "two-factor")) return;
+    if (!authenticated || (modal !== "devices" && modal !== "two-factor")) return;
     let cancelled = false;
     Promise.resolve().then(() => { if (!cancelled) { setLoading(true); setError(""); } });
     const load = modal === "devices" ? getLoginSessions : getTwoFactor;
@@ -48,7 +49,7 @@ export default function SecuritySettings({ modal, onClose }) {
     }).catch(() => { if (!cancelled) setError("설정을 불러오지 못했습니다. 다시 열어 주세요."); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [jwt, modal]);
+  }, [authenticated, authRevision, modal]);
 
   const revoke = async (session) => {
     if (busy) return;

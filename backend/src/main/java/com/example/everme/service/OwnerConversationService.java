@@ -1,8 +1,14 @@
 package com.example.everme.service;
 
-import com.example.everme.common.Log;
-
 import java.time.Instant;
+import com.example.everme.support.ActiveConversationStream;
+import com.example.everme.support.OwnerStreamEvents;
+import com.example.everme.support.StreamingAnswerAudio;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.slf4j.Logger;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -18,14 +24,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.example.everme.ai.Ai;
-import com.example.everme.ai.CloneTools;
-import com.example.everme.prompt.KnowledgePrompts;
-import com.example.everme.support.KnowledgeToolSession;
-import org.springframework.ai.tool.ToolCallback;
 import com.example.everme.ai.Ai.Result;
 import com.example.everme.ai.AiSchemas;
 import com.example.everme.common.AiUsage;
 import com.example.everme.common.JsonUtils;
+import com.example.everme.common.Log;
+import com.example.everme.ai.CloneTools;
+import com.example.everme.prompt.KnowledgePrompts;
+import com.example.everme.support.KnowledgeToolSession;
+import org.springframework.ai.tool.ToolCallback;
 import com.example.everme.common.Vectors;
 import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.ProfileDao;
@@ -38,524 +45,561 @@ import com.example.everme.entity.Sessions;
 import com.example.everme.exception.ApiException;
 import com.example.everme.prompt.OwnerPrompts;
 import com.example.everme.support.AssistantTextStream;
-import com.example.everme.support.Catalog;
 import com.example.everme.support.MessageWriter;
 import com.example.everme.support.Validation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-// 사용자 대화 생성·입력·원문 저장·주제와 이력을 관리한다.
+// 사용자 대화·원문 저장과 스트리밍 실행·취소·음성 전달·후속 분석을 관리한다.
 @Service
 public class OwnerConversationService {
-    private final ConversationKnowledgeService memory;
-    private final SessionDao sessionDao;
-    private final MessageDao messageDao;
-    private final MemberDataService records;
-    private final ObjectMapper json;
-    private final TransactionTemplate tx;
-    private final Catalog catalog;
-    private final AiSchemas schemas;
-    private final Ai ai;
-    private final MessageWriter messages;
-    private final ContextService contexts;
-    private final ProfileDao profileDao;
-    private final CloneTools cloneTools;
-    @org.springframework.beans.factory.annotation.Value("${knowledge.owner-unified-enabled:true}")
-    private boolean ownerUnifiedEnabled = true;
+  private static final Logger log = LoggerFactory.getLogger(OwnerConversationService.class);
+  private final OwnerAudioService audioService;
+  private final AnalysisService analysis;
+  private final AssessmentService assessments;
+  private final ConcurrentHashMap<UUID, ActiveConversationStream> activeStreams = new ConcurrentHashMap<>();
+  private final ConversationKnowledgeService memory;
+  private final SessionDao sessionDao;
+  private final MessageDao messageDao;
+  private final MemberDataService records;
+  private final ObjectMapper json;
+  private final TransactionTemplate tx;
+  private final AiSchemas schemas;
+  private final Ai ai;
+  private final MessageWriter messages;
+  private final ContextService contexts;
+  private final ProfileDao profileDao;
+  private final CloneTools cloneTools;
+  @org.springframework.beans.factory.annotation.Value("${knowledge.owner-unified-enabled:true}")
+  private boolean ownerUnifiedEnabled = true;
 
-    public OwnerConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records,
-            ObjectMapper json, TransactionTemplate tx, Catalog catalog, AiSchemas schemas, Ai ai,
-            MessageWriter messages, ContextService contexts, ConversationKnowledgeService memory, ProfileDao profileDao,
-            CloneTools cloneTools) {
-        this.memory = memory;
-        this.sessionDao = sessionDao;
-        this.messageDao = messageDao;
-        this.records = records;
-        this.json = json;
-        this.tx = tx;
-        this.catalog = catalog;
-        this.schemas = schemas;
-        this.ai = ai;
-        this.messages = messages;
-        this.contexts = contexts;
-        this.profileDao = profileDao;
-        this.cloneTools = cloneTools;
+  public OwnerConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, AiSchemas schemas, Ai ai, MessageWriter messages, ContextService contexts, ConversationKnowledgeService memory, ProfileDao profileDao, OwnerAudioService audioService, AnalysisService analysis, AssessmentService assessments, CloneTools cloneTools) {
+    this.cloneTools = cloneTools;
+    this.audioService = audioService;
+    this.analysis = analysis;
+    this.assessments = assessments;
+    this.memory = memory;
+    this.sessionDao = sessionDao;
+    this.messageDao = messageDao;
+    this.records = records;
+    this.json = json;
+    this.tx = tx;
+    this.schemas = schemas;
+    this.ai = ai;
+    this.messages = messages;
+    this.contexts = contexts;
+    this.profileDao = profileDao;
+  }
+
+  // 최신 완료 평가에 저장된 추천 질문을 모두 조회한다.
+  public List<Map<String, String>> conversationStarters(String email) {
+    List<Map<String, String>> questions = new ArrayList<>();
+    CloneAssessments assessment = profileDao.selectLatestCloneAssessment(email);
+    if (assessment != null) {
+      for (CloneAssessmentDomains domain : profileDao.selectAllCloneAssessmentDomains(assessment.getId())) {
+        if (domain.getMissingInformation() == null) continue;
+        for (Object item : domain.getMissingInformation()) {
+          if (!(item instanceof Map<?, ?> entry) || !"suggestedQuestion".equals(entry.get("type"))
+              || !(entry.get("text") instanceof String value)) continue;
+          String text = value.strip();
+          Map<String, String> question = Map.of("domain", domain.getDomain(), "text", text);
+          if (!text.isEmpty() && !questions.contains(question)) questions.add(question);
+        }
+      }
     }
+    return questions;
+  }
 
-    // 최신 완료 평가에 저장된 추천 질문을 최대 3개 조회한다.
-    public List<String> conversationStarters(String email) {
-        List<String> questions = new ArrayList<>();
-        CloneAssessments assessment = profileDao.selectLatestCloneAssessment(email);
-        if (assessment != null) {
-            for (CloneAssessmentDomains domain : profileDao.selectAllCloneAssessmentDomains(assessment.getId())) {
-                if (domain.getMissingInformation() == null)
-                    continue;
-                for (Object item : domain.getMissingInformation()) {
-                    if (!(item instanceof Map<?, ?> entry) || !"suggestedQuestion".equals(entry.get("type"))
-                            || !(entry.get("text") instanceof String value))
-                        continue;
-                    String text = value.strip();
-                    if (!text.isEmpty() && !questions.contains(text))
-                        questions.add(text);
-                    if (questions.size() == 3)
-                        return questions;
+  // 본인 대화방 제목을 변경한다.
+  public void rename(String email, Sessions session) {
+    Long sessionId = session.getSessionId();
+    String title = session.getTopic();
+    String trimmed = title == null ? "" : title.trim();
+    if (trimmed.isEmpty() || trimmed.length() > 1000) throw ApiException.bad("대화 제목을 확인해 주세요.");
+    if (sessionDao.updateOwnerSessionTopic(email, sessionId, trimmed) == 0) {
+      throw new ApiException(404, "대화방을 찾을 수 없습니다.");
+    }
+  }
+
+  public void deactivate(String email, Long sessionId) {
+    tx.executeWithoutResult(status -> {
+      if (sessionDao.deactivateOwnerSession(email, sessionId) == 0)
+        throw new ApiException(404, "대화방을 찾을 수 없습니다.");
+      contexts.deactivateSession(sessionId);
+    });
+  }
+
+  public Map<String, Object> correctMessage(String email, SessionMessages message) {
+    Validation.text(message.getUserText(), 8000, "메시지");
+    return rewriteMessage(email, message.getSessionId(), message.getId(), message.getUserText(), false);
+  }
+
+  public Map<String, Object> regenerateMessage(String email, Long sessionId, Long messageId) {
+    return rewriteMessage(email, sessionId, messageId, null, true);
+  }
+
+  private Map<String, Object> rewriteMessage(String email, Long sessionId, Long messageId,
+      String requestedContent, boolean regenerate) {
+    Map<String, Object> member = records.requireMember(email);
+    Map<String, Object> session = records.requireOwnerSession(email, sessionId);
+    Map<String, Object> message = messageDao.selectOwnerMessage(email, sessionId, messageId);
+    if (message == null) throw new ApiException(404, "메시지를 찾을 수 없습니다.");
+    if (!mutableMessage(session, message))
+      throw ApiException.conflict("이미 분석된 발언은 수정하거나 답변을 재생성할 수 없습니다.");
+    String content = regenerate ? JsonUtils.text(message.get("user_text")) : requestedContent;
+    Validation.text(content, 8000, "메시지");
+    Map<String, Object> input = new LinkedHashMap<>(contexts.prepareBefore(sessionId, messageId));
+    input.put("memberInformation", JsonUtils.parseMap(json, member.get("information")));
+    input.put("content", content);
+    input.put("topic", JsonUtils.text(session.get("topic")));
+    input.put("suggestedQuestions", List.of());
+    input.put("selectedQuestion", "");
+    String instructions = OwnerPrompts.OWNER_REPLY_WITH_CLASSIFICATION;
+    if (regenerate) {
+      input.put("previousAnswer", JsonUtils.text(message.get("assistant_text")));
+      instructions += "\n" + OwnerPrompts.OWNER_REGENERATE;
+    }
+    Result result = ownerReply(email, sessionId, input, instructions, null, () -> false, true);
+    String reply = JsonUtils.text(result.data().get("assistant"));
+    Validation.text(reply, 20000, "AI 응답");
+    Map<String, Object> classification = replyClassification(result);
+    Map<String, Object> metadata = new LinkedHashMap<>();
+    metadata.put("user_text", content);
+    metadata.put("assistant_text", reply);
+    metadata.put("classification", classification);
+    metadata.put("access_level", Integer.parseInt(JsonUtils.text(classification.get("level")).substring(1)));
+    metadata.put("response", result.data());
+    metadata.put("edited_at", Instant.now().toString());
+    metadata.put("assistant_received_at", Instant.now().toString());
+    String vector = null;
+    try {
+      vector = Vectors.format(ai.embed(List.of(content)).getFirst());
+    } catch (RuntimeException failure) {
+      LoggerFactory.getLogger(OwnerConversationService.class).warn("owner_correction_embedding_deferred", failure);
+    }
+    String embedding = vector;
+    tx.executeWithoutResult(status -> {
+      records.lockMember(email);
+      sessionDao.selectSessionForUpdate(sessionId);
+      if (messageDao.updateOwnerMessageReply(email, sessionId, messageId, content, reply,
+          JsonUtils.text(message.get("user_text")), JsonUtils.text(message.get("assistant_text")),
+          JsonUtils.write(json, metadata), embedding) != 1)
+        throw ApiException.conflict("메시지가 변경되었습니다. 다시 시도해 주세요.");
+      contexts.correctMessage(messageId, content, reply);
+      records.updateRequestedMemory(email, messageId, requestedMemory(result), JsonUtils.text(classification.get("level")));
+    });
+    return batch(email, sessionId);
+  }
+
+  private String requestedMemory(Result result) {
+    String value = JsonUtils.text(result.data().get("requestedMemory")).strip();
+    if (value.length() > 8000) throw ApiException.invalid("기억할 내용이 너무 깁니다.");
+    return value;
+  }
+
+  private Map<String, Object> replyClassification(Result result) {
+    Map<String, Object> classification = JsonUtils.map(result.data().get("userMessageClassification"));
+    String level = JsonUtils.text(classification.get("level"));
+    if (!List.of("L1", "L2", "L3", "L4").contains(level))
+      throw ApiException.invalid("사용자 메시지의 공개 등급 판정이 올바르지 않습니다.");
+    String reason = JsonUtils.text(classification.get("reason"));
+    Validation.text(reason, 1000, "공개 등급 판정 이유");
+    return Map.of("level", level, "reason", reason, "source", "model");
+  }
+
+  public boolean deactivateMessage(String email, Long sessionId, Long messageId) {
+    Map<String, Object> session = records.requireOwnerSession(email, sessionId);
+    Map<String, Object> message = messageDao.selectOwnerMessage(email, sessionId, messageId);
+    if (message == null) throw new ApiException(404, "메시지를 찾을 수 없습니다.");
+    if (!mutableMessage(session, message))
+      throw ApiException.conflict("이미 분석된 발언은 비활성화할 수 없습니다.");
+    return Boolean.TRUE.equals(tx.execute(status -> {
+      sessionDao.selectSessionForUpdate(sessionId);
+      if (messageDao.deactivateOwnerMessage(email, sessionId, messageId) != 1)
+        throw ApiException.conflict("메시지가 변경되었습니다. 다시 시도해 주세요.");
+      contexts.deactivateMessage(messageId);
+      records.updateRequestedMemory(email, messageId, "", "");
+      boolean deleted = sessionDao.deactivateEmptyOwnerSession(email, sessionId) == 1;
+      if (deleted) contexts.deactivateSession(sessionId);
+      return deleted;
+    }));
+  }
+
+  // 본인 대화방의 저장된 AI 답변을 조회한다.
+  public String assistantText(String email, Long sessionId, Long messageId) {
+    records.requireOwnerSession(email, sessionId);
+    Map<String, Object> message = messageDao.selectOwnerMessage(email, sessionId, messageId);
+    if (message == null) throw new ApiException(404, "메시지를 찾을 수 없습니다.");
+    String answer = JsonUtils.text(message.get("assistant_text"));
+    if (answer.isBlank()) throw ApiException.conflict("아직 생성된 AI 답변이 없습니다.");
+    return answer;
+  }
+
+  // 음성 인식 전에 본인 대화방인지 확인한다.
+  public void requireConversation(String email, Long sessionId) {
+    records.requireOwnerSession(email, sessionId);
+  }
+
+  private boolean mutableMessage(Map<String, Object> session, Map<String, Object> message) {
+    if (!"pending".equals(message.get("status"))) return false;
+    Map<String, Object> analysis = JsonUtils.parseMap(json, session.get("analysis"));
+    long ordinal = ((Number) message.get("pair_no")).longValue();
+    if (ordinal <= JsonUtils.longValue(analysis.get("ownerAnalyzedThrough"))) return false;
+    for (Object id : JsonUtils.list(analysis.get("processedSourceIds"))) {
+      if (message.get("id").toString().equals(id.toString())) return false;
+    }
+    return true;
+  }
+
+  private static Map<String, Object> pair(Object user, Object assistant) {
+    Map<String, Object> turn = JsonUtils.object();
+    turn.put("user", user);
+    turn.put("assistant", assistant);
+    return turn;
+  }
+
+  // 사용자 발언의 스트리밍 답변을 생성하고 원문을 저장한다.
+  public Map<String, Object> message(String user, Long existing,
+      String content, List<String> suggestedQuestions, String selectedQuestion,
+      Consumer<String> onDelta, BooleanSupplier cancelled) {
+    try (Log.Timing timing = Log.timing("dialogue.message")) {
+      Instant receivedAt = Instant.now();
+      Validation.text(content, 8000, "메시지");
+      Map<String, Object> member = records.requireMember(user);
+      Map<String, Object> target = existing == null ? null : records.requireOwnerSession(user, existing);
+      String topic = target == null ? "" : JsonUtils.text(target.get("topic"));
+      if (topic.length() > 1000) {
+        throw ApiException.bad("주제를 확인해 주세요.");
+      }
+      List<Map<String, Object>> original = existing == null ? List.<Map<String, Object>>of()
+          : messageDao.selectAllSessionMessages(existing);
+      Map<String, Object> input = new LinkedHashMap<>();
+      input.put("memberInformation", JsonUtils.parseMap(json, member.get("information")));
+      input.put("topic", topic);
+      input.put("content", content);
+      input.put("suggestedQuestions", suggestedQuestions);
+      input.put("selectedQuestion", selectedQuestion == null ? "" : selectedQuestion);
+      if (existing != null)
+        input.putAll(contexts.prepare(existing));
+      timing.mark("load_db_and_prepare_input");
+      String instructions = OwnerPrompts.OWNER_REPLY_WITH_CLASSIFICATION;
+      if (cancelled.getAsBoolean()) throw new CancellationException();
+      Result result = ownerReply(user, existing, input, instructions, onDelta, cancelled, false);
+      timing.mark("answer_llm");
+      if (cancelled.getAsBoolean()) throw new CancellationException();
+      String reply = JsonUtils.text(result.data().get("assistant"));
+      Validation.text(reply, 20000, "AI 응답");
+      List<Object> turns = JsonUtils.array();
+      Map<String, Object> turn = pair(content, reply);
+      turn.put("classification", replyClassification(result));
+      turn.put("requestedMemory", requestedMemory(result));
+      turns.add(turn);
+      timing.mark("validate_turns");
+      if (cancelled.getAsBoolean()) throw new CancellationException();
+      Long batch = storeTurns(
+          user,
+          topic,
+          existing,
+          target,
+          original,
+          turns,
+          receivedAt,
+          Instant.now());
+      timing.mark("store_turns_including_topic");
+      Map<String, Object> response = batch(user, batch);
+      response.put("metrics", AiUsage.metrics(result));
+      timing.mark("read_response_from_db");
+      timing.success();
+      return response;
+    }
+  }
+
+  // 주제를 확정하고 실제 사용자 대화 원문과 분석 체크포인트를 함께 저장한다.
+  private Long storeTurns(
+      String user,
+      String topic,
+      Long existing,
+      Map<String, Object> target,
+      List<Map<String, Object>> original,
+      List<Object> turns,
+      Instant receivedAt,
+      Instant answeredAt) {
+    try (Log.Timing timing = Log.timing("dialogue.store")) {
+      String resolvedTopic = topic;
+      String topicSource = target == null ? "" : JsonUtils.text(
+          JsonUtils.parseMap(json, target.get("analysis")).get("topicSource"));
+      boolean needsTopic = topic.isBlank() || "provisional".equals(topicSource)
+          || (target != null && target.containsKey("stored_topic")
+              && JsonUtils.text(target.get("stored_topic")).isBlank());
+      if (needsTopic) {
+        topicSource = "provisional";
+        if (resolvedTopic.isBlank()) {
+          String firstUserText = original.isEmpty()
+              ? JsonUtils.text(JsonUtils.path(turns.getFirst(), "user"))
+              : JsonUtils.text(original.getFirst().get("user_text"));
+          String compact = firstUserText.strip().replaceAll("\\s+", " ");
+          resolvedTopic = compact.substring(0, compact.offsetByCodePoints(0,
+              Math.min(30, compact.codePointCount(0, compact.length()))));
+        }
+      }
+      if (needsTopic && original.size() + turns.size() >= 3) {
+        Map<String, Object> input = new LinkedHashMap<>();
+        List<Object> first = JsonUtils.childList(input, "turns");
+        for (Map<String, Object> turn : original) {
+          if (first.size() == 3) {
+            break;
+          }
+          first.add(pair(turn.get("user_text"), turn.get("assistant_text")));
+        }
+        for (Object turn : turns) {
+          if (first.size() == 3) {
+            break;
+          }
+          first.add(turn);
+        }
+        Result inferred = ai.structured(
+            "summary",
+            OwnerPrompts.OWNER_CHAT_TITLE,
+            input,
+            schemas.object(Map.of("topic", schemas.string())));
+        resolvedTopic = JsonUtils.text(inferred.data().get("topic")).strip();
+        Validation.text(resolvedTopic, 20, "자동 확정 주제");
+        if (resolvedTopic.codePointCount(0, resolvedTopic.length()) < 5)
+          throw ApiException.invalid("자동 확정 주제는 5~20자로 작성해야 합니다.");
+        topicSource = "auto";
+      }
+      timing.mark("infer_topic_if_required");
+      List<float[]> preparedVectors;
+      try {
+        List<String> texts = new ArrayList<>();
+        for (Object turn : turns) {
+          texts.add(JsonUtils.text(JsonUtils.path(turn, "user")));
+        }
+        preparedVectors = ai.embed(texts);
+      } catch (ApiException failure) {
+        LoggerFactory.getLogger(OwnerConversationService.class)
+            .warn(
+                "owner_embedding_deferred ownerEmail={} pairCount={} reason={}",
+                user,
+                turns.size(),
+                failure.getMessage());
+        preparedVectors = new ArrayList<>(Collections.nCopies(turns.size(), null));
+      }
+      final List<float[]> turnVectors = preparedVectors;
+      if (turnVectors.size() != turns.size())
+        throw ApiException.invalid("대화 임베딩 개수가 다릅니다.");
+      final String storedTopic = resolvedTopic;
+      final String storedTopicSource = topicSource;
+      Long batch = existing == null ? records.nextId("sessions", "session_id") : existing;
+      tx.executeWithoutResult(
+          s -> {
+            records.lockMember(user);
+            int n = 0;
+            if (existing == null) {
+              sessionDao.insertOwnerSession(batch, user, storedTopic);
+            } else {
+              sessionDao.selectSessionForUpdate(batch);
+              Map<String, Object> now = records.requireOwnerSession(user, batch);
+              List<Map<String, Object>> existingTurns = messageDao.selectAllSessionMessages(batch);
+              if (!Objects.equals(now.get("turn_count"), target.get("turn_count"))
+                  || !Objects.equals(now.get("topic"), target.get("topic"))
+                  || !Objects.equals(now.get("status"), target.get("status"))
+                  || !Objects.equals(now.get("analysis"), target.get("analysis"))) {
+                throw ApiException.conflict("대화 또는 분석이 변경되었습니다. 다시 추가해 주세요.");
+              }
+              Map<String, Object> checkpoint = new LinkedHashMap<>();
+              Map<String, Object> previousDetails = JsonUtils.parseMap(json, now.get("analysis"));
+              for (String field : List.of("processedEvidence", "turnCount", "ownerAnalyzedThrough", "topicSource"))
+                if (previousDetails.containsKey(field))
+                  checkpoint.put(field, previousDetails.get(field));
+              List<Object> processed = JsonUtils.childList(checkpoint, "processedSourceIds");
+              if ("saved".equals(now.get("status"))) {
+                for (Map<String, Object> t : existingTurns) {
+                  processed.add(t.get("id").toString());
                 }
-            }
-        }
-        return questions;
-    }
-
-    // 본인 대화방 제목을 변경한다.
-    public void rename(String email, Sessions session) {
-        Long sessionId = session.getSessionId();
-        String title = session.getTopic();
-        String trimmed = title == null ? "" : title.trim();
-        if (trimmed.isEmpty() || trimmed.length() > 1000)
-            throw ApiException.bad("대화 제목을 확인해 주세요.");
-        if (sessionDao.updateOwnerSessionTopic(email, sessionId, trimmed) == 0) {
-            throw new ApiException(404, "대화방을 찾을 수 없습니다.");
-        }
-    }
-
-    public void deactivate(String email, Long sessionId) {
-        tx.executeWithoutResult(status -> {
-            if (sessionDao.deactivateOwnerSession(email, sessionId) == 0)
-                throw new ApiException(404, "대화방을 찾을 수 없습니다.");
-            contexts.deactivateSession(sessionId);
-        });
-    }
-
-    public Map<String, Object> correctMessage(String email, SessionMessages message) {
-        Validation.text(message.getUserText(), 8000, "메시지");
-        return rewriteMessage(email, message.getSessionId(), message.getId(), message.getUserText(), false);
-    }
-
-    public Map<String, Object> regenerateMessage(String email, Long sessionId, Long messageId) {
-        return rewriteMessage(email, sessionId, messageId, null, true);
-    }
-
-    private Map<String, Object> rewriteMessage(String email, Long sessionId, Long messageId,
-            String requestedContent, boolean regenerate) {
-        try (Log.Timing timing = Log.timing("owner.rewrite")) {
-            Map<String, Object> result = rewriteMessageInternal(email, sessionId, messageId, requestedContent,
-                    regenerate);
-            timing.success();
-            return result;
-        }
-    }
-
-    private Map<String, Object> rewriteMessageInternal(String email, Long sessionId, Long messageId,
-            String requestedContent, boolean regenerate) {
-        records.requireMember(email);
-        Map<String, Object> session = records.requireOwnerSession(email, sessionId);
-        Map<String, Object> message = messageDao.selectOwnerMessage(email, sessionId, messageId);
-        if (message == null)
-            throw new ApiException(404, "메시지를 찾을 수 없습니다.");
-        if (!mutableMessage(session, message))
-            throw ApiException.conflict("이미 분석된 발언은 수정하거나 답변을 재생성할 수 없습니다.");
-        String content = regenerate ? JsonUtils.text(message.get("user_text")) : requestedContent;
-        Validation.text(content, 8000, "메시지");
-        Map<String, Object> input = new LinkedHashMap<>(contexts.prepareBefore(sessionId, messageId));
-        input.put("content", content);
-        input.put("topic", JsonUtils.text(session.get("topic")));
-        input.put("suggestedQuestions", List.of());
-        input.put("selectedQuestion", "");
-        String instructions = OwnerPrompts.OWNER_REPLY_WITH_CLASSIFICATION;
-        if (regenerate) {
-            input.put("previousAnswer", JsonUtils.text(message.get("assistant_text")));
-            instructions += "\n" + OwnerPrompts.OWNER_REGENERATE;
-        }
-        Result result = ownerReply(email, sessionId, input, instructions, null, () -> false, true);
-        String reply = JsonUtils.text(result.data().get("assistant"));
-        Validation.text(reply, 20000, "AI 응답");
-        Map<String, Object> classification = replyClassification(result);
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("user_text", content);
-        metadata.put("assistant_text", reply);
-        metadata.put("classification", classification);
-        metadata.put("access_level", Integer.parseInt(JsonUtils.text(classification.get("level")).substring(1)));
-        metadata.put("response", result.data());
-        metadata.put("edited_at", Instant.now().toString());
-        metadata.put("assistant_received_at", Instant.now().toString());
-        String vector = null;
-        try {
-            vector = Vectors.format(ai.embed(List.of(MessageWriter.content(content, reply))).getFirst());
-        } catch (RuntimeException failure) {
-            LoggerFactory.getLogger(OwnerConversationService.class).warn("owner_correction_embedding_deferred",
-                    failure);
-        }
-        String embedding = vector;
-        tx.executeWithoutResult(status -> {
-            records.lockMember(email);
-            sessionDao.selectSessionForUpdate(sessionId);
-            if (messageDao.updateOwnerMessageReply(email, sessionId, messageId, content, reply,
-                    JsonUtils.text(message.get("user_text")), JsonUtils.text(message.get("assistant_text")),
-                    JsonUtils.write(json, metadata), embedding) != 1)
-                throw ApiException.conflict("메시지가 변경되었습니다. 다시 시도해 주세요.");
-            contexts.correctMessage(messageId, content, reply);
-            records.updateRequestedMemory(email, messageId, requestedMemory(result),
-                    JsonUtils.text(classification.get("level")));
-        });
-        return batch(email, sessionId);
-    }
-
-    private String requestedMemory(Result result) {
-        String value = JsonUtils.text(result.data().get("requestedMemory")).strip();
-        if (value.length() > 8000)
-            throw ApiException.invalid("기억할 내용이 너무 깁니다.");
-        return value;
-    }
-
-    private Map<String, Object> replyClassification(Result result) {
-        Map<String, Object> classification = JsonUtils.map(result.data().get("userMessageClassification"));
-        String level = JsonUtils.text(classification.get("level"));
-        if (!List.of("L1", "L2", "L3", "L4").contains(level))
-            throw ApiException.invalid("사용자 메시지의 공개 등급 판정이 올바르지 않습니다.");
-        String reason = JsonUtils.text(classification.get("reason"));
-        Validation.text(reason, 1000, "공개 등급 판정 이유");
-        return Map.of("level", level, "reason", reason, "source", "model");
-    }
-
-    public boolean deactivateMessage(String email, Long sessionId, Long messageId) {
-        Map<String, Object> session = records.requireOwnerSession(email, sessionId);
-        Map<String, Object> message = messageDao.selectOwnerMessage(email, sessionId, messageId);
-        if (message == null)
-            throw new ApiException(404, "메시지를 찾을 수 없습니다.");
-        if (!mutableMessage(session, message))
-            throw ApiException.conflict("이미 분석된 발언은 비활성화할 수 없습니다.");
-        return Boolean.TRUE.equals(tx.execute(status -> {
-            sessionDao.selectSessionForUpdate(sessionId);
-            if (messageDao.deactivateOwnerMessage(email, sessionId, messageId) != 1)
-                throw ApiException.conflict("메시지가 변경되었습니다. 다시 시도해 주세요.");
-            contexts.deactivateMessage(messageId);
-            records.updateRequestedMemory(email, messageId, "", "");
-            boolean deleted = sessionDao.deactivateEmptyOwnerSession(email, sessionId) == 1;
-            if (deleted)
-                contexts.deactivateSession(sessionId);
-            return deleted;
-        }));
-    }
-
-    // 본인 대화방의 저장된 AI 답변을 조회한다.
-    public String assistantText(String email, Long sessionId, Long messageId) {
-        records.requireOwnerSession(email, sessionId);
-        Map<String, Object> message = messageDao.selectOwnerMessage(email, sessionId, messageId);
-        if (message == null)
-            throw new ApiException(404, "메시지를 찾을 수 없습니다.");
-        String answer = JsonUtils.text(message.get("assistant_text"));
-        if (answer.isBlank())
-            throw ApiException.conflict("아직 생성된 AI 답변이 없습니다.");
-        return answer;
-    }
-
-    // 음성 인식 전에 본인 대화방인지 확인한다.
-    public void requireConversation(String email, Long sessionId) {
-        records.requireOwnerSession(email, sessionId);
-    }
-
-    private boolean mutableMessage(Map<String, Object> session, Map<String, Object> message) {
-        if (!"pending".equals(message.get("status")))
-            return false;
-        Map<String, Object> analysis = JsonUtils.parseMap(json, session.get("analysis"));
-        long ordinal = ((Number) message.get("pair_no")).longValue();
-        if (ordinal <= JsonUtils.longValue(analysis.get("ownerAnalyzedThrough")))
-            return false;
-        for (Object id : JsonUtils.list(analysis.get("processedSourceIds"))) {
-            if (message.get("id").toString().equals(id.toString()))
-                return false;
-        }
-        return true;
-    }
-
-    private static Map<String, Object> pair(Object user, Object assistant) {
-        Map<String, Object> turn = JsonUtils.object();
-        turn.put("user", user);
-        turn.put("assistant", assistant);
-        return turn;
-    }
-
-    // 직접 입력한 사용자 발언의 AI 응답을 생성하고 원문을 저장한다.
-    public Map<String, Object> message(
-            String user, Long existing, String requestedTopic, String content) {
-        return message(user, existing, requestedTopic, content, null);
-    }
-
-    public Map<String, Object> message(String user, Long existing, String requestedTopic,
-            String content, Consumer<String> onDelta) {
-        return message(user, existing, requestedTopic, content, onDelta, () -> false);
-    }
-
-    public Map<String, Object> message(String user, Long existing, String requestedTopic,
-            String content, Consumer<String> onDelta, BooleanSupplier cancelled) {
-        return message(user, existing, requestedTopic, content, List.of(), onDelta, cancelled);
-    }
-
-    public Map<String, Object> message(String user, Long existing, String requestedTopic,
-            String content, List<String> suggestedQuestions, Consumer<String> onDelta, BooleanSupplier cancelled) {
-        return message(user, existing, requestedTopic, content, suggestedQuestions, null, onDelta, cancelled);
-    }
-
-    public Map<String, Object> message(String user, Long existing, String requestedTopic,
-            String content, List<String> suggestedQuestions, String selectedQuestion,
-            Consumer<String> onDelta, BooleanSupplier cancelled) {
-        try (Log.Timing timing = Log.timing("dialogue.message")) {
-            Instant receivedAt = Instant.now();
-            Validation.text(content, 8000, "메시지");
-            records.requireMember(user);
-            Map<String, Object> target = existing == null ? null : records.requireOwnerSession(user, existing);
-            String topic = target != null
-                    ? target.get("topic").toString()
-                    : requestedTopic == null ? "" : requestedTopic.strip();
-            if (topic.length() > 1000) {
-                throw ApiException.bad("주제를 확인해 주세요.");
-            }
-            List<Map<String, Object>> original = existing == null ? List.<Map<String, Object>>of()
-                    : messageDao.selectAllSessionMessages(existing);
-            Map<String, Object> input = new LinkedHashMap<>();
-            input.put("topic", topic);
-            input.put("content", content);
-            input.put("suggestedQuestions", suggestedQuestions);
-            input.put("selectedQuestion", selectedQuestion == null ? "" : selectedQuestion);
-            if (existing != null)
-                input.putAll(contexts.prepare(existing));
-            timing.mark("load_db_and_prepare_input");
-            String instructions = OwnerPrompts.OWNER_REPLY_WITH_CLASSIFICATION;
-            if (cancelled.getAsBoolean())
-                throw new CancellationException();
-            Result result = ownerReply(user, existing, input, instructions, onDelta, cancelled, false);
-            timing.mark("answer_llm");
-            if (cancelled.getAsBoolean())
-                throw new CancellationException();
-            String reply = JsonUtils.text(result.data().get("assistant"));
-            Validation.text(reply, 20000, "AI 응답");
-            List<Object> turns = JsonUtils.array();
-            Map<String, Object> turn = pair(content, reply);
-            turn.put("classification", replyClassification(result));
-            turn.put("requestedMemory", requestedMemory(result));
-            turns.add(turn);
-            timing.mark("validate_turns");
-            if (cancelled.getAsBoolean())
-                throw new CancellationException();
-            Long batch = storeTurns(
-                    user,
-                    topic,
-                    false,
-                    existing,
-                    target,
-                    original,
-                    turns,
-                    result,
-                    receivedAt,
-                    Instant.now(),
-                    false, onDelta == null);
-            timing.mark("store_turns_including_topic");
-            Map<String, Object> response = batch(user, batch);
-            response.put("metrics", AiUsage.metrics(result));
-            timing.mark("read_response_from_db");
-            timing.success();
-            return response;
-        }
-    }
-
-    // 주제를 확정하고 원문과 자동 실행 체크포인트를 함께 저장한다.
-    private Long storeTurns(
-            String user,
-            String topic,
-            boolean automatic,
-            Long existing,
-            Map<String, Object> target,
-            List<Map<String, Object>> original,
-            List<Object> turns,
-            Ai.Result result,
-            Instant receivedAt,
-            Instant answeredAt,
-            boolean synthetic, boolean synchronizeContext) {
-        try (Log.Timing timing = Log.timing("dialogue.store")) {
-            String resolvedTopic = topic;
-            String topicSource = target == null ? ""
-                    : JsonUtils.text(
-                            JsonUtils.parseMap(json, target.get("analysis")).get("topicSource"));
-            boolean needsTopic = topic.isBlank() || "provisional".equals(topicSource)
-                    || (target != null && target.containsKey("stored_topic")
-                            && JsonUtils.text(target.get("stored_topic")).isBlank());
-            if (needsTopic) {
-                topicSource = "provisional";
-                if (resolvedTopic.isBlank()) {
-                    String firstUserText = original.isEmpty()
-                            ? JsonUtils.text(JsonUtils.path(turns.getFirst(), "user"))
-                            : JsonUtils.text(original.getFirst().get("user_text"));
-                    String compact = firstUserText.strip().replaceAll("\\s+", " ");
-                    resolvedTopic = compact.substring(0, compact.offsetByCodePoints(0,
-                            Math.min(30, compact.codePointCount(0, compact.length()))));
+              } else {
+                Object ids = previousDetails.get("processedSourceIds");
+                if (JsonUtils.isList(ids)) {
+                  checkpoint.put("processedSourceIds", ids);
                 }
+              }
+              Object cachedSummaries = previousDetails.get("summaryCache");
+              if (JsonUtils.isMap(cachedSummaries)) {
+                checkpoint.put("summaryCache", cachedSummaries);
+              }
+              {
+                sessionDao.updateSessionAnalysis(batch, JsonUtils.write(json, checkpoint));
+                messageDao.updateMessagesPending(batch);
+              }
+              n = ((Number) now.get("turn_count")).intValue();
+              if (!storedTopic.equals(JsonUtils.text(now.getOrDefault("stored_topic", now.get("topic"))))) {
+                sessionDao.updateSessionTopic(batch, storedTopic);
+              }
             }
-            if (needsTopic && original.size() + turns.size() >= 3) {
-                Map<String, Object> input = new LinkedHashMap<>();
-                List<Object> first = JsonUtils.childList(input, "turns");
-                for (Map<String, Object> turn : original) {
-                    if (first.size() == 3) {
-                        break;
-                    }
-                    first.add(pair(turn.get("user_text"), turn.get("assistant_text")));
-                }
-                for (Object turn : turns) {
-                    if (first.size() == 3) {
-                        break;
-                    }
-                    first.add(turn);
-                }
-                Result inferred = ai.structured(
-                        "summary",
-                        OwnerPrompts.OWNER_CHAT_TITLE,
-                        input,
-                        schemas.object(Map.of("topic", schemas.string())));
-                resolvedTopic = JsonUtils.text(inferred.data().get("topic")).strip();
-                Validation.text(resolvedTopic, 20, "자동 확정 주제");
-                if (resolvedTopic.codePointCount(0, resolvedTopic.length()) < 5)
-                    throw ApiException.invalid("자동 확정 주제는 5~20자로 작성해야 합니다.");
-                topicSource = "auto";
+            int vectorIndex = 0;
+            for (Object turn : turns) {
+              Long id = records.nextId("session_messages", "id");
+              messages.turn(
+                  id,
+                  user,
+                  user,
+                  batch,
+                  "owner",
+                  ++n,
+                  JsonUtils.text(JsonUtils.path(turn, "user")),
+                  JsonUtils.text(JsonUtils.path(turn, "assistant")),
+                  turnVectors.get(vectorIndex++),
+                  receivedAt,
+                  answeredAt,
+                  false,
+                  Map.of("requestedMemory", JsonUtils.text(JsonUtils.path(turn, "requestedMemory"))),
+                  JsonUtils.map(JsonUtils.path(turn, "classification")));
+              String remembered = JsonUtils.text(JsonUtils.path(turn, "requestedMemory"));
+              if (!remembered.isBlank()) records.updateRequestedMemory(user, id, remembered,
+                  JsonUtils.text(JsonUtils.path(turn, "classification", "level")));
             }
-            timing.mark("infer_topic_if_required");
-            List<float[]> preparedVectors;
-            try {
-                List<String> texts = new ArrayList<>();
-                for (Object turn : turns) {
-                    texts.add(MessageWriter.content(JsonUtils.text(JsonUtils.path(turn, "user")),
-                            JsonUtils.text(JsonUtils.path(turn, "assistant"))));
-                }
-                preparedVectors = ai.embed(texts);
-            } catch (ApiException failure) {
-                LoggerFactory.getLogger(OwnerConversationService.class)
-                        .warn(
-                                "lab_embedding_deferred ownerEmail={} pairCount={} reason={}",
-                                user,
-                                turns.size(),
-                                failure.getMessage());
-                preparedVectors = new ArrayList<>(Collections.nCopies(turns.size(), null));
-            }
-            timing.mark("prepare_embeddings");
-            final List<float[]> turnVectors = preparedVectors;
-            if (turnVectors.size() != turns.size())
-                throw ApiException.invalid("대화 임베딩 개수가 다릅니다.");
-            final String storedTopic = resolvedTopic;
-            final String storedTopicSource = topicSource;
-            Long batch = existing == null ? records.nextId("sessions", "session_id") : existing;
-            tx.executeWithoutResult(
-                    s -> {
-                        Map<String, Object> current = records.lockMember(user);
-                        int n = 0;
-                        if (existing == null) {
-                            sessionDao.insertOwnerSession(batch, user, storedTopic);
-                        } else {
-                            sessionDao.selectSessionForUpdate(batch);
-                            Map<String, Object> now = records.requireOwnerSession(user, batch);
-                            List<Map<String, Object>> existingTurns = messageDao.selectAllSessionMessages(batch);
-                            if (!Objects.equals(now.get("turn_count"), target.get("turn_count"))
-                                    || !Objects.equals(now.get("topic"), target.get("topic"))
-                                    || !Objects.equals(now.get("status"), target.get("status"))
-                                    || !Objects.equals(now.get("analysis"), target.get("analysis"))) {
-                                throw ApiException.conflict("대화 또는 분석이 변경되었습니다. 다시 추가해 주세요.");
-                            }
-                            Map<String, Object> checkpoint = new LinkedHashMap<>();
-                            Map<String, Object> previousDetails = JsonUtils.parseMap(json, now.get("analysis"));
-                            for (String field : List.of("processedEvidence", "turnCount", "ownerAnalyzedThrough",
-                                    "topicSource"))
-                                if (previousDetails.containsKey(field))
-                                    checkpoint.put(field, previousDetails.get(field));
-                            List<Object> processed = JsonUtils.childList(checkpoint, "processedSourceIds");
-                            if ("saved".equals(now.get("status"))) {
-                                for (Map<String, Object> t : existingTurns) {
-                                    processed.add(t.get("id").toString());
-                                }
-                            } else {
-                                Object ids = previousDetails.get("processedSourceIds");
-                                if (JsonUtils.isList(ids)) {
-                                    checkpoint.put("processedSourceIds", ids);
-                                }
-                            }
-                            Object cachedSummaries = previousDetails.get("summaryCache");
-                            if (JsonUtils.isMap(cachedSummaries)) {
-                                checkpoint.put("summaryCache", cachedSummaries);
-                            }
-                            {
-                                sessionDao.updateSessionAnalysis(batch, JsonUtils.write(json, checkpoint));
-                                messageDao.updateMessagesPending(batch);
-                            }
-                            n = ((Number) now.get("turn_count")).intValue();
-                            if (!storedTopic
-                                    .equals(JsonUtils.text(now.getOrDefault("stored_topic", now.get("topic"))))) {
-                                sessionDao.updateSessionTopic(batch, storedTopic);
-                            }
-                        }
-                        List<Object> createdIds = JsonUtils.array();
-                        int from = n + 1;
-                        int vectorIndex = 0;
-                        for (Object turn : turns) {
-                            Long id = records.nextId("session_messages", "id");
-                            messages.turn(
-                                    id,
-                                    user,
-                                    user,
-                                    batch,
-                                    "owner",
-                                    ++n,
-                                    JsonUtils.text(JsonUtils.path(turn, "user")),
-                                    JsonUtils.text(JsonUtils.path(turn, "assistant")),
-                                    turnVectors.get(vectorIndex++),
-                                    receivedAt,
-                                    answeredAt,
-                                    synthetic,
-                                    Map.of("requestedMemory", JsonUtils.text(JsonUtils.path(turn, "requestedMemory"))),
-                                    JsonUtils.map(JsonUtils.path(turn, "classification")));
-                            if (!automatic && !synthetic) {
-                                String remembered = JsonUtils.text(JsonUtils.path(turn, "requestedMemory"));
-                                if (!remembered.isBlank())
-                                    records.updateRequestedMemory(user, id, remembered,
-                                            JsonUtils.text(JsonUtils.path(turn, "classification", "level")));
-                            }
-                            createdIds.add(id.toString());
-                        }
-                        Map<String, Object> counted = JsonUtils.parseMap(json,
-                                records.requireOwnerSession(user, batch).get("analysis"));
-                        counted.put("turnCount", n);
-                        if (!storedTopicSource.isBlank())
-                            counted.put("topicSource", storedTopicSource);
-                        sessionDao.updateSessionAnalysis(batch, JsonUtils.write(json, counted));
-                        memory.retain(user, user, "owner");
+            Map<String, Object> counted = JsonUtils.parseMap(json, records.requireOwnerSession(user, batch).get("analysis"));
+            counted.put("turnCount", n);
+            if (!storedTopicSource.isBlank()) counted.put("topicSource", storedTopicSource);
+            sessionDao.updateSessionAnalysis(batch, JsonUtils.write(json, counted));
+            memory.retain(user, user, "owner");
 
-                    });
-            timing.mark("db_transaction");
-            if (synchronizeContext)
-                contexts.recorded(batch);
-            timing.success();
-            return batch;
-        }
+
+          });
+      timing.mark("db_transaction");
+      timing.success();
+      return batch;
     }
+  }
 
-    // 스트리밍 응답 저장 후 문맥 동기화와 자동 요약을 수행한다.
-    public void synchronizeContext(Long sessionId) {
-        contexts.recorded(sessionId);
+  // 소유자의 대화 세션 목록을 조회한다.
+  public List<QueryResponse.Session> batches(String user) {
+    records.requireMember(user);
+    List<QueryResponse.Session> sessions = new ArrayList<>();
+    for (Map<String, Object> row : sessionDao.selectAllOwnerSessions(user)) {
+      sessions.add(QueryResponse.Session.from(row));
     }
+    return sessions;
+  }
 
-    // 소유자의 대화 세션 목록을 조회한다.
-    public List<QueryResponse.Session> batches(String user) {
-        records.requireMember(user);
-        List<QueryResponse.Session> sessions = new ArrayList<>();
-        for (Map<String, Object> row : sessionDao.selectAllOwnerSessions(user)) {
-            sessions.add(QueryResponse.Session.from(row));
-        }
-        return sessions;
+  // 세션의 원문과 분석 초안을 조회한다.
+  public Map<String, Object> batch(String user, Long batch) {
+    Map<String, Object> row = records.requireOwnerSession(user, batch);
+    Map<String, Object> r = new LinkedHashMap<>(row);
+    r.put("analysis", JsonUtils.parse(json, row.get("analysis")));
+    r.put("turns", messageDao.selectAllSessionMessages(batch));
+    return r;
+  }
+
+
+  // 추천 질문을 준비하고 저장 성공 후 문맥·분석·평가를 비동기로 이어 간다.
+  private Map<String, Object> respond(String email, Long sessionId, String content,
+      String selectedQuestion, Consumer<String> onDelta, BooleanSupplier cancelled) {
+    List<String> questions = assessments.suggestedQuestions(email);
+    if (questions == null) questions = List.of();
+    String question = selectedQuestion == null ? null : selectedQuestion.strip();
+    if (question != null && (question.isEmpty() || question.length() > 500)) question = null;
+    if (question != null && !questions.contains(question)) {
+      questions = new ArrayList<>(questions);
+      questions.add(question);
     }
+    Map<String, Object> response = message(email, sessionId,
+        content, questions, question, onDelta, cancelled);
+    Long id = ((Number) response.get("id")).longValue();
+    Runnable followUp = () -> {
+      try {
+        contexts.recorded(id);
+        analysis.analyzeCompletedContexts(email, id);
+        assessments.assessIfChanged(email);
+      } catch (RuntimeException failure) {
+        log.error("owner_analysis_deferred ownerEmail={} sessionId={}", email, id, failure);
+      }
+    };
+    // 답변 완료를 요약·분석·평가의 완료까지 지연시키지 않는다.
+    Thread.ofVirtual().name("owner-follow-up-" + id).start(followUp);
+    return response;
+  }
 
-    // 세션의 원문과 분석 초안을 조회한다.
-    public Map<String, Object> batch(String user, Long batch) {
-        Map<String, Object> row = records.requireOwnerSession(user, batch);
-        Map<String, Object> r = new LinkedHashMap<>(row);
-        r.put("analysis", JsonUtils.parse(json, row.get("analysis")));
-        r.put("turns", messageDao.selectAllSessionMessages(batch));
-        return r;
+
+  // 요청을 등록한 뒤 실행해 중복 생성과 다른 사용자의 취소를 막는다.
+  public ActiveConversationStream start(String email, UUID requestId, SessionMessages message,
+      String selectedQuestion, boolean voice, OwnerStreamEvents events) {
+    return start(email, requestId, message, null, selectedQuestion, voice, events);
+  }
+
+  public ActiveConversationStream startNew(String email, UUID requestId, String content,
+      String selectedQuestion, boolean voice, OwnerStreamEvents events) {
+    return start(email, requestId, null, content, selectedQuestion, voice, events);
+  }
+
+  private ActiveConversationStream start(String email, UUID requestId, SessionMessages message, String content,
+      String selectedQuestion, boolean voice, OwnerStreamEvents events) {
+    AtomicBoolean cancelled = new AtomicBoolean();
+    Thread worker = Thread.ofVirtual().unstarted(() -> run(email, requestId, message, content,
+        selectedQuestion, voice, events, cancelled));
+    ActiveConversationStream active = new ActiveConversationStream(email, cancelled, worker);
+    if (activeStreams.putIfAbsent(requestId, active) != null)
+      throw ApiException.conflict("이미 진행 중인 요청입니다.");
+    worker.start();
+    return active;
+  }
+
+  public boolean stop(String email, UUID requestId) {
+    ActiveConversationStream active = activeStreams.get(requestId);
+    if (active == null || !active.getEmail().equals(email)) return false;
+    active.cancel();
+    return true;
+  }
+
+  private void run(String email, UUID requestId, SessionMessages message, String content,
+      String selectedQuestion, boolean voice, OwnerStreamEvents events, AtomicBoolean cancelled) {
+    try (StreamingAnswerAudio prepared = new StreamingAnswerAudio(
+        text -> audioService.prepareAudio(email, requestId, text))) {
+      events.ready(requestId);
+      if (cancelled.get()) { events.complete(); return; }
+      java.util.function.Consumer<String> onDelta = delta -> {
+        events.delta(delta);
+        if (!cancelled.get()) prepared.append(delta);
+      };
+      Map<String, Object> result = respond(email, message == null ? null : message.getSessionId(),
+          message == null ? content : message.getUserText(), selectedQuestion, onDelta, cancelled::get);
+      if (cancelled.get()) { events.complete(); return; }
+      List<String> segments = audioService.audioSegments(lastAnswer(result));
+      if (voice) deliverAudio(prepared, segments, requestId, events, cancelled);
+      else if (!segments.isEmpty()) prepared.retain(segments.getFirst());
+      if (cancelled.get()) { events.complete(); return; }
+      events.done(result);
+      events.complete();
+    } catch (Exception failure) {
+      if (cancelled.get()) events.complete();
+      else events.failed("응답을 생성하지 못했습니다. 다시 시도해 주세요.");
+    } finally {
+      activeStreams.remove(requestId);
     }
+  }
 
-    // 통합 경로는 검색 종료 응답을 따로 생성하지 않고 기존 응답 계약으로 변환한다.
+  private String lastAnswer(Map<String, Object> result) {
+    @SuppressWarnings("unchecked")
+    List<Map<String, Object>> turns = (List<Map<String, Object>>) result.get("turns");
+    return (String) turns.getLast().get("assistant_text");
+  }
+
+  // 저장된 최종 답변과 일치하는 준비 음성만 반환하며 음성 실패는 텍스트 저장 성공과 분리한다.
+  private void deliverAudio(StreamingAnswerAudio prepared, List<String> segments, UUID requestId,
+      OwnerStreamEvents events, AtomicBoolean cancelled) throws InterruptedException {
+    long waitingAt = System.nanoTime();
+    byte[] wav;
+    try {
+      wav = prepared.finish(segments.getFirst());
+    } catch (ExecutionException | IllegalStateException failure) {
+      if (!cancelled.get()) events.audioError("답변 음성을 준비하지 못했습니다. 대화 화면에서 다시 재생해 주세요.");
+      return;
+    }
+    if (cancelled.get()) return;
+    events.audio(wav, segments.size());
+    log.info("owner_audio_prepared requestId={} preparationMs={} waitAfterSaveMs={}",
+        requestId, prepared.elapsedMs(), (System.nanoTime() - waitingAt) / 1_000_000);
+  }
+
     private Result ownerReply(String owner, Long currentSession, Map<String, Object> request, String instructions,
             Consumer<String> onDelta, BooleanSupplier cancelled, boolean excludeCurrentSession) {
         if (!ownerUnifiedEnabled || !memory.enabled()) {
@@ -728,5 +772,6 @@ public class OwnerConversationService {
         unique.log(0);
         return records;
     }
+
 
 }

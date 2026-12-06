@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
 import { getMyCloneDashboard, getMyDomainElementScores } from "@/app/apis/profileApi";
 import { useAnalysisRefresh } from "@/app/context/AnalysisRefresh";
@@ -68,7 +68,9 @@ function formatUpdatedTime(completedAt, currentMinute) {
 
 // 7가지 유형별 데이터 충족도 가져오기
 export default function CloneDashboard() {
-    const { jwt, isInitialized, user } = useContext(AuthContext);
+    const { jwt, authRevision, isInitialized, user } = useContext(AuthContext);
+    const authenticated = Boolean(jwt);
+    const currentToken = useEffectEvent(() => jwt);
     const [profile, setProfile] = useState(null);
     const [localRetryCount, setRetryCount] = useState(0);
     const { refreshing, refreshPercent, refreshVersion, refreshAnalysis } = useAnalysisRefresh();
@@ -76,34 +78,34 @@ export default function CloneDashboard() {
     const [selectedDomain, setSelectedDomain] = useState(null);
     const [elementResult, setElementResult] = useState(null);
     const [elementRetry, setElementRetry] = useState(0);
-    const activeDomain = selectedDomain?.jwt === jwt ? selectedDomain.code : null;
+    const activeDomain = selectedDomain?.authRevision === authRevision ? selectedDomain.code : null;
     const elementKey = `${retryCount}:${elementRetry}`;
-    const currentElements = elementResult?.jwt === jwt && elementResult?.domain === activeDomain
+    const currentElements = elementResult?.authRevision === authRevision && elementResult?.domain === activeDomain
         && elementResult?.key === elementKey ? elementResult : null;
     const activeDomainLabel = profileDomains.find(([code]) => code === activeDomain)?.[1];
 
     useEffect(() => {
-        if (!jwt || !activeDomain) return;
+        if (!authenticated || !activeDomain) return;
         const controller = new AbortController();
-        getMyDomainElementScores(jwt, activeDomain, controller.signal).then(({ data }) => {
+        getMyDomainElementScores(currentToken(), activeDomain, controller.signal).then(({ data }) => {
             if (controller.signal.aborted) return;
             if (data.domain !== activeDomain || !Array.isArray(data.elements) || data.elements.length !== 20
                 || data.elements.some((element) => !element.code || !element.label
                     || (element.score !== null && (!Number.isFinite(element.score) || element.score < 0 || element.score > 100)))) {
                 throw new Error("성향 요소 응답이 올바르지 않아요.");
             }
-            setElementResult({ jwt, domain: activeDomain, key: elementKey, elements: data.elements });
+            setElementResult({ authRevision, domain: activeDomain, key: elementKey, elements: data.elements });
         }).catch(() => {
-            if (!controller.signal.aborted) setElementResult({ jwt, domain: activeDomain, key: elementKey, error: true });
+            if (!controller.signal.aborted) setElementResult({ authRevision, domain: activeDomain, key: elementKey, error: true });
         });
         return () => controller.abort();
-    }, [jwt, activeDomain, elementKey]);
+    }, [authenticated, authRevision, activeDomain, elementKey]);
     useEffect(() => {
-        if (!isInitialized || !jwt) return; // context가 비거나, jwt가 없으면 리턴
+        if (!isInitialized || !authenticated) return; // context가 비거나, jwt가 없으면 리턴
         const controller = new AbortController(); // 진행 중 API 요청 취소하는 브라우저 객체 (페이지 떠나거나 JWT 바뀌면 이전 요청 취소)
         async function loadProfile() {
             try {
-                const { data } = await getMyCloneDashboard(jwt, controller.signal);
+                const { data } = await getMyCloneDashboard(currentToken(), controller.signal);
                 const information = getInformation(data);
                 const statistics = data.statistics;
                 if (!Number.isSafeInteger(statistics?.userMessageCount) || statistics.userMessageCount < 0
@@ -113,18 +115,18 @@ export default function CloneDashboard() {
                 if (controller.signal.aborted) {
                     return;
                 }
-                setProfile({ jwt, retryCount, information, assessment: data.assessment, statistics });
+                setProfile({ authRevision, retryCount, information, assessment: data.assessment, statistics });
             } catch {
                 if (controller.signal.aborted) return;
-                setProfile({ jwt, retryCount, error: true });
+                setProfile({ authRevision, retryCount, error: true });
             }
         }
 
         loadProfile();
         return () => controller.abort();
-    }, [jwt, isInitialized, retryCount]);
+    }, [authenticated, authRevision, isInitialized, retryCount]);
 
-    const currentProfile = profile?.jwt === jwt && profile?.retryCount === retryCount ? profile : null;
+    const currentProfile = profile?.authRevision === authRevision && profile?.retryCount === retryCount ? profile : null;
     const information = currentProfile?.information ?? [];
     const currentMinute = useSyncExternalStore(
         subscribeToClock,
@@ -307,7 +309,7 @@ export default function CloneDashboard() {
                     <div className="space-y-2">
                         {information.map(([label, value, domain], index) => (
                             <div key={label}>
-                                <button type="button" onClick={() => setSelectedDomain({ jwt, code: profileDomains[index][0] })}
+                                <button type="button" onClick={() => setSelectedDomain({ authRevision, code: profileDomains[index][0] })}
                                     aria-pressed={activeDomain === profileDomains[index][0]} aria-controls="profile-elements-card"
                                     className={`grid w-full grid-cols-[110px_minmax(0,1fr)_56px] items-center gap-3 rounded-lg p-2 text-left text-[13px] cursor-pointer hover:bg-green-light focus-visible:outline-2 focus-visible:outline-green [@media(max-width:_760px)]:grid-cols-[96px_minmax(0,1fr)_48px] [@media(max-width:_760px)]:gap-2 ${activeDomain === profileDomains[index][0] ? "bg-green-light ring-1 ring-green" : ""}`}>
                                     <span className="font-medium break-keep">{label}</span>

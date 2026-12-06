@@ -66,6 +66,9 @@ public interface MessageDao {
   // 소유자의 전체 사용자 대화에서 최신 100쌍을 선정해 순서대로 조회한다.
   List<Map<String, Object>> selectAllRecentOwnerMessages(@Param("ownerEmail") String ownerEmail);
 
+  // 검색 원문과 같은 방의 직전·직후 대화쌍을 조회한다. 비활성·삭제·가상 기록과 현재 방은 제외한다.
+  List<Map<String, Object>> selectAllOwnerSearchContexts(@Param("ownerEmail") String ownerEmail, @Param("ids") List<Long> ids, @Param("excludedSessionId") Long excludedSessionId);
+
 
   // 평가 근거 ID의 원문을 소유자 대화 범위에서만 조회한다.
   List<Map<String, Object>> selectAllAssessmentSources(@Param("ownerEmail") String ownerEmail, @Param("ids") List<Long> ids);

@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
+import DefaultProfileImage from "@/components/DefaultProfileImage";
 import EvermeMascot from "@/components/EvermeMascot";
 import Icon from "@/components/Icon";
 import Modal from "@/components/Modal";
@@ -455,10 +456,12 @@ export default function AppSidebar({ viewer, active, chat }) {
               aria-haspopup="dialog"
               onClick={() => setProfileOpen(!profileOpen)}
             >
-              <span className="ui-avatar w-10 h-10 bg-green-light text-green rounded-full inline-flex items-center justify-center shrink-0 font-semibold [&.ui-common-large]:w-16 [&.ui-common-large]:h-16 [&.ui-common-large]:text-[22px]">
-                <Image src={profileImageUrl || "/mascots/everme-01-sprout.svg"} alt="" width={40} height={40}
-                  unoptimized={Boolean(profileImageUrl)} className={`h-full w-full rounded-full ${profileImageUrl ? "object-cover" : "object-contain"}`} />
-              </span>
+              {profileImageUrl ? (
+                    <Image src={profileImageUrl} alt="" width={40} height={40}
+                        unoptimized className="size-10 shrink-0 rounded-full object-cover" />
+                ) : (
+                    <DefaultProfileImage name={user?.name} small />
+                )}
               <div className="min-w-0 flex-1 [&_strong]:block [&_strong]:truncate [&_small]:truncate">
                 <strong>{user?.name ?? "사용자"}</strong>
               </div>

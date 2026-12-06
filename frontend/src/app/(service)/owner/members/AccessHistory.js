@@ -83,10 +83,11 @@ function formatTime(value) {
 }
 
 export default function AccessHistory() {
-  const { jwt } = useContext(AuthContext);
-  // 정보이용자별 최근 접근 목록과 다음에 불러올 쪽. jwt가 바뀌면(다른 계정) 처음부터 다시 불러온다.
+  const { jwt, authRevision } = useContext(AuthContext);
+  const authenticated = Boolean(jwt);
+  // 로그인 계정이 바뀌면 접근 목록을 처음부터 다시 불러온다.
   const [viewers, setViewers] = useState({
-    jwt: null,
+    authRevision: null,
     items: [],
     total: 0,
     nextPage: 0,
@@ -97,27 +98,27 @@ export default function AccessHistory() {
   const [expanded, setExpanded] = useState([]);
   const [records, setRecords] = useState({});
   const loadingRecords = useRef(new Set());
-  const loaded = viewers.jwt === jwt;
+  const loaded = viewers.authRevision === authRevision;
   useEffect(() => {
-    if (!jwt) return;
+    if (!authenticated) return;
     let cancelled = false;
     getAccessViewers(0, VIEWER_PAGE_SIZE)
       .then(({ data }) => {
         if (cancelled) return;
-        setViewers({ jwt, items: data.items, total: data.total, nextPage: 1 });
+        setViewers({ authRevision, items: data.items, total: data.total, nextPage: 1 });
         setExpanded([]);
         setRecords({});
         setError("");
       })
       .catch((failure) => {
         if (cancelled) return;
-        setViewers({ jwt, items: [], total: 0, nextPage: 0 });
+        setViewers({ authRevision, items: [], total: 0, nextPage: 0 });
         setError(cloneErrorMessage(failure));
       });
     return () => {
       cancelled = true;
     };
-  }, [jwt]);
+  }, [authenticated, authRevision]);
   // 정보이용자 목록의 다음 쪽을 불러와 아래에 붙인다.
   async function loadMoreViewers() {
     setLoadingMore(true);

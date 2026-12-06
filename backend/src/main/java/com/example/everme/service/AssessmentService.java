@@ -79,7 +79,6 @@ public class AssessmentService {
             || !(entry.get("text") instanceof String text)) continue;
         String question = text.strip();
         if (!question.isEmpty() && !questions.contains(question)) questions.add(question);
-        if (questions.size() == 3) return questions;
       }
     }
     return questions;

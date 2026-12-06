@@ -85,7 +85,7 @@ public class KnowledgeConfiguration {
                                 || !String.valueOf(result.get("evidenceIds")).contains(answerId.toString()))
                             throw new IllegalStateException("생략된 과일 답변을 실제 원문 근거로 확인하지 못했습니다.");
                         StringBuilder streamed = new StringBuilder();
-                        java.util.Map<String, Object> ownerResult = owners.message(owner, null, null,
+                        java.util.Map<String, Object> ownerResult = owners.message(owner, null,
                                 "검증기록Q7에서 내가 좋아한다고 답한 과일이 뭐였지?", List.of(), null, streamed::append, () -> false);
                         if (!String.valueOf(ownerResult.get("turns")).contains("사과")
                                 || !streamed.toString().contains("사과"))

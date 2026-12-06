@@ -12,6 +12,7 @@ import javax.imageio.stream.ImageInputStream;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.dao.DuplicateKeyException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -32,6 +33,7 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.example.everme.dao.MemberDao;
+import com.example.everme.dao.AuthSessionDao;
 import com.example.everme.dao.MemoryDao;
 import com.example.everme.dao.MessageDao;
 import com.example.everme.dao.SessionDao;
@@ -47,22 +49,27 @@ public class MemberService {
     private final SessionDao sessionDao;
     private final MessageDao messageDao;
     private final MemoryDao memoryDao;
+    private final AuthSessionDao authSessionDao;
+    private final TransactionTemplate tx;
     private record Reset(String email, Instant expiresAt, Instant sentAt) {}
     private final Map<String, Reset> resetTokens = new HashMap<>();
     private final Map<String, Reset> recoveryTokens = new HashMap<>();
     private final SecureRandom random = new SecureRandom();
+    private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
     private final JavaMailSender mail;
     private final String sender;
     private final String baseUrl;
 
     public MemberService(MemberDao memberDao, @Nullable SessionDao sessionDao, @Nullable MessageDao messageDao,
-            @Nullable MemoryDao memoryDao, JavaMailSender mail,
+            @Nullable MemoryDao memoryDao, AuthSessionDao authSessionDao, TransactionTemplate tx, JavaMailSender mail,
             @Value("${spring.mail.username:}") String sender,
             @Value("${app.frontend-url:http://localhost:3000}") String baseUrl) {
         this.memberDao = memberDao;
         this.sessionDao = sessionDao;
         this.messageDao = messageDao;
         this.memoryDao = memoryDao;
+        this.authSessionDao = authSessionDao;
+        this.tx = tx;
         this.mail = mail;
         this.sender = sender;
         this.baseUrl = baseUrl.replaceAll("/+$", "");
@@ -112,7 +119,14 @@ public class MemberService {
         return memberDao.selectById(email);
     }
     public synchronized boolean withdraw(String email) {
-        if (memberDao.deactivate(email) != 1) return false;
+        // 로그인·토큰 갱신과 같은 회원 잠금을 사용해 세션 폐기와의 경합을 막는다.
+        boolean withdrawn = Boolean.TRUE.equals(tx.execute(status -> {
+            if (authSessionDao.selectMemberEmailForUpdate(email) == null) return false;
+            if (memberDao.deactivate(email) != 1) return false;
+            authSessionDao.revokeAll(email);
+            return true;
+        }));
+        if (!withdrawn) return false;
         resetTokens.entrySet().removeIf(entry -> entry.getValue().email().equals(email));
         recoveryTokens.entrySet().removeIf(entry -> entry.getValue().email().equals(email));
         return true;
@@ -189,8 +203,7 @@ public class MemberService {
         if (memberDao.selectById(member.getEmail()) != null) {
             throw new DuplicateKeyException("이미 가입된 이메일입니다.");
         }
-        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
-        member.setPassword(encoder.encode(member.getPassword()));
+        member.setPassword(passwordEncoder.encode(member.getPassword()));
         int inserted = memberDao.insert(member);
         if (inserted != 1) throw new IllegalStateException("Failed to create member");
         memberDao.insertDefaultSettings(member.getEmail());
@@ -200,6 +213,17 @@ public class MemberService {
     private String digestResetToken(String token) {
         try { return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8))); }
         catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
+    }
+
+    // 계정 링크 메일의 공통 형식을 구성한다. 발송과 실패 처리는 호출부에서 유지한다.
+    private SimpleMailMessage accountLinkMail(String email, String action, String introduction, String path, String token) {
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setFrom(sender);
+        message.setTo(email);
+        message.setSubject("[EVERME] " + action);
+        message.setText(introduction + " 아래 링크를 열어 주세요. 링크는 15분 동안 유효합니다.\n\n"
+                + baseUrl + path + "#" + token + "\n\n요청하지 않았다면 이 메일을 무시해 주세요.");
+        return message;
     }
 
     public synchronized boolean requestAccountRecovery(String email) {
@@ -217,11 +241,7 @@ public class MemberService {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom(sender);
-        message.setTo(email);
-        message.setSubject("[EVERME] 계정 복구");
-        message.setText("계정 복구를 요청하셨다면 아래 링크를 열어 주세요. 링크는 15분 동안 유효합니다.\n\n" + baseUrl + "/recover-account/confirm#" + token + "\n\n요청하지 않았다면 이 메일을 무시해 주세요.");
+        SimpleMailMessage message = accountLinkMail(email, "계정 복구", "계정 복구를 요청하셨다면", "/recover-account/confirm", token);
         try { mail.send(message); } catch (MailException e) { log.warn("Account recovery mail delivery failed", e); return true; }
         recoveryTokens.entrySet().removeIf(entry -> entry.getValue().email().equals(target));
         recoveryTokens.put(digestResetToken(token), new Reset(email, now.plusSeconds(900), now));
@@ -253,11 +273,7 @@ public class MemberService {
         byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        SimpleMailMessage message = new SimpleMailMessage();
-        message.setFrom(sender);
-        message.setTo(email);
-        message.setSubject("[EVERME] 비밀번호 재설정");
-        message.setText("비밀번호 재설정을 요청하셨다면 아래 링크를 열어 주세요. 링크는 15분 동안 유효합니다.\n\n" + baseUrl + "/reset-password/new#" + token + "\n\n요청하지 않았다면 이 메일을 무시해 주세요.");
+        SimpleMailMessage message = accountLinkMail(email, "비밀번호 재설정", "비밀번호 재설정을 요청하셨다면", "/reset-password/new", token);
         try { mail.send(message); } catch (MailException e) { log.warn("Password reset mail delivery failed", e); return; }
         resetTokens.entrySet().removeIf(e -> e.getValue().email().equals(target));
         resetTokens.put(digestResetToken(token), new Reset(email, now.plusSeconds(900), now));
@@ -270,9 +286,14 @@ public class MemberService {
             resetTokens.remove(key);
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "재설정 링크가 만료되었거나 유효하지 않습니다.");
         }
-        if (memberDao.updatePassword(entry.email(), new BCryptPasswordEncoder().encode(password)) != 1) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "유효하지 않은 링크입니다.");
-        }
+        tx.executeWithoutResult(status -> {
+            if (authSessionDao.selectMemberEmailForUpdate(entry.email()) == null
+                    || memberDao.updatePassword(entry.email(), passwordEncoder.encode(password)) != 1) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "유효하지 않은 링크입니다.");
+            }
+            authSessionDao.revokeAll(entry.email());
+        });
+        // DB 커밋 성공 후에만 일회용 링크를 소모한다.
         resetTokens.remove(key);
     }
 
@@ -285,8 +306,7 @@ public class MemberService {
         if (db == null || db.getPassword() == null) {
             return "wrongPassword";
         }
-        BCryptPasswordEncoder encoder = new BCryptPasswordEncoder();
-        boolean result = encoder.matches(member.getPassword(), db.getPassword());
+        boolean result = passwordEncoder.matches(member.getPassword(), db.getPassword());
         if(!result){
             return "wrongPassword";
         }
