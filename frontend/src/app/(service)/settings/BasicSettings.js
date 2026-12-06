@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useContext, useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import DefaultProfileImage from "@/components/DefaultProfileImage";
 import { getMemberProfileImage, updateMemberProfile, uploadMemberProfileImage } from "@/app/apis/memberApi";
 import { AuthContext } from "@/app/context/AuthContext";
 import Card from "@/components/Card";
@@ -80,7 +81,7 @@ const ProfileForm = ({ user, setUser, onSaved, onChange }) => {
   return <div>
     <div className="mb-6 flex items-center gap-4">
       {imageUrl ? <Image src={imageUrl} alt="프로필 이미지" width={64} height={64} unoptimized className="size-16 rounded-full object-cover" />
-        : <span aria-hidden="true" className="flex size-16 items-center justify-center rounded-full bg-green-light text-green">{user.name?.[0] ?? "?"}</span>}
+        : <DefaultProfileImage name={user.name} />}
       <label className="cursor-pointer text-sm font-medium text-green underline underline-offset-4">
         {imageBusy ? "업로드 중…" : "프로필 이미지 변경"}
         <input type="file" accept="image/png,image/jpeg" onChange={uploadImage} disabled={imageBusy} className="sr-only" />

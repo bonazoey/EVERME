@@ -125,6 +125,7 @@ public class OwnerAudioService {
     try {
       byte[] prefix = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n"
           + transcriptionModel + "\r\n--" + boundary
+          + "\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nko\r\n--" + boundary
           + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"recording." + extension + "\"\r\n"
           + "Content-Type: " + format + "\r\n\r\n").getBytes(StandardCharsets.UTF_8);
       byte[] suffix = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
@@ -422,7 +423,7 @@ public class OwnerAudioService {
           "type", "realtime", "model", realtimeModel, "output_modalities", List.of("audio"),
           "instructions", OwnerPrompts.VOICE_PROMPT,
           "audio", Map.of("input", Map.of(
-              "transcription", Map.of("model", transcriptionModel),
+              "transcription", Map.of("model", transcriptionModel, "language", "ko"),
               "noise_reduction", Map.of("type", "near_field"),
               "turn_detection", Map.of("type", "server_vad", "threshold", 0.5,
                   "prefix_padding_ms", 300, "silence_duration_ms", 700,
