@@ -10,10 +10,10 @@ import lombok.Getter;
 @Getter
 @AllArgsConstructor
 public class AnalysisSegment {
-  private final Long sessionId;
-  private final int start;
-  private final int end;
-  private final List<Map<String, Object>> turns;
-  private final Set<String> sourceIds;
-  private final List<Object> sources;
+    private final Long sessionId;
+    private final int start;
+    private final int end;
+    private final List<Map<String, Object>> turns;
+    private final Set<String> sourceIds;
+    private final List<Object> sources;
 }

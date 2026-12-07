@@ -49,7 +49,7 @@ public final class KnowledgeToolSession {
   public int resolveCursorOffset(String cursor, String queryKey) {
     if (cursor == null || cursor.isBlank()) return 0;
     Map<String, Object> page = cursors.get(cursor);
-    if (page == null || !queryKey.equals(page.get("query"))) throw ApiException.invalid("검색 커서가 유효하지 않습니다.");
+    if (page == null || !queryKey.equals(page.get("query"))) throw ApiException.badGateway("검색 커서가 유효하지 않습니다.");
     return (Integer) page.get("offset");
   }
 }

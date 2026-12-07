@@ -310,12 +310,12 @@ class AssessmentThresholdTests {
     AnalysisService analysis = mock(AnalysisService.class);
     AssessmentService assessments = mock(AssessmentService.class);
     AnalysisJobService jobs = mock(AnalysisJobService.class);
-    when(jobs.registerJob("owner", false)).thenReturn(java.util.Map.of("jobId", "1", "status", "running"));
+    when(jobs.registerJob("owner")).thenReturn(java.util.Map.of("jobId", "1", "status", "running"));
     AnalysisController controller = new AnalysisController(members, analysis, jobs);
     var response = controller.registerAnalysisJob("Bearer test");
     assertEquals(202, response.getStatusCode().value());
     assertEquals("1", response.getBody().get("jobId"));
-    verify(jobs).registerJob("owner", false);
+    verify(jobs).registerJob("owner");
     verifyNoInteractions(analysis, assessments);
   }
 
@@ -326,7 +326,7 @@ class AssessmentThresholdTests {
       int first = Math.min(9, example[1]);
       input.add(segment(1L, first));
       input.add(segment(2L, example[1] - first));
-      var parts = AnalysisJobService.split(input, example[0]);
+      var parts = AnalysisJobService.splitAnalysisSegments(input, example[0]);
       int pending = example[0], evaluations = 0, pairs = 0;
       for (var part : parts) {
         assertTrue(part.getTurns().size() <= 20);
@@ -390,6 +390,175 @@ class AssessmentThresholdTests {
     CloneAssessments latest = new CloneAssessments();
     latest.setInputSnapshot(Map.of("sources", List.of(Map.of("id", "99"))));
     assertEquals(1, service.countNewPairs(Set.of("1", "2", "99", "100"), latest));
+  }
+
+  @Nested
+  class ManualAnalysisJobs {
+    private final com.example.everme.clone.dao.AnalysisJobDao jobs = mock(com.example.everme.clone.dao.AnalysisJobDao.class);
+    private final TransactionTemplate transaction = mock(TransactionTemplate.class);
+    private AnalysisJobService worker;
+
+    @BeforeEach
+    void prepare() {
+      when(transaction.execute(any())).thenAnswer(invocation -> {
+        org.springframework.transaction.support.TransactionCallback<?> callback = invocation.getArgument(0);
+        return callback.doInTransaction(mock(org.springframework.transaction.TransactionStatus.class));
+      });
+      when(jobs.selectOwnerForUpdate("owner")).thenReturn("owner");
+      Map<String, Object> job = new java.util.HashMap<>(Map.of("id", 1L, "revision", 0L, "status", "running"));
+      var entity = new com.example.everme.clone.entity.AnalysisJobs();
+      entity.setId(1L);
+      entity.setStatus("running");
+      when(jobs.selectIncompleteJob("owner")).thenReturn(entity);
+      when(jobs.selectLatestJob("owner")).thenReturn(entity);
+      when(jobs.selectJobForUpdate(1L)).thenReturn(job);
+      when(jobs.selectJob(1L, "owner")).thenReturn(job);
+      when(jobs.selectCounts(1L)).thenReturn(Map.of());
+      worker = new AnalysisJobService(jobs, mock(SessionDao.class), messages, analysis, service,
+          new ObjectMapper(), transaction);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void stop() {
+      worker.close();
+    }
+
+    @Test
+    void buttonAttemptsToClaimWorkButReadAndIdleHeartbeatDoNot() {
+      worker.getLatestJob("owner");
+      worker.renewActiveLeases();
+      verify(jobs, never()).updateClaimAnalysis(anyLong(), any());
+      verify(jobs, never()).updateHeartbeat(anyLong(), any());
+      worker.registerJob("owner");
+      verify(jobs).updateClaimAnalysis(eq(1L), any());
+      verify(jobs, never()).updateResume(anyLong());
+      verifyNoInteractions(ai);
+    }
+
+    @Test
+    void failedWorkIsResumedOnlyWhenNoLiveExecutionRemains() {
+      Map<String, Object> job = new java.util.HashMap<>(Map.of("id", 1L, "status", "failed"));
+      when(jobs.selectJobForUpdate(1L)).thenReturn(job);
+      job.put("assessment_live", true);
+      worker.registerJob("owner");
+      verify(jobs, never()).updateResume(anyLong());
+      job.put("assessment_live", false);
+      worker.registerJob("owner");
+      verify(jobs).updateResume(1L);
+    }
+
+    @Test
+    void rolledBackOuterTransactionDoesNotStartWork() {
+      org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+      org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+      try {
+        worker.registerJob("owner");
+        verify(jobs, never()).updateClaimAnalysis(anyLong(), any());
+        for (var callback : org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()) {
+          callback.afterCompletion(org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK);
+        }
+        verify(jobs, never()).updateClaimAnalysis(anyLong(), any());
+      } finally {
+        org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+      }
+    }
+
+    @Test
+    void committedOuterTransactionStartsWorkAfterCommit() {
+      List<org.springframework.transaction.support.TransactionSynchronization> callbacks;
+      org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+      org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+      try {
+        worker.registerJob("owner");
+        verify(jobs, never()).updateClaimAnalysis(anyLong(), any());
+        callbacks = org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations();
+      } finally {
+        org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+      }
+      for (var callback : callbacks) callback.afterCommit();
+      verify(jobs, timeout(2000)).updateClaimAnalysis(eq(1L), any());
+    }
+
+    @Test
+    void onlyLeaseRenewalRemainsScheduled() {
+      List<String> scheduled = new ArrayList<>();
+      for (var method : AnalysisJobService.class.getDeclaredMethods()) {
+        if (method.isAnnotationPresent(org.springframework.scheduling.annotation.Scheduled.class)) scheduled.add(method.getName());
+      }
+      assertEquals(List.of("renewActiveLeases"), scheduled);
+    }
+  }
+
+  @Nested
+  class CommonApiErrors {
+    private final AnalysisJobService jobs = mock(AnalysisJobService.class);
+    private MockMvc mvc;
+
+    @BeforeEach
+    void configure() {
+      ApiMemberContext members = mock(ApiMemberContext.class);
+      when(members.requireAuthenticatedEmail(any())).thenReturn("owner");
+      mvc = MockMvcBuilders.standaloneSetup(new AnalysisController(members, analysis, jobs))
+          .setControllerAdvice(new ApiErrorHandler()).build();
+    }
+
+    @Test
+    void businessErrorsPreserveStatusAndMessage() throws Exception {
+      for (ApiException exception : List.of(ApiException.badRequest("bad input"),
+          ApiException.unauthorized("login"), ApiException.forbidden("denied"),
+          ApiException.notFound("missing"), ApiException.conflict("conflict"),
+          ApiException.badGateway("upstream"), ApiException.serviceUnavailable("unavailable"))) {
+        doThrow(exception).when(jobs).registerJob("owner");
+        mvc.perform(MockMvcRequestBuilders.post("/api/analysis/refresh"))
+            .andExpect(MockMvcResultMatchers.status().is(exception.status()))
+            .andExpect(MockMvcResultMatchers.jsonPath("$.message").value(exception.getMessage()));
+      }
+    }
+
+    @Test
+    void mvcBindingAndMethodErrorsKeepTheirStatusAndHeaders() throws Exception {
+      mvc.perform(MockMvcRequestBuilders.get("/api/analysis/jobs/not-a-number"))
+          .andExpect(MockMvcResultMatchers.status().isBadRequest())
+          .andExpect(MockMvcResultMatchers.jsonPath("$.message").exists());
+      mvc.perform(MockMvcRequestBuilders.put("/api/analysis/refresh"))
+          .andExpect(MockMvcResultMatchers.status().isMethodNotAllowed())
+          .andExpect(MockMvcResultMatchers.header().string("Allow", "POST"))
+          .andExpect(MockMvcResultMatchers.jsonPath("$.message").exists());
+    }
+
+    @Test
+    void unexpectedErrorsDoNotExposeTheirDetailsOrBecomeBadRequests() throws Exception {
+      when(jobs.registerJob("owner")).thenThrow(new IllegalArgumentException("secret SQL or token"));
+      mvc.perform(MockMvcRequestBuilders.post("/api/analysis/refresh"))
+          .andExpect(MockMvcResultMatchers.status().isInternalServerError())
+          .andExpect(MockMvcResultMatchers.jsonPath("$.message").value("서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."));
+    }
+
+    @Test
+    void frameworkUploadAndMediaErrorsUseJsonWithoutLosingHeaders() throws Exception {
+      when(jobs.registerJob("owner")).thenThrow(new org.springframework.web.multipart.MaxUploadSizeExceededException(10));
+      mvc.perform(MockMvcRequestBuilders.post("/api/analysis/refresh"))
+          .andExpect(MockMvcResultMatchers.status().is(413))
+          .andExpect(MockMvcResultMatchers.jsonPath("$.message").exists());
+      doAnswer(invocation -> { throw new org.springframework.web.HttpMediaTypeNotSupportedException(
+          org.springframework.http.MediaType.TEXT_PLAIN, List.of(org.springframework.http.MediaType.APPLICATION_JSON));
+      }).when(jobs).registerJob("owner");
+      mvc.perform(MockMvcRequestBuilders.post("/api/analysis/refresh"))
+          .andExpect(MockMvcResultMatchers.status().isUnsupportedMediaType())
+          .andExpect(MockMvcResultMatchers.header().string("Accept", "application/json"));
+    }
+
+    @Test
+    void responseAlreadyCommittedIsNotReplacedWithJson() throws Exception {
+      var response = new org.springframework.mock.web.MockHttpServletResponse();
+      response.setCommitted(true);
+      var failure = new IllegalStateException("stream failed");
+      assertSame(failure, assertThrows(IllegalStateException.class,
+          () -> new ApiErrorHandler().handleUnexpectedException(failure, response)));
+      assertEquals("", response.getContentAsString());
+    }
   }
 
   private void setup(int count) {

@@ -12,19 +12,19 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class CloneAssessments {
-  private Long id;
-  private Long assessmentItemId;
-  private String memberEmail;
-  private Long sourceProfileVersion;
-  private String policyVersion;
-  // DB enum 값
-  private String status;
-  private BigDecimal overallReadinessScore;
-  private BigDecimal reproductionScore;
-  private Integer evaluatedCaseCount;
-  private Map<String, Object> inputSnapshot;
-  private Map<String, Object> metrics;
-  private String errorCode;
-  private OffsetDateTime createdAt;
-  private OffsetDateTime completedAt;
+    private Long id;
+    private Long assessmentItemId;
+    private String memberEmail;
+    private Long sourceProfileVersion;
+    private String policyVersion;
+    // DB enum 값
+    private String status;
+    private BigDecimal overallReadinessScore;
+    private BigDecimal reproductionScore;
+    private Integer evaluatedCaseCount;
+    private Map<String, Object> inputSnapshot;
+    private Map<String, Object> metrics;
+    private String errorCode;
+    private OffsetDateTime createdAt;
+    private OffsetDateTime completedAt;
 }

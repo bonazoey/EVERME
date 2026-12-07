@@ -92,7 +92,7 @@ public final class AnswerClaims {
     Map<String, Object> answer = JsonUtils.copy(output);
     List<Object> rawClaims = JsonUtils.list(answer.get("claims"));
     if (rawClaims.isEmpty() || rawClaims.size() > 12) {
-      throw ApiException.invalid("답변 문장은 1~12개여야 합니다.");
+      throw ApiException.badGateway("답변 문장은 1~12개여야 합니다.");
     }
     List<Object> claims = JsonUtils.array();
     LinkedHashSet<String> evidenceIds = new LinkedHashSet<>();
@@ -102,13 +102,13 @@ public final class AnswerClaims {
       String text = JsonUtils.text(JsonUtils.path(raw, "text")).trim();
       Validation.text(text, 2000, "답변 문장");
       String type = JsonUtils.text(JsonUtils.path(raw, "type"));
-      if (!CLAIM_TYPES.contains(type)) throw ApiException.invalid("답변 문장 유형이 올바르지 않습니다.");
+      if (!CLAIM_TYPES.contains(type)) throw ApiException.badGateway("답변 문장 유형이 올바르지 않습니다.");
       List<Object> ids = JsonUtils.array();
       boolean citesOwnerFact = false;
       for (Object idValue : JsonUtils.list(JsonUtils.path(raw, "evidenceIds"))) {
         String id = JsonUtils.text(idValue);
         String sourceType = evidence.typeOf(id);
-        if (sourceType == null) throw ApiException.invalid("답변이 제공되지 않은 근거를 참조했습니다.");
+        if (sourceType == null) throw ApiException.badGateway("답변이 제공되지 않은 근거를 참조했습니다.");
         citesOwnerFact |= OWNER_FACT_TYPES.contains(sourceType);
         if (!ids.contains(id)) ids.add(id);
         evidenceIds.add(id);
@@ -187,7 +187,7 @@ public final class AnswerClaims {
   private static Map<String, Object> uncertainty(
       Map<String, Object> raw, String stage, boolean hasFact, boolean hasInference, AnswerEvidence evidence) {
     String level = JsonUtils.text(raw.get("level"));
-    if (!LEVELS.contains(level)) throw ApiException.invalid("불확실성 단계가 올바르지 않습니다.");
+    if (!LEVELS.contains(level)) throw ApiException.badGateway("불확실성 단계가 올바르지 않습니다.");
     List<Object> conflicts = JsonUtils.array();
     for (Object rawConflict : JsonUtils.list(raw.get("conflicts"))) {
       List<Object> ids = JsonUtils.array();

@@ -48,7 +48,7 @@ public final class AnswerEvidence {
     for (Object idValue : JsonUtils.list(answer.get("evidenceIds"))) {
       String id = JsonUtils.text(idValue);
       Map<String, Object> source = sources.get(id);
-      if (source == null) throw ApiException.invalid("답변이 제공되지 않은 출처를 참조했습니다.");
+      if (source == null) throw ApiException.badGateway("답변이 제공되지 않은 출처를 참조했습니다.");
       used.add(id);
       types.add(JsonUtils.text(source.get("type")));
     }
@@ -71,7 +71,7 @@ public final class AnswerEvidence {
           case "INSUFFICIENT" -> true;
           default -> false;
         };
-    if (!valid) throw ApiException.invalid("답변 단계와 실제 인용 출처가 일치하지 않습니다.");
+    if (!valid) throw ApiException.badGateway("답변 단계와 실제 인용 출처가 일치하지 않습니다.");
     Validation.text(JsonUtils.text(answer.get("reason")), 2000, "답변 판단 근거");
     // 서로 충돌하는 기록은 단계 검증과 별개로 화면에서 비교할 수 있게 출처 목록에 함께 싣는다.
     for (Object conflict : JsonUtils.list(JsonUtils.path(answer, "uncertainty", "conflicts"))) {

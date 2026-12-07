@@ -55,7 +55,7 @@ public final class ResponsesChatModel implements ChatModel {
         body.put("parallel_tool_calls", false);
         Map<String, Object> raw = transport.executeRequest("/responses", body);
         if (raw == null || !"completed".equals(JsonUtils.text(raw.get("status")))) {
-            throw ApiException.invalid("모델 응답이 완료되지 않았습니다.");
+            throw ApiException.badGateway("모델 응답이 완료되지 않았습니다.");
         }
         ArrayList<ToolCall> calls = new ArrayList<AssistantMessage.ToolCall>();
         StringBuilder text = new StringBuilder();
@@ -71,7 +71,7 @@ public final class ResponsesChatModel implements ChatModel {
             }
             for (Object content : JsonUtils.list(item.get("content"))) {
                 if ("refusal".equals(JsonUtils.text(JsonUtils.path(content, "type")))) {
-                    throw ApiException.invalid("모델이 요청을 거절했습니다.");
+                    throw ApiException.badGateway("모델이 요청을 거절했습니다.");
                 }
                 if ("output_text".equals(JsonUtils.text(JsonUtils.path(content, "type")))) {
                     text.append(JsonUtils.text(JsonUtils.path(content, "text")));

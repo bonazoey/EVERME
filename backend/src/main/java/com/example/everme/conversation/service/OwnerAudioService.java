@@ -106,7 +106,7 @@ public class OwnerAudioService {
   // 업로드한 음성을 전사한다. 전사 결과를 대화 메시지로 저장하지는 않는다.
   public String transcribeAudio(MultipartFile file) {
     if (file == null || file.isEmpty() || file.getSize() > 10_000_000) {
-      throw ApiException.bad("10MB 이하의 음성 파일을 올려 주세요.");
+      throw ApiException.badRequest("10MB 이하의 음성 파일을 올려 주세요.");
     }
     String type = file.getContentType();
     String format = type == null ? "" : type.split(";", 2)[0].strip();
@@ -121,7 +121,7 @@ public class OwnerAudioService {
       default -> "";
     };
     if (extension.isEmpty()) {
-      throw ApiException.bad("지원하는 음성 파일을 올려 주세요.");
+      throw ApiException.badRequest("지원하는 음성 파일을 올려 주세요.");
     }
     String boundary = "everme-" + UUID.randomUUID();
     try {
@@ -136,15 +136,15 @@ public class OwnerAudioService {
           .header("Content-Type", "multipart/form-data; boundary=" + boundary)
           .POST(HttpRequest.BodyPublishers.ofByteArrays(List.of(prefix, file.getBytes(), suffix))).build();
       HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() != 200) throw ApiException.invalid("음성을 인식하지 못했습니다.");
+      if (response.statusCode() != 200) throw ApiException.badGateway("음성을 인식하지 못했습니다.");
       String text = json.readTree(response.body()).path("text").asText().strip();
-      if (text.isEmpty()) throw ApiException.invalid("음성에서 말을 찾지 못했습니다.");
+      if (text.isEmpty()) throw ApiException.badGateway("음성에서 말을 찾지 못했습니다.");
       return text;
     } catch (IOException failure) {
-      throw ApiException.invalid("음성 인식 요청을 처리하지 못했습니다.");
+      throw ApiException.badGateway("음성 인식 요청을 처리하지 못했습니다.");
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();
-      throw ApiException.invalid("음성 인식이 중단됐습니다.");
+      throw ApiException.badGateway("음성 인식이 중단됐습니다.");
     }
   }
 
@@ -194,10 +194,10 @@ public class OwnerAudioService {
       return wav;
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();
-      throw ApiException.invalid("음성 재생 대기가 중단됐습니다.");
+      throw ApiException.badGateway("음성 재생 대기가 중단됐습니다.");
     } catch (ExecutionException | TimeoutException failure) {
       if (failure.getCause() instanceof RuntimeException cause) throw cause;
-      throw ApiException.invalid("음성 재생을 준비하지 못했습니다.");
+      throw ApiException.badGateway("음성 재생을 준비하지 못했습니다.");
     } catch (RuntimeException failure) {
       if (producer) entry.completed.completeExceptionally(failure);
       throw failure;
@@ -226,18 +226,18 @@ public class OwnerAudioService {
 
   // 저장된 설정을 변경하지 않고 선택한 목소리의 인사말을 생성한다.
   public byte[] getVoicePreview(String email, String voice) {
-    if (voice == null || !VOICES.contains(voice)) throw ApiException.bad("지원하지 않는 목소리입니다.");
+    if (voice == null || !VOICES.contains(voice)) throw ApiException.badRequest("지원하지 않는 목소리입니다.");
     String name = switch (voice) {
       case "marin" -> "마린"; case "cedar" -> "시더"; case "alloy" -> "알로이";
       case "ash" -> "애쉬"; case "ballad" -> "발라드"; case "coral" -> "코랄";
       case "echo" -> "에코"; case "sage" -> "세이지"; case "shimmer" -> "쉬머";
-      case "verse" -> "버스"; default -> throw ApiException.bad("지원하지 않는 목소리입니다.");
+      case "verse" -> "버스"; default -> throw ApiException.badRequest("지원하지 않는 목소리입니다.");
     };
     return generateAudio(new AudioKey(email, null, null), "안녕하세요. " + name + "이에요.", voice);
   }
 
   private byte[] generateAudio(AudioKey key, String answer, String voice) {
-    if (answer.length() > 4096) throw ApiException.bad("음성으로 읽을 답변이 너무 깁니다.");
+    if (answer.length() > 4096) throw ApiException.badRequest("음성으로 읽을 답변이 너무 깁니다.");
     AudioJob parent = new AudioJob();
     if (active.putIfAbsent(key, parent) != null) throw ApiException.conflict("이미 음성을 생성 중입니다.");
     try {
@@ -256,7 +256,7 @@ public class OwnerAudioService {
         org.slf4j.LoggerFactory.getLogger(OwnerAudioService.class).warn("owner_audio_transcript_mismatch retry=1");
       }
     }
-    throw ApiException.invalid("화면 답변과 다른 음성이 생성되어 재생을 차단했습니다. 다시 시도해 주세요.");
+    throw ApiException.badGateway("화면 답변과 다른 음성이 생성되어 재생을 차단했습니다. 다시 시도해 주세요.");
   }
 
   private byte[] generateAudioAttempt(AudioJob parent, String answer, String voice) {
@@ -282,7 +282,7 @@ public class OwnerAudioService {
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();
       job.cancel();
-      throw ApiException.invalid("음성 생성이 중단됐습니다.");
+      throw ApiException.badGateway("음성 생성이 중단됐습니다.");
     } catch (CancellationException failure) {
       throw ApiException.conflict("음성 생성이 중단됐습니다.");
     } catch (ExecutionException | TimeoutException failure) {
@@ -294,7 +294,7 @@ public class OwnerAudioService {
       if (failure.getCause() instanceof TranscriptMismatchException mismatch) {
         throw mismatch;
       }
-      throw ApiException.invalid("AI 응답 음성을 만들지 못했습니다.");
+      throw ApiException.badGateway("AI 응답 음성을 만들지 못했습니다.");
     } finally {
       WebSocket socket = job.socket.get();
       if (socket != null && !job.cancelled.get()) socket.sendClose(WebSocket.NORMAL_CLOSURE, "done");
@@ -415,7 +415,7 @@ public class OwnerAudioService {
   // 인증된 사용자의 SDP만 중계하며 모델·목소리·자동 응답 정책은 서버에서 결정한다.
   public Map<String, String> connectRealtime(String email, String sdp) {
     if (sdp == null || sdp.length() > 65536 || !sdp.startsWith("v=0") || !sdp.contains("m=audio")) {
-      throw ApiException.bad("올바른 음성 연결 정보가 필요합니다.");
+      throw ApiException.badRequest("올바른 음성 연결 정보가 필요합니다.");
     }
     String voice = members.getVoiceCode(email);
     if (!VOICES.contains(voice == null ? "" : voice)) voice = "marin";
@@ -440,12 +440,12 @@ public class OwnerAudioService {
           .header("Content-Type", "multipart/form-data; boundary=" + boundary)
           .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
       if (response.statusCode() < 200 || response.statusCode() >= 300) {
-        throw ApiException.invalid("실시간 음성 연결을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+        throw ApiException.badGateway("실시간 음성 연결을 시작하지 못했습니다. 잠시 후 다시 시도해 주세요.");
       }
       String location = response.headers().firstValue("Location").orElse("");
       String providerId = location.substring(location.lastIndexOf('/') + 1);
       if (!providerId.matches("[A-Za-z0-9_-]{1,200}") || !response.body().startsWith("v=0")) {
-        throw ApiException.invalid("음성 연결 응답을 확인하지 못했습니다.");
+        throw ApiException.badGateway("음성 연결 응답을 확인하지 못했습니다.");
       }
       UUID id = UUID.randomUUID();
       Call call = new Call(email, providerId);
@@ -457,9 +457,9 @@ public class OwnerAudioService {
       return Map.of("id", id.toString(), "sdp", response.body());
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();
-      throw ApiException.invalid("음성 연결이 중단됐습니다.");
+      throw ApiException.badGateway("음성 연결이 중단됐습니다.");
     } catch (IOException failure) {
-      throw ApiException.invalid("음성 서버에 연결하지 못했습니다.");
+      throw ApiException.badGateway("음성 서버에 연결하지 못했습니다.");
     }
   }
 

@@ -100,26 +100,26 @@ public class OpenAiClient implements Ai {
 
   public static Map<String, Object> parseStructuredOutput(ObjectMapper json, Map<String, Object> response) {
     if (!"completed".equals(JsonUtils.text(response.get("status")))) {
-      throw ApiException.invalid("모델이 결과 생성을 완료하지 못했습니다.");
+      throw ApiException.badGateway("모델이 결과 생성을 완료하지 못했습니다.");
     }
     for (Object item : JsonUtils.list(response.get("output"))) {
       for (Object content : JsonUtils.list(JsonUtils.path(item, "content"))) {
         if ("refusal".equals(JsonUtils.text(JsonUtils.path(content, "type")))) {
-          throw ApiException.invalid("모델이 요청을 거절했습니다.");
+          throw ApiException.badGateway("모델이 요청을 거절했습니다.");
         }
         if ("output_text".equals(JsonUtils.text(JsonUtils.path(content, "type")))) {
           try {
             Object parsed = json.readerFor(Object.class).with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
                 .readValue(JsonUtils.text(JsonUtils.path(content, "text")));
-            if (!(parsed instanceof Map<?, ?>)) throw ApiException.invalid("모델 JSON 결과가 객체가 아닙니다.");
+            if (!(parsed instanceof Map<?, ?>)) throw ApiException.badGateway("모델 JSON 결과가 객체가 아닙니다.");
             return JsonUtils.map(parsed);
           } catch (Exception e) {
-            throw ApiException.invalid("모델 JSON 응답이 올바르지 않습니다.");
+            throw ApiException.badGateway("모델 JSON 응답이 올바르지 않습니다.");
           }
         }
       }
     }
-    throw ApiException.invalid("모델의 분석 결과가 없습니다.");
+    throw ApiException.badGateway("모델의 분석 결과가 없습니다.");
   }
 
   // JSON 형식으로 LLM을 호출하는 메소드
@@ -135,7 +135,7 @@ public class OpenAiClient implements Ai {
       Map<String, Object> schema, Map<String, Object> configuration) {
     String selectedModel = JsonUtils.text(configuration.get(stage));
     String selectedEffort = JsonUtils.text(JsonUtils.path(configuration, "reasoningEfforts", stage));
-    if (selectedModel.isBlank()) throw ApiException.invalid("고정 모델 설정이 없습니다.");
+    if (selectedModel.isBlank()) throw ApiException.badGateway("고정 모델 설정이 없습니다.");
     transport.beginRequestTracking();
     long start = System.nanoTime();
     try (Log.LlmTiming timing = formatter.llmTiming(stage, selectedModel, "structured")) {
@@ -180,13 +180,13 @@ public class OpenAiClient implements Ai {
       if (response == null
           || response.getResult() == null
           || !"STOP".equalsIgnoreCase(response.getResult().getMetadata().getFinishReason())) {
-        throw ApiException.invalid("모델 응답이 완료되지 않았습니다.");
+        throw ApiException.badGateway("모델 응답이 완료되지 않았습니다.");
       }
       Object parsed = json.readerFor(Object.class)
           .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
           .readValue(response.getResult().getOutput().getText());
       if (!JsonUtils.isMap(parsed)) {
-        throw ApiException.invalid("모델 JSON 결과가 없습니다.");
+        throw ApiException.badGateway("모델 JSON 결과가 없습니다.");
       }
       Map<String, Object> data = JsonUtils.map(parsed);
       timing.mark("parsed");
@@ -256,10 +256,10 @@ public class OpenAiClient implements Ai {
       Object parsed = json.readerFor(Object.class)
           .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
           .readValue(raw.toString());
-      if (!JsonUtils.isMap(parsed)) throw ApiException.invalid("모델 JSON 결과가 없습니다.");
-      if (last[0] == null) throw ApiException.invalid("모델 응답이 없습니다.");
+      if (!JsonUtils.isMap(parsed)) throw ApiException.badGateway("모델 JSON 결과가 없습니다.");
+      if (last[0] == null) throw ApiException.badGateway("모델 응답이 없습니다.");
       if (!"STOP".equalsIgnoreCase(observedFinish[0])) {
-        throw ApiException.invalid("모델 응답이 완료되지 않았습니다.");
+        throw ApiException.badGateway("모델 응답이 완료되지 않았습니다.");
       }
       timing.mark("parsed");
       Usage usage = observedUsage[0];
@@ -304,7 +304,7 @@ public class OpenAiClient implements Ai {
       timing.mark("complete");
       timing.usage(response == null ? null : response.getMetadata().getUsage());
       if (response == null) {
-        throw ApiException.invalid("클론 응답이 없습니다.");
+        throw ApiException.badGateway("클론 응답이 없습니다.");
       }
       Object raw = response.getMetadata().get(ResponsesChatModel.RAW_RESPONSE);
       Map<String, Object> result = JsonUtils.map(raw);
@@ -368,15 +368,15 @@ public class OpenAiClient implements Ai {
       List<float[]> vectors = embeddingModel.embed(texts);
       timing.mark("complete");
       if (vectors.size() != texts.size()) {
-        throw ApiException.invalid("임베딩 개수가 맞지 않습니다.");
+        throw ApiException.badGateway("임베딩 개수가 맞지 않습니다.");
       }
       for (float[] vector : vectors) {
         if (vector.length != 1536) {
-          throw ApiException.invalid("임베딩 차원이 맞지 않습니다.");
+          throw ApiException.badGateway("임베딩 차원이 맞지 않습니다.");
         }
         for (float value : vector) {
           if (!Float.isFinite(value)) {
-            throw ApiException.invalid("잘못된 임베딩 값입니다.");
+            throw ApiException.badGateway("잘못된 임베딩 값입니다.");
           }
         }
       }

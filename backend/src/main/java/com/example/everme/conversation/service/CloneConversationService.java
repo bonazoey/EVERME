@@ -82,7 +82,7 @@ public class CloneConversationService {
   // 본인 대변인 대화 제목을 변경한다. 클론 권한 철회 후에도 본인 기록은 관리할 수 있다.
   public void rename(String owner, String viewer, Sessions session) {
     String title = session.getTopic() == null ? "" : session.getTopic().trim();
-    if (title.isEmpty() || title.length() > 1000) throw ApiException.bad("대화 제목을 확인해 주세요.");
+    if (title.isEmpty() || title.length() > 1000) throw ApiException.badRequest("대화 제목을 확인해 주세요.");
     if (sessionDao.updateViewerSessionTopic(owner, viewer, session.getSessionId(), title) != 1)
       throw new ApiException(404, "대화방을 찾을 수 없습니다.");
   }
@@ -466,7 +466,7 @@ public class CloneConversationService {
     Instant receivedAt = Instant.now();
     Validation.text(question, 4000, "질문");
     if (maxAccessLevel < 1 || maxAccessLevel > ConversationAccessService.OWNER_LEVEL) {
-      throw ApiException.invalid("접근 등급이 올바르지 않습니다.");
+      throw ApiException.badGateway("접근 등급이 올바르지 않습니다.");
     }
     Map<String, Object> row = records.requireMember(user);
     // 최신 대화뿐 아니라 본인의 이전 대화에도 이어서 질문할 수 있다.
@@ -586,7 +586,7 @@ public class CloneConversationService {
               drafts::accept, control::isCancelled);
       requireNotCancelled(control);
       if (!"completed".equals(JsonUtils.text(response.get("status")))) {
-        throw ApiException.invalid("도구 응답이 완료되지 않았습니다.");
+        throw ApiException.badGateway("도구 응답이 완료되지 않았습니다.");
       }
       inTokens += JsonUtils.longValue(JsonUtils.path(response, "usage", "input_tokens"));
       outTokens += JsonUtils.longValue(JsonUtils.path(response, "usage", "output_tokens"));
@@ -619,15 +619,15 @@ public class CloneConversationService {
           try {
             args = json.readValue(JsonUtils.text(output.get("arguments")), Object.class);
           } catch (Exception e) {
-            throw ApiException.invalid("도구 인자 JSON 오류입니다.");
+            throw ApiException.badGateway("도구 인자 JSON 오류입니다.");
           }
           ToolCallback callback = callbacks.get(tool);
           if (callback == null) {
-            throw ApiException.invalid("현재 검색 단계에서 허용되지 않은 도구입니다.");
+            throw ApiException.badGateway("현재 검색 단계에서 허용되지 않은 도구입니다.");
           }
           if (!knowledgeEnabled && (("searchLongTermMemory".equals(tool) && memoryUsed)
               || ("getAnalysisProfile".equals(tool) && (!memoryUsed || profileUsed)))) {
-            throw ApiException.invalid("이미 실행했거나 순서가 잘못된 도구입니다.");
+            throw ApiException.badGateway("이미 실행했거나 순서가 잘못된 도구입니다.");
           }
           control.status("searchViewerHistory".equals(tool) ? "viewer_history"
               : "getAnalysisProfile".equals(tool) ? "profile" : "memory");
@@ -637,7 +637,7 @@ public class CloneConversationService {
           } catch (ApiException failure) {
             throw failure;
           } catch (Exception failure) {
-            throw ApiException.invalid("도구 결과 JSON 오류입니다.");
+            throw ApiException.badGateway("도구 결과 JSON 오류입니다.");
           }
           if (knowledgeEnabled && ("searchOwnerRecords".equals(tool) || "readConversation".equals(tool) || "searchViewerHistory".equals(tool))) {
             knowledgeResults.add(data, null);
@@ -707,7 +707,7 @@ public class CloneConversationService {
       }
     }
     if (finalAnswer == null) {
-      throw ApiException.invalid("도구 호출 한도를 초과했습니다.");
+      throw ApiException.badGateway("도구 호출 한도를 초과했습니다.");
     }
     requireNotCancelled(control);
     control.status("checking");
@@ -725,18 +725,18 @@ public class CloneConversationService {
     if ((!knowledgeEnabled && "MEMORY".equals(stage) && !memoryUsed)
         || ("PROFILE".equals(stage) && (!profileUsed || !JsonUtils.bool(finalAnswer.get("inferred"))))
         || (!knowledgeEnabled && "INSUFFICIENT".equals(stage) && !memoryUsed)) {
-      throw ApiException.invalid("답변의 근거 단계가 올바르지 않습니다.");
+      throw ApiException.badGateway("답변의 근거 단계가 올바르지 않습니다.");
     }
     if (!JsonUtils.isList(finalAnswer.get("evidenceIds"))
         || (!"INSUFFICIENT".equals(stage) && evidenceIds.isEmpty()
             && !(knowledgeEnabled && "CHAT_CONTEXT".equals(stage) && AnswerEvidence.containsOnlyNotes(finalAnswer)))) {
       log.warn("viewer_answer_rejected reason=no_evidence sessionId={} stage={} notesOnly={}",
           sessionId, stage, AnswerEvidence.containsOnlyNotes(finalAnswer));
-      throw ApiException.invalid("답변 근거가 없습니다.");
+      throw ApiException.badGateway("답변 근거가 없습니다.");
     }
     for (Object id : evidenceIds) {
       if (!allowed.contains(JsonUtils.text(id))) {
-        throw ApiException.invalid("답변이 제공되지 않은 근거를 참조했습니다.");
+        throw ApiException.badGateway("답변이 제공되지 않은 근거를 참조했습니다.");
       }
     }
     boolean citesMemory = false, citesToolSession = false, citesProfile = false;
@@ -749,10 +749,10 @@ public class CloneConversationService {
     if (("CONTEXT".equals(stage) && (citesMemory || citesProfile))
         || ("MEMORY".equals(stage) && ((!citesMemory && !citesToolSession) || citesProfile))
         || ("PROFILE".equals(stage) && !citesProfile)) {
-      throw ApiException.invalid("답변 단계와 실제 인용 근거가 일치하지 않습니다.");
+      throw ApiException.badGateway("답변 단계와 실제 인용 근거가 일치하지 않습니다.");
     }
     if (JsonUtils.text(finalAnswer.get("answer")).isBlank()) {
-      throw ApiException.invalid("빈 답변입니다.");
+      throw ApiException.badGateway("빈 답변입니다.");
     }
     Map<String, Object> result = JsonUtils.copy(finalAnswer);
     result.put("accessLevel", maxAccessLevel);

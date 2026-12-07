@@ -87,7 +87,7 @@ public class MemberDataService {
                     enqueueMemoryMerge(email);
                 }
             } catch (JsonProcessingException exception) {
-                throw ApiException.invalid("저장된 기억을 읽지 못했습니다.");
+                throw ApiException.badGateway("저장된 기억을 읽지 못했습니다.");
             }
         });
     }
@@ -130,7 +130,7 @@ public class MemberDataService {
             String overview = JsonUtils.text(result.data().get("overview")).strip();
             Validation.text(overview, 500, "기억 개요");
             if (!(result.data().get("overviewSourceMessageIds") instanceof List<?> overviewIds))
-                throw ApiException.invalid("기억 개요의 출처가 필요합니다.");
+                throw ApiException.badGateway("기억 개요의 출처가 필요합니다.");
             for (Object id : overviewIds) {
                 boolean allowed = false;
                 for (Map<String, Object> source : sources) {
@@ -139,7 +139,7 @@ public class MemberDataService {
                         allowed = true;
                 }
                 if (!allowed)
-                    throw ApiException.invalid("기억 개요에 허용되지 않은 출처가 있습니다.");
+                    throw ApiException.badGateway("기억 개요에 허용되지 않은 출처가 있습니다.");
             }
             tx.executeWithoutResult(status -> {
                 String latest = memberDao.selectRequestedMemoriesForUpdate(email);

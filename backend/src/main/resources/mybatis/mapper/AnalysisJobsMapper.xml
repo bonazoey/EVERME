@@ -1,6 +1,32 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.clone.dao.AnalysisJobDao">
+    <resultMap id="AnalysisJobsResult" type="com.example.everme.clone.entity.AnalysisJobs" autoMapping="false">
+        <id column="id" property="id" />
+        <result column="owner_email" property="ownerEmail" />
+        <result column="status" property="status" />
+        <result column="analysis_total" property="analysisTotal" />
+        <result column="assessment_total" property="assessmentTotal" />
+        <result column="remainder" property="remainder" />
+        <result column="follow_up" property="followUp" />
+        <result column="revision" property="revision" />
+        <result column="analysis_token" property="analysisToken" javaType="java.util.UUID" typeHandler="com.example.everme.common.UuidTypeHandler" />
+        <result column="analysis_until" property="analysisUntil" />
+        <result column="assessment_token" property="assessmentToken" javaType="java.util.UUID" typeHandler="com.example.everme.common.UuidTypeHandler" />
+        <result column="assessment_until" property="assessmentUntil" />
+        <result column="created_at" property="createdAt" />
+        <result column="updated_at" property="updatedAt" />
+    </resultMap>
+    <resultMap id="AnalysisJobItemsResult" type="com.example.everme.clone.entity.AnalysisJobItems" autoMapping="false">
+        <id column="id" property="id" />
+        <result column="job_id" property="jobId" />
+        <result column="ordinal" property="ordinal" />
+        <result column="payload" property="payload" />
+        <result column="result" property="result" />
+        <result column="status" property="status" />
+        <result column="reason" property="reason" />
+        <result column="kind" property="kind" />
+    </resultMap>
     <!-- insert -->
     <select id="insertJob" resultType="long" affectData="true">
         INSERT INTO analysis_jobs(owner_email,analysis_total,assessment_total,remainder)
@@ -13,7 +39,6 @@
         WITH resumed AS (UPDATE analysis_job_items SET status='pending',reason=NULL WHERE job_id=#{jobId} AND status='failed')
         UPDATE analysis_jobs SET status='running',revision=revision+1,updated_at=now() WHERE id=#{jobId}
     </update>
-    <update id="updateFollowUp">UPDATE analysis_jobs SET follow_up=true WHERE id=#{jobId}</update>
     <update id="updateClaimAnalysis"><![CDATA[
         UPDATE analysis_jobs SET analysis_token=#{token},analysis_until=now()+interval '120 seconds'
         WHERE id=#{jobId} AND status='running' AND (analysis_until IS NULL OR analysis_until<now())
@@ -50,12 +75,11 @@
         AND NOT EXISTS(SELECT 1 FROM analysis_job_items WHERE job_id=#{jobId} AND status IN ('pending','failed'))
     </update>
     <!-- select -->
-    <select id="selectJobSchemaReady" resultType="boolean">SELECT to_regclass('analysis_jobs') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='analysis_job_items' AND column_name='kind')</select>
     <select id="selectOwnerForUpdate" resultType="string">SELECT email FROM member WHERE email=#{ownerEmail} AND is_active FOR UPDATE</select>
     <select id="selectJobForUpdate" resultType="map">SELECT *, analysis_until&gt;now() AS analysis_live, assessment_until&gt;now() AS assessment_live FROM analysis_jobs WHERE id=#{jobId} FOR UPDATE</select>
-    <select id="selectActiveJob" resultType="map">SELECT * FROM analysis_jobs WHERE owner_email=#{ownerEmail} AND status&lt;&gt;'completed' ORDER BY id LIMIT 1</select>
-    <select id="selectLatestJob" resultType="map">SELECT * FROM analysis_jobs WHERE owner_email=#{ownerEmail} ORDER BY id DESC LIMIT 1</select>
-    <select id="selectJob" resultType="map">SELECT * FROM analysis_jobs WHERE id=#{jobId} AND owner_email=#{ownerEmail}</select>
+    <select id="selectIncompleteJob" resultMap="AnalysisJobsResult">SELECT * FROM analysis_jobs WHERE owner_email=#{ownerEmail} AND status&lt;&gt;'completed'</select>
+    <select id="selectLatestJob" resultMap="AnalysisJobsResult">SELECT * FROM analysis_jobs WHERE owner_email=#{ownerEmail} ORDER BY id DESC LIMIT 1</select>
+    <select id="selectJob" resultType="map">SELECT *, NOT (COALESCE(analysis_until&gt;now(), false) OR COALESCE(assessment_until&gt;now(), false)) AS resumable FROM analysis_jobs WHERE id=#{jobId} AND owner_email=#{ownerEmail}</select>
     <select id="selectCounts" resultType="map">
         SELECT
         (SELECT count(*) FROM analysis_job_items WHERE job_id=#{jobId} AND kind='ASSESSMENT') AS assessment_created,
@@ -68,7 +92,6 @@
     </select>
     <select id="selectAssessmentId" resultType="long">SELECT id FROM clone_assessments WHERE assessment_item_id=#{id}</select>
     <!-- selectAll -->
-    <select id="selectAllRunning" resultType="map">SELECT * FROM analysis_jobs WHERE status='running' ORDER BY id LIMIT 32</select>
-    <select id="selectAllAnalysisItems" resultType="map">SELECT *,payload::text AS payload_json,result::text AS result_json FROM analysis_job_items WHERE job_id=#{jobId} AND kind='ANALYSIS' AND status IN ('pending','failed') ORDER BY ordinal</select>
-    <select id="selectAllAssessmentItems" resultType="map">SELECT *,payload::text AS snapshot_json FROM analysis_job_items WHERE kind='ASSESSMENT' AND job_id=#{jobId} AND status IN ('pending','failed') ORDER BY ordinal</select>
+    <select id="selectAllAnalysisItems" resultMap="AnalysisJobItemsResult">SELECT id,job_id,ordinal,payload::text AS payload,result::text AS result,status,reason,kind FROM analysis_job_items WHERE job_id=#{jobId} AND kind='ANALYSIS' AND status IN ('pending','failed') ORDER BY ordinal</select>
+    <select id="selectAllAssessmentItems" resultMap="AnalysisJobItemsResult">SELECT id,job_id,ordinal,payload::text AS payload,result::text AS result,status,reason,kind FROM analysis_job_items WHERE kind='ASSESSMENT' AND job_id=#{jobId} AND status IN ('pending','failed') ORDER BY ordinal</select>
 </mapper>

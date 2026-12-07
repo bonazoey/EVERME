@@ -128,43 +128,82 @@ class BackendApplicationTests {
         String migration = resource.getContentAsString(java.nio.charset.StandardCharsets.UTF_8)
                 .replace("BEGIN;", "").replace("COMMIT;", "");
         jdbc.execute(migration);
-        org.junit.jupiter.api.Assertions.assertTrue(jobs.selectJobSchemaReady());
         Long id = jobs.insertJob("test@example.invalid", 1, 1, 0);
         jobs.insertAnalysisItem(id, 0, "{\"turns\":[]}");
         jobs.insertAssessmentItem(id, 0, "{\"profile\":{\"version\":1}}");
         var oldToken = java.util.UUID.randomUUID();
         var newToken = java.util.UUID.randomUUID();
+        org.junit.jupiter.api.Assertions.assertEquals(true, jobs.selectJob(id, "test@example.invalid").get("resumable"));
         org.junit.jupiter.api.Assertions.assertEquals(1, jobs.updateClaimAnalysis(id, oldToken));
+        org.junit.jupiter.api.Assertions.assertEquals(false, jobs.selectJob(id, "test@example.invalid").get("resumable"));
         org.junit.jupiter.api.Assertions.assertEquals(0, jobs.updateClaimAnalysis(id, newToken));
         jdbc.update("UPDATE analysis_jobs SET analysis_until=now()-interval '1 second' WHERE id=?", id);
         sql.clearCache();
+        org.junit.jupiter.api.Assertions.assertEquals(true, jobs.selectJob(id, "test@example.invalid").get("resumable"));
         org.junit.jupiter.api.Assertions.assertEquals(1, jobs.updateClaimAnalysis(id, newToken));
+        var activeJob = jobs.selectIncompleteJob("test@example.invalid");
+        org.junit.jupiter.api.Assertions.assertEquals(id, activeJob.getId());
+        org.junit.jupiter.api.Assertions.assertEquals("test@example.invalid", activeJob.getOwnerEmail());
+        org.junit.jupiter.api.Assertions.assertEquals(newToken, activeJob.getAnalysisToken());
+        org.junit.jupiter.api.Assertions.assertNotNull(activeJob.getAnalysisUntil());
+        org.junit.jupiter.api.Assertions.assertNotNull(activeJob.getCreatedAt());
+        org.junit.jupiter.api.Assertions.assertNull(activeJob.getAssessmentToken());
+        org.junit.jupiter.api.Assertions.assertEquals(1, activeJob.getAnalysisTotal());
+        org.junit.jupiter.api.Assertions.assertEquals(false, activeJob.getFollowUp());
         jobs.updateRelease(id, oldToken);
         org.junit.jupiter.api.Assertions.assertEquals(newToken, jobs.selectJobForUpdate(id).get("analysis_token"));
         org.junit.jupiter.api.Assertions.assertNull(jobs.selectJob(id, "other@example.invalid"));
         var analysisItem = jobs.selectAllAnalysisItems(id).get(0);
-        Long analysisId = ((Number) analysisItem.get("id")).longValue();
+        org.junit.jupiter.api.Assertions.assertEquals(id, analysisItem.getJobId());
+        org.junit.jupiter.api.Assertions.assertEquals("ANALYSIS", analysisItem.getKind());
+        org.junit.jupiter.api.Assertions.assertEquals(0, analysisItem.getOrdinal());
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.Map.of("turns", java.util.List.of()),
+                new com.fasterxml.jackson.databind.ObjectMapper().readValue(analysisItem.getPayload(), java.util.Map.class));
+        org.junit.jupiter.api.Assertions.assertNull(analysisItem.getResult());
+        Long analysisId = analysisItem.getId();
         jobs.updateAnalysisResult(analysisId, "{\"observations\":[]}");
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.Map.of("observations", java.util.List.of()),
+                new com.fasterxml.jackson.databind.ObjectMapper().readValue(jobs.selectAllAnalysisItems(id).get(0).getResult(), java.util.Map.class));
         jobs.updateAnalysisStatus(analysisId, "completed", null);
         var evaluationItem = jobs.selectAllAssessmentItems(id).get(0);
-        Long evaluationId = ((Number) evaluationItem.get("id")).longValue();
+        org.junit.jupiter.api.Assertions.assertEquals("ASSESSMENT", evaluationItem.getKind());
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.Map.of("profile", java.util.Map.of("version", 1)),
+                new com.fasterxml.jackson.databind.ObjectMapper().readValue(evaluationItem.getPayload(), java.util.Map.class));
+        Long evaluationId = evaluationItem.getId();
         jobs.updateAssessmentStatus(evaluationId, "failed", "simulated_failure");
         jobs.updateFailed(id);
         org.junit.jupiter.api.Assertions.assertEquals(0, jobs.updateCompleted(id));
         jobs.updateResume(id);
         org.junit.jupiter.api.Assertions.assertTrue(jobs.selectAllAnalysisItems(id).isEmpty());
-        org.junit.jupiter.api.Assertions.assertEquals("pending", jobs.selectAllAssessmentItems(id).get(0).get("status"));
+        org.junit.jupiter.api.Assertions.assertEquals("pending", jobs.selectAllAssessmentItems(id).get(0).getStatus());
         jobs.updateAssessmentStatus(evaluationId, "completed", null);
         jdbc.update("INSERT INTO clone_assessments(assessment_item_id) VALUES(?)", evaluationId);
         org.junit.jupiter.api.Assertions.assertNotNull(jobs.selectAssessmentId(evaluationId));
         org.junit.jupiter.api.Assertions.assertEquals(1, jobs.updateCompleted(id));
         org.junit.jupiter.api.Assertions.assertEquals(0, jobs.updateCompleted(id));
-        org.junit.jupiter.api.Assertions.assertNull(jobs.selectActiveJob("test@example.invalid"));
-        org.junit.jupiter.api.Assertions.assertEquals("completed", jobs.selectLatestJob("test@example.invalid").get("status"));
+        org.junit.jupiter.api.Assertions.assertNull(jobs.selectIncompleteJob("test@example.invalid"));
+        org.junit.jupiter.api.Assertions.assertEquals("completed", jobs.selectLatestJob("test@example.invalid").getStatus());
     }
 
 	@Test
 	void contextLoads() {
 	}
+
+    @Test
+    void globalErrorsCoverMemberApisAndPreserveLocalValidationResponse() throws Exception {
+        var mvc = org.springframework.test.web.servlet.setup.MockMvcBuilders.webAppContextSetup(
+                (org.springframework.web.context.WebApplicationContext) routes.getApplicationContext()).build();
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/member/sessions"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnauthorized())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.message").exists());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/member/login")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isBadRequest())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/member/login")
+                .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content("{"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isBadRequest())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.message").exists());
+    }
 
 }

@@ -170,14 +170,14 @@ public final class AiTransport {
           completed = JsonUtils.map(event.get("response"));
           break;
         } else if (java.util.Set.of("error", "response.failed", "response.incomplete").contains(type))
-          throw ApiException.invalid("모델 스트리밍 응답이 완료되지 않았습니다.");
+          throw ApiException.badGateway("모델 스트리밍 응답이 완료되지 않았습니다.");
       } else if (line.startsWith("data:")) {
         if (!data.isEmpty()) data.append('\n');
         data.append(line.substring(5).stripLeading());
       }
     }
     if (completed == null || !"completed".equals(completed.get("status")))
-      throw ApiException.invalid("모델 스트리밍 완료 응답이 없습니다.");
+      throw ApiException.badGateway("모델 스트리밍 완료 응답이 없습니다.");
     return completed;
   }
 

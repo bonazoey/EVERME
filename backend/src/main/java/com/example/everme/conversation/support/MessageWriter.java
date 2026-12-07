@@ -76,7 +76,7 @@ public class MessageWriter {
     if (vector != null) meta.put("knowledge_raw_version", 1);
     if (classification != null && !classification.isEmpty()) {
       String level = JsonUtils.text(classification.get("level"));
-      if (!List.of("L1", "L2", "L3", "L4").contains(level)) throw ApiException.invalid("공개 등급을 확인해 주세요.");
+      if (!List.of("L1", "L2", "L3", "L4").contains(level)) throw ApiException.badGateway("공개 등급을 확인해 주세요.");
       meta.put("classification", classification);
       meta.put("access_level", Integer.parseInt(level.substring(1)));
     } else {

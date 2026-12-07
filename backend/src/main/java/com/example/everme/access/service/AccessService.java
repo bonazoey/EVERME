@@ -47,11 +47,11 @@ public class AccessService {
     requireLevel(maxAccessLevel);
     boolean grant = KIND_GRANT.equals(kind);
     if (!grant && !KIND_INVITATION.equals(kind)) {
-      throw ApiException.bad("변경 대상 종류(grant 또는 invitation)가 올바르지 않습니다.");
+      throw ApiException.badRequest("변경 대상 종류(grant 또는 invitation)가 올바르지 않습니다.");
     }
     Integer groupLevel = grant ? grants.selectAccessGrantGroupLevel(id, ownerEmail) : invitations.selectInvitationGroupLevel(id, ownerEmail);
     if (groupLevel != null && maxAccessLevel > groupLevel) {
-      throw ApiException.bad("그룹 접근 범위(L" + groupLevel + ")보다 높게 설정할 수 없어요.");
+      throw ApiException.badRequest("그룹 접근 범위(L" + groupLevel + ")보다 높게 설정할 수 없어요.");
     }
     // 위 확인 뒤 그룹 범위가 낮아진 경우에도 SQL이 범위를 넘는 변경을 막아 0건이 된다.
     if (grant) {
@@ -138,13 +138,13 @@ public class AccessService {
   private static void requireValidChanges(List<Long> deletedGroupIds, List<AccessChangesRequest.GroupChange> groupChanges,
       List<AccessChangesRequest.MemberChange> memberChanges) {
     for (Long groupId : deletedGroupIds) {
-      if (groupId == null) throw ApiException.bad("삭제할 그룹 ID가 비어 있어요.");
+      if (groupId == null) throw ApiException.badRequest("삭제할 그룹 ID가 비어 있어요.");
     }
     Set<String> tempIds = new HashSet<>();
     for (AccessChangesRequest.GroupChange change : groupChanges) {
       if (change.getId() == null) {
         if (change.getTempId() == null || change.getTempId().isBlank() || !tempIds.add(change.getTempId())) {
-          throw ApiException.bad("새 그룹의 임시 ID가 비었거나 겹쳐요.");
+          throw ApiException.badRequest("새 그룹의 임시 ID가 비었거나 겹쳐요.");
         }
         requireGroupName(change.getName());
       } else if (change.getName() != null) {
@@ -153,13 +153,13 @@ public class AccessService {
       if (change.getMaxAccessLevel() != null) requireLevel(change.getMaxAccessLevel());
     }
     for (AccessChangesRequest.MemberChange change : memberChanges) {
-      if (change.getId() == null) throw ApiException.bad("정보이용자 ID가 비어 있어요.");
+      if (change.getId() == null) throw ApiException.badRequest("정보이용자 ID가 비어 있어요.");
       if (!KIND_GRANT.equals(change.getKind()) && !KIND_INVITATION.equals(change.getKind())) {
-        throw ApiException.bad("변경 대상 종류(grant 또는 invitation)가 올바르지 않습니다.");
+        throw ApiException.badRequest("변경 대상 종류(grant 또는 invitation)가 올바르지 않습니다.");
       }
       requireLevel(change.getMaxAccessLevel());
       if (change.getGroupTempId() != null && !tempIds.contains(change.getGroupTempId())) {
-        throw ApiException.bad("저장 요청에 없는 새 그룹을 가리키고 있어요.");
+        throw ApiException.badRequest("저장 요청에 없는 새 그룹을 가리키고 있어요.");
       }
     }
   }
@@ -182,7 +182,7 @@ public class AccessService {
       Integer groupLevel = grants.selectViewerGroupLevelForShare(groupId, ownerEmail);
       if (groupLevel == null) throw groupNotFound();
       if (level > groupLevel) {
-        throw ApiException.bad("그룹 접근 범위(L" + groupLevel + ")보다 높은 등급(L" + level + ")은 저장할 수 없어요.");
+        throw ApiException.badRequest("그룹 접근 범위(L" + groupLevel + ")보다 높은 등급(L" + level + ")은 저장할 수 없어요.");
       }
     }
     int updated = KIND_GRANT.equals(change.getKind())
@@ -242,7 +242,7 @@ public class AccessService {
   public Map<String, Object> moveMember(String ownerEmail, String kind, Long id, Long groupId) {
     boolean grant = KIND_GRANT.equals(kind);
     if (!grant && !KIND_INVITATION.equals(kind)) {
-      throw ApiException.bad("이동 대상 종류(grant 또는 invitation)가 올바르지 않습니다.");
+      throw ApiException.badRequest("이동 대상 종류(grant 또는 invitation)가 올바르지 않습니다.");
     }
     Integer level = tx.execute(status -> {
       Integer groupLevel = null;
@@ -257,7 +257,7 @@ public class AccessService {
             : "응답을 기다리는 초대만 그룹을 옮길 수 있어요. 목록을 새로고침해 주세요.");
       }
       if (groupLevel != null && current > groupLevel) {
-        throw ApiException.bad("개인 등급(L" + current + ")이 그룹 접근 범위(L" + groupLevel
+        throw ApiException.badRequest("개인 등급(L" + current + ")이 그룹 접근 범위(L" + groupLevel
             + ")보다 높아 옮길 수 없어요. 개인 등급을 낮추거나 그룹 범위를 올린 뒤 옮겨 주세요.");
       }
       // 위 확인 뒤 개인 등급을 올린 경우에도 SQL이 범위를 넘는 이동을 막아 0건이 된다.
@@ -282,10 +282,10 @@ public class AccessService {
   private static String requireGroupName(String name) {
     String groupName = name == null ? "" : name.strip();
     if (groupName.isEmpty()) {
-      throw ApiException.bad("그룹 이름을 입력해 주세요.");
+      throw ApiException.badRequest("그룹 이름을 입력해 주세요.");
     }
     if (groupName.codePointCount(0, groupName.length()) > MAX_GROUP_NAME_LENGTH) {
-      throw ApiException.bad("그룹 이름은 " + MAX_GROUP_NAME_LENGTH + "자까지 쓸 수 있어요.");
+      throw ApiException.badRequest("그룹 이름은 " + MAX_GROUP_NAME_LENGTH + "자까지 쓸 수 있어요.");
     }
     return groupName;
   }
@@ -302,7 +302,7 @@ public class AccessService {
 
   private static void requireLevel(Integer maxAccessLevel) {
     if (maxAccessLevel == null || maxAccessLevel < 1 || maxAccessLevel > 4) {
-      throw ApiException.bad("접근 등급은 L1~L4 중에서 선택해 주세요.");
+      throw ApiException.badRequest("접근 등급은 L1~L4 중에서 선택해 주세요.");
     }
   }
 
@@ -320,7 +320,7 @@ public class AccessService {
       }
       status = "cancelled";
     } else {
-      throw ApiException.bad("삭제 대상 종류(grant 또는 invitation)가 올바르지 않습니다.");
+      throw ApiException.badRequest("삭제 대상 종류(grant 또는 invitation)가 올바르지 않습니다.");
     }
     Map<String, Object> result = new LinkedHashMap<>();
     result.put("id", id);

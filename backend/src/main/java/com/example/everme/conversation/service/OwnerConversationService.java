@@ -1,6 +1,5 @@
 package com.example.everme.conversation.service;
 
-import com.example.everme.clone.service.AnalysisJobService;
 import com.example.everme.clone.service.AssessmentService;
 import com.example.everme.member.service.MemberDataService;
 
@@ -59,7 +58,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public class OwnerConversationService {
   private static final Logger log = LoggerFactory.getLogger(OwnerConversationService.class);
   private final OwnerAudioService audioService;
-  private final AnalysisJobService analysisJobs;
   private final AssessmentService assessments;
   private final ConcurrentHashMap<UUID, ActiveConversationStream> activeStreams = new ConcurrentHashMap<>();
   private final ConversationKnowledgeService memory;
@@ -78,10 +76,9 @@ public class OwnerConversationService {
   @org.springframework.beans.factory.annotation.Value("${knowledge.owner-unified-enabled:true}")
   private boolean ownerUnifiedEnabled = true;
 
-  public OwnerConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, AiSchemas schemas, Ai ai, ConversationTitles titles, MessageWriter messages, ContextService contexts, ConversationKnowledgeService memory, ProfileDao profileDao, OwnerAudioService audioService, AnalysisJobService analysisJobs, AssessmentService assessments, CloneTools cloneTools) {
+  public OwnerConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, AiSchemas schemas, Ai ai, ConversationTitles titles, MessageWriter messages, ContextService contexts, ConversationKnowledgeService memory, ProfileDao profileDao, OwnerAudioService audioService, AssessmentService assessments, CloneTools cloneTools) {
     this.cloneTools = cloneTools;
     this.audioService = audioService;
-    this.analysisJobs = analysisJobs;
     this.assessments = assessments;
     this.memory = memory;
     this.sessionDao = sessionDao;
@@ -121,7 +118,7 @@ public class OwnerConversationService {
     Long sessionId = session.getSessionId();
     String title = session.getTopic();
     String trimmed = title == null ? "" : title.trim();
-    if (trimmed.isEmpty() || trimmed.length() > 1000) throw ApiException.bad("대화 제목을 확인해 주세요.");
+    if (trimmed.isEmpty() || trimmed.length() > 1000) throw ApiException.badRequest("대화 제목을 확인해 주세요.");
     if (sessionDao.updateOwnerSessionTopic(email, sessionId, trimmed) == 0) {
       throw new ApiException(404, "대화방을 찾을 수 없습니다.");
     }
@@ -199,7 +196,7 @@ public class OwnerConversationService {
 
   private String requestedMemory(Result result) {
     String value = JsonUtils.text(result.data().get("requestedMemory")).strip();
-    if (value.length() > 8000) throw ApiException.invalid("기억할 내용이 너무 깁니다.");
+    if (value.length() > 8000) throw ApiException.badGateway("기억할 내용이 너무 깁니다.");
     return value;
   }
 
@@ -207,7 +204,7 @@ public class OwnerConversationService {
     Map<String, Object> classification = JsonUtils.map(result.data().get("userMessageClassification"));
     String level = JsonUtils.text(classification.get("level"));
     if (!List.of("L1", "L2", "L3", "L4").contains(level))
-      throw ApiException.invalid("사용자 메시지의 공개 등급 판정이 올바르지 않습니다.");
+      throw ApiException.badGateway("사용자 메시지의 공개 등급 판정이 올바르지 않습니다.");
     String reason = JsonUtils.text(classification.get("reason"));
     Validation.text(reason, 1000, "공개 등급 판정 이유");
     return Map.of("level", level, "reason", reason, "source", "model");
@@ -275,7 +272,7 @@ public class OwnerConversationService {
       Map<String, Object> target = existing == null ? null : records.requireOwnerSession(user, existing);
       String topic = target == null ? "" : JsonUtils.text(target.get("topic"));
       if (topic.length() > 1000) {
-        throw ApiException.bad("주제를 확인해 주세요.");
+        throw ApiException.badRequest("주제를 확인해 주세요.");
       }
       List<Map<String, Object>> original = existing == null ? List.<Map<String, Object>>of()
           : messageDao.selectAllSessionMessages(existing);
@@ -352,7 +349,7 @@ public class OwnerConversationService {
         resolvedTopic = titles.generateTitle(OwnerPrompts.OWNER_CHAT_TITLE, original, turns);
         Validation.text(resolvedTopic, 20, "자동 확정 주제");
         if (resolvedTopic.codePointCount(0, resolvedTopic.length()) < 5)
-          throw ApiException.invalid("자동 확정 주제는 5~20자로 작성해야 합니다.");
+          throw ApiException.badGateway("자동 확정 주제는 5~20자로 작성해야 합니다.");
         topicSource = "auto";
       }
       timing.mark("infer_topic_if_required");
@@ -374,7 +371,7 @@ public class OwnerConversationService {
       }
       final List<float[]> turnVectors = preparedVectors;
       if (turnVectors.size() != turns.size())
-        throw ApiException.invalid("대화 임베딩 개수가 다릅니다.");
+        throw ApiException.badGateway("대화 임베딩 개수가 다릅니다.");
       final String storedTopic = resolvedTopic;
       final String storedTopicSource = topicSource;
       Long batch = existing == null ? records.getNextSequenceValue("sessions", "session_id") : existing;
@@ -497,12 +494,11 @@ public class OwnerConversationService {
     Runnable followUp = () -> {
       try {
         contexts.synchronizeConversationContext(id);
-        analysisJobs.registerJob(email, true);
       } catch (RuntimeException failure) {
-        log.error("owner_analysis_deferred ownerEmail={} sessionId={}", email, id, failure);
+        log.error("owner_context_sync_failed ownerEmail={} sessionId={}", email, id, failure);
       }
     };
-    // 답변 완료를 요약·분석·평가의 완료까지 지연시키지 않는다.
+    // 답변 완료를 문맥 동기화가 끝날 때까지 지연시키지 않는다.
     Thread.ofVirtual().name("owner-follow-up-" + id).start(followUp);
     return response;
   }
@@ -640,7 +636,7 @@ public class OwnerConversationService {
                 if (cancelled.getAsBoolean())
                     throw new CancellationException();
                 if (!"completed".equals(response.get("status")))
-                    throw ApiException.invalid("검색·답변 응답이 완료되지 않았습니다.");
+                    throw ApiException.badGateway("검색·답변 응답이 완료되지 않았습니다.");
                 inputTokens += JsonUtils.longValue(JsonUtils.path(response, "usage", "input_tokens"));
                 outputTokens += JsonUtils.longValue(JsonUtils.path(response, "usage", "output_tokens"));
                 cachedTokens += JsonUtils
@@ -674,7 +670,7 @@ public class OwnerConversationService {
                         throw new CancellationException();
                     ToolCallback callback = callbacks.get(JsonUtils.text(output.get("name")));
                     if (callback == null)
-                        throw ApiException.invalid("허용되지 않은 검색 도구입니다.");
+                        throw ApiException.badGateway("허용되지 않은 검색 도구입니다.");
                     Object parsed = JsonUtils.parse(json, callback.call(JsonUtils.text(output.get("arguments"))));
                     if (excludeCurrentSession && currentSession != null && parsed instanceof List<?>) {
                         List<Object> filtered = new ArrayList<>();
@@ -688,7 +684,7 @@ public class OwnerConversationService {
                             "output", JsonUtils.write(json, parsed)));
                 }
             }
-            throw ApiException.invalid("답변 생성 단계를 완료하지 못했습니다.");
+            throw ApiException.badGateway("답변 생성 단계를 완료하지 못했습니다.");
         }
     }
 
@@ -696,13 +692,13 @@ public class OwnerConversationService {
     private void validateOwnerAnswer(Map<String, Object> answer) {
         if (!(answer.get("assistant") instanceof String) || !(answer.get("requestedMemory") instanceof String)
                 || !(answer.get("selectedMessageIds") instanceof List<?>))
-            throw ApiException.invalid("owner 응답 형식이 올바르지 않습니다.");
+            throw ApiException.badGateway("owner 응답 형식이 올바르지 않습니다.");
         Map<String, Object> classification = JsonUtils.map(answer.get("userMessageClassification"));
         if (!List.of("L1", "L2", "L3", "L4").contains(JsonUtils.text(classification.get("level")))
                 || !(classification.get("reason") instanceof String))
-            throw ApiException.invalid("메시지 분류가 올바르지 않습니다.");
+            throw ApiException.badGateway("메시지 분류가 올바르지 않습니다.");
         if (answer.size() != 4)
-            throw ApiException.invalid("owner 응답에 허용되지 않은 필드가 있습니다.");
+            throw ApiException.badGateway("owner 응답에 허용되지 않은 필드가 있습니다.");
     }
 
     // 도구 탐색 뒤 기존 구조화·스트리밍 생성기로 답해 응답 계약을 보존한다.
@@ -727,7 +723,7 @@ public class OwnerConversationService {
                     com.example.everme.conversation.support.KnowledgeResults.compactModelInput(json, input),
                     schemas.object(Map.of("done", Map.of("type", "boolean"))), descriptors);
             if (!"completed".equals(response.get("status")))
-                throw ApiException.invalid("검색 계획 응답이 완료되지 않았습니다.");
+                throw ApiException.badGateway("검색 계획 응답이 완료되지 않았습니다.");
             boolean called = false;
             List<Object> outputs = JsonUtils.list(response.get("output"));
             input.addAll(outputs);
@@ -740,7 +736,7 @@ public class OwnerConversationService {
                     throw new CancellationException();
                 ToolCallback callback = session.tools().get(JsonUtils.text(output.get("name")));
                 if (callback == null)
-                    throw ApiException.invalid("허용되지 않은 검색 도구입니다.");
+                    throw ApiException.badGateway("허용되지 않은 검색 도구입니다.");
                 String data = callback.call(JsonUtils.text(output.get("arguments")));
                 input.add(Map.of("type", "function_call_output", "call_id", JsonUtils.text(output.get("call_id")),
                         "output", data));
@@ -750,7 +746,7 @@ public class OwnerConversationService {
                         records.add(Map.of("profileInferenceOnly", parsed));
                     unique.add(parsed, excludeCurrentSession ? currentSession : null);
                 } catch (java.io.IOException failure) {
-                    throw ApiException.invalid("검색 도구 결과를 읽지 못했습니다.");
+                    throw ApiException.badGateway("검색 도구 결과를 읽지 못했습니다.");
                 }
             }
             if (!called)

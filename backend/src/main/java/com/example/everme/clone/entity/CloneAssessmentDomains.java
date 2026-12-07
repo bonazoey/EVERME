@@ -12,13 +12,13 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class CloneAssessmentDomains {
-  private Long id;
-  private Long assessmentId;
-  private String domain; // DB enum 값
-  private BigDecimal score;
-  private Integer coveredElementCount;
-  private Map<String, Object> criterionResults;
-  private List<Object> evidence;
-  private String explanation;
-  private List<Object> missingInformation;
+    private Long id;
+    private Long assessmentId;
+    private String domain; // DB enum 값
+    private BigDecimal score;
+    private Integer coveredElementCount;
+    private Map<String, Object> criterionResults;
+    private List<Object> evidence;
+    private String explanation;
+    private List<Object> missingInformation;
 }

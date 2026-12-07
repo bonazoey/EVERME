@@ -113,7 +113,7 @@ public class CloneTools {
     String owner = owner(toolContext);
     if (!(toolContext.getContext().get("viewerEmail") instanceof String viewer)
         || !(toolContext.getContext().get("sessionId") instanceof Long session)) {
-      throw ApiException.invalid("정보이용자 검색 범위가 필요합니다.");
+      throw ApiException.badGateway("정보이용자 검색 범위가 필요합니다.");
     }
     List<Object> items = JsonUtils.array();
     // 과거 viewer 이력의 NULL 임베딩은 검색 시 현재 범위의 원문으로만 보완한다.
@@ -230,7 +230,7 @@ public class CloneTools {
       ToolContext toolContext) {
     String owner = owner(toolContext);
     if (codes == null || codes.isEmpty() || codes.size() > 20) {
-      throw ApiException.invalid("관련 프로필 요소는 1~20개만 조회할 수 있습니다.");
+      throw ApiException.badGateway("관련 프로필 요소는 1~20개만 조회할 수 있습니다.");
     }
     int maxAccessLevel = maxAccessLevel(toolContext);
     Map<String, Object> profile = JsonUtils.map(analysis.prepareProfileSnapshot(owner).get("elements"));
@@ -285,7 +285,7 @@ public class CloneTools {
   }
 
   private List<Object> search(ToolContext context, String query, List<String> keywords, String scope, String cursor, boolean viewer) {
-    if (!List.of("RECENT", "ALL").contains(scope)) throw ApiException.invalid("검색 범위를 확인해 주세요.");
+    if (!List.of("RECENT", "ALL").contains(scope)) throw ApiException.badGateway("검색 범위를 확인해 주세요.");
     KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
     String key = JsonUtils.write(TOOL_JSON, List.of(viewer, query, keywords, scope));
     int offset = session.resolveCursorOffset(cursor, key);
@@ -303,7 +303,7 @@ public class CloneTools {
         item.put("requiresRead", true);
         List<Object> sources;
         try { sources = JsonUtils.list(TOOL_JSON.readValue(String.valueOf(row.get("sources")), Object.class)); }
-        catch (Exception failure) { throw ApiException.invalid("검색 문서의 근거를 읽지 못했습니다."); }
+        catch (Exception failure) { throw ApiException.badGateway("검색 문서의 근거를 읽지 못했습니다."); }
         List<String> ids = new ArrayList<>();
         for (Object source : sources) {
           String sourceId = JsonUtils.text(JsonUtils.path(source, "message_id")); ids.add(viewer ? "viewer:" + sourceId : sourceId); session.allow(sourceId, viewer);
@@ -336,7 +336,7 @@ public class CloneTools {
     KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
     boolean viewer = messageId.startsWith("viewer:");
     String id = messageId.replaceFirst("^viewer:", "");
-    if (!session.canRead(id, viewer)) throw ApiException.invalid("검색 결과로 확인한 원문만 읽을 수 있습니다.");
+    if (!session.canRead(id, viewer)) throw ApiException.badGateway("검색 결과로 확인한 원문만 읽을 수 있습니다.");
     List<Object> items = retrieval.getConversationWindow(owner(context), (String) context.getContext().get("actorEmail"), viewer,
         maxAccessLevel(context), Long.valueOf(id), beforePairs, afterPairs);
     for (Object item : items) {
@@ -399,14 +399,14 @@ public class CloneTools {
         try {
           args = TOOL_JSON.readValue(input, Object.class);
         } catch (Exception failure) {
-          throw ApiException.invalid("도구 인자 JSON 오류입니다.");
+          throw ApiException.badGateway("도구 인자 JSON 오류입니다.");
         }
         if (!JsonUtils.isMap(args)) {
-          throw ApiException.invalid("도구 인자는 객체여야 합니다.");
+          throw ApiException.badGateway("도구 인자는 객체여야 합니다.");
         }
         for (String field : JsonUtils.map(args).keySet()) {
           if (!properties.containsKey(field)) {
-            throw ApiException.invalid("허용되지 않은 도구 인자입니다.");
+            throw ApiException.badGateway("허용되지 않은 도구 인자입니다.");
           }
         }
         try {
@@ -417,7 +417,7 @@ public class CloneTools {
               throw labException;
             }
           }
-          ApiException wrapped = ApiException.invalid("도구 실행에 실패했습니다.");
+          ApiException wrapped = ApiException.badGateway("도구 실행에 실패했습니다.");
           wrapped.initCause(failure);
           throw wrapped;
         }
@@ -434,7 +434,7 @@ public class CloneTools {
   private int maxAccessLevel(ToolContext toolContext) {
     if (toolContext == null || !(toolContext.getContext().get("maxAccessLevel") instanceof Integer level)
         || level < 1 || level > 4) {
-      throw ApiException.invalid("도구 실행에 접근 등급이 필요합니다.");
+      throw ApiException.badGateway("도구 실행에 접근 등급이 필요합니다.");
     }
     return level;
   }
@@ -451,7 +451,7 @@ public class CloneTools {
   // 서버 도구 컨텍스트의 소유자를 확인하는 메소드
   private String owner(ToolContext toolContext) {
     if (toolContext == null || !(toolContext.getContext().get("ownerEmail") instanceof String ownerEmail)) {
-      throw ApiException.invalid("도구 실행에 소유자 정보가 필요합니다.");
+      throw ApiException.badGateway("도구 실행에 소유자 정보가 필요합니다.");
     }
     return ownerEmail;
   }

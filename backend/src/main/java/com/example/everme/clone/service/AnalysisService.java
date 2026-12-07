@@ -347,7 +347,7 @@ public class AnalysisService {
             String code = JsonUtils.text(observation.get("code"));
             int cap = catalog.getMaxWeight(code);
             if (!seen.add(code)) {
-                throw ApiException.invalid("Duplicate merge element");
+                throw ApiException.badGateway("Duplicate merge element");
             }
             Map<String, Object> previous = JsonUtils.map(currentElements.get(code));
             // 기존 점수가 명시적으로 null이면 "미관찰". score 키 자체가 없으면 기존처럼 검증 오류가 난다.
@@ -355,7 +355,7 @@ public class AnalysisService {
             int weight = unobserved ? 0 : Math.min(JsonUtils.integer(previous.get("weight")), cap);
             int addition = JsonUtils.integer(observation.get("strength"));
             if (addition < 1 || addition > 3) {
-                throw ApiException.invalid("Invalid evidence strength");
+                throw ApiException.badGateway("Invalid evidence strength");
             }
             int total = Math.addExact(weight, addition);
             BigDecimal observed = Validation.score(observation.get("score"));

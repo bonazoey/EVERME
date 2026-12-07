@@ -1,5 +1,7 @@
 package com.example.everme.conversation.controller;
 
+import com.example.everme.exception.ApiException;
+
 import java.util.List;
 import java.util.Map;
 
@@ -74,7 +76,7 @@ public class OwnerConversationController {
             @Valid @ModelAttribute ConversationListRequest request) {
         String email = members.requireAuthenticatedEmail(authorization);
         int page = request.getPage(), size = request.getSize();
-        if (page < 0 || size < 1 || size > 100) throw new IllegalArgumentException("페이지 범위를 확인해 주세요.");
+        if (page < 0 || size < 1 || size > 100) throw ApiException.badRequest("페이지 범위를 확인해 주세요.");
         List<QueryResponse.Session> sessions = conversationService.getConversations(email);
         int from = (int) Math.min((long) page * size, sessions.size());
         int to = (int) Math.min((long) from + size, sessions.size());
@@ -250,7 +252,7 @@ public class OwnerConversationController {
         String answer = conversationService.getAssistantText(email, conversationId, messageId);
         List<String> segments = segment == null ? List.of(answer) : audioService.splitAnswerIntoAudioSegments(answer);
         if (segment != null && (segment < 0 || segment >= segments.size()))
-            throw new IllegalArgumentException("음성 구간을 확인해 주세요.");
+            throw ApiException.badRequest("음성 구간을 확인해 주세요.");
         byte[] wav = audioService.getOrGenerateAnswerAudio(email, conversationId, messageId,
                 segment == null ? answer : segments.get(segment));
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))

@@ -31,7 +31,7 @@ public final class KnowledgeResults {
   public void validateAnswerEvidence(List<Object> ids) {
     for (Object id : ids) {
       if (!(id instanceof String key) || !records.containsKey(key))
-        throw ApiException.invalid("답변 근거가 이번 요청에서 확인한 원문이 아닙니다.");
+        throw ApiException.badGateway("답변 근거가 이번 요청에서 확인한 원문이 아닙니다.");
     }
   }
 

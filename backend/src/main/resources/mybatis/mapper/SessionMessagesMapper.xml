@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.conversation.dao.MessageDao">
-  <sql id="contextColumns"><![CDATA[
+    <sql id="contextColumns"><![CDATA[
     id, session_id, sequence_no, created_at, status, metadata::text, pair_no::int AS ordinal, user_text, assistant_text, access_level
   ]]></sql>
 
-  <!-- insert -->
-  <insert id="insertSessionMessage"><![CDATA[
+    <!-- insert -->
+    <insert id="insertSessionMessage"><![CDATA[
     INSERT INTO session_messages(id,session_id,content,embedding,metadata,user_text,assistant_text,
       user_received_at,assistant_received_at,pair_no,status,access_level)
     VALUES(#{id},
@@ -23,23 +23,23 @@
       COALESCE((CAST(#{metadata} AS jsonb)->>'access_level')::int, 4))
   ]]></insert>
 
-  <!-- update -->
-  <update id="updateMessageEmbedding"><![CDATA[
+    <!-- update -->
+    <update id="updateMessageEmbedding"><![CDATA[
     UPDATE session_messages SET embedding=CAST(#{embedding} AS vector)
     WHERE id=#{id} AND embedding IS NULL AND metadata->>'deleted_at' IS NULL
   ]]></update>
 
-  <update id="updateMessagesPending"><![CDATA[
+    <update id="updateMessagesPending"><![CDATA[
     UPDATE session_messages SET status='pending'
     WHERE metadata->>'session_id'=CAST(#{sessionId} AS text) AND status='analyzed'
       AND metadata->>'deleted_at' IS NULL
   ]]></update>
 
-  <update id="updateMessageStatus"><![CDATA[
+    <update id="updateMessageStatus"><![CDATA[
     UPDATE session_messages SET status=CAST(#{status} AS message_status) WHERE id=#{id}
   ]]></update>
 
-  <update id="updateOwnerMessageReply"><![CDATA[
+    <update id="updateOwnerMessageReply"><![CDATA[
     UPDATE session_messages m SET user_text=#{userText}, assistant_text=#{assistantText},
       content='USER: ' || #{userText} || E'\nASSISTANT: ' || #{assistantText},
       metadata=m.metadata || CAST(#{metadata} AS jsonb),
@@ -59,8 +59,8 @@
         WHERE source.id=m.id::text)
   ]]></update>
 
-  <!-- delete (논리 삭제 / 물리 삭제) -->
-  <update id="deleteOwnerMessage"><![CDATA[
+    <!-- delete (논리 삭제 / 물리 삭제) -->
+    <update id="deleteOwnerMessage"><![CDATA[
     UPDATE session_messages m SET metadata=jsonb_set(m.metadata,'{deleted_at}',to_jsonb(now()::text))
     FROM sessions s
     WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.session_id=m.session_id
@@ -73,7 +73,7 @@
         WHERE source.id=m.id::text)
   ]]></update>
 
-  <update id="deleteViewerMessage"><![CDATA[
+    <update id="deleteViewerMessage"><![CDATA[
     UPDATE session_messages m SET metadata=jsonb_set(COALESCE(m.metadata,'{}'::jsonb),'{deleted_at}',to_jsonb(now()::text))
     FROM sessions s
     WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.session_id=m.session_id
@@ -81,19 +81,13 @@
       AND s.conversation_type='viewer' AND s.is_active=true AND m.metadata->>'deleted_at' IS NULL
   ]]></update>
 
-  <!-- select -->
-  <select id="selectUserMessageCount" resultType="long">
-    SELECT count(*)
-    FROM session_messages m
-    JOIN sessions s ON s.session_id = m.session_id
-    WHERE s.owner_email = #{ownerEmail}
-      AND s.conversation_type = 'owner'
-      AND s.is_active=true
-      AND m.user_text ~ '[^[:space:]]'
-      AND m.metadata->>'deleted_at' IS NULL
-  </select>
+    <!-- select -->
+    <select id="selectUserMessageCount" resultType="long"> SELECT count(*) FROM session_messages m
+        JOIN sessions s ON s.session_id = m.session_id WHERE s.owner_email = #{ownerEmail} AND
+        s.conversation_type = 'owner' AND s.is_active=true AND m.user_text ~ '[^[:space:]]' AND
+        m.metadata->>'deleted_at' IS NULL </select>
 
-  <select id="selectOwnerMessage" resultType="map"><![CDATA[
+    <select id="selectOwnerMessage" resultType="map"><![CDATA[
     SELECT m.id, m.status::text AS status, m.user_text, m.assistant_text, m.pair_no
     FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
     WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.owner_email=#{ownerEmail}
@@ -102,21 +96,30 @@
       AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
   ]]></select>
 
-  <!-- selectAll -->
-  <select id="selectAllSessionPairs" resultType="map"><![CDATA[
+    <!-- selectAll -->
+    <select id="selectAllSessionPairs" resultType="map"><![CDATA[
     SELECT id,pair_no,user_text,assistant_text FROM session_messages
     WHERE session_id=#{sessionId} AND metadata->>'deleted_at' IS NULL
       AND EXISTS (SELECT 1 FROM sessions s WHERE s.session_id=#{sessionId} AND s.is_active=true)
     ORDER BY pair_no
   ]]></select>
 
-  <select id="selectAllSavedSources" resultType="map"><![CDATA[
-    SELECT e->>'id' AS id, e->>'user_text' AS user_text FROM sessions s
-    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(s.analysis->'processedEvidence','[]'::jsonb)) e
-    WHERE owner_email=#{ownerEmail} AND conversation_type='owner' AND s.is_active=true
-  ]]></select>
+    <select id="selectAllSavedSources" resultType="map">
+    <![CDATA[
+    SELECT e->>'id' AS id,
+           e->>'user_text' AS user_text
+    FROM sessions s
+    CROSS JOIN LATERAL
+        jsonb_array_elements(
+            COALESCE(s.analysis->'processedEvidence','[]'::jsonb)
+        ) e
+    WHERE owner_email=#{ownerEmail}
+        AND conversation_type='owner'
+        AND s.is_active=true
+    ]]>
+    </select>
 
-  <select id="selectAllViewerMessages" resultType="map"><![CDATA[
+    <select id="selectAllViewerMessages" resultType="map"><![CDATA[
     SELECT m.id,m.session_id,m.sequence_no,m.created_at,m.status,m.metadata::text,
            m.pair_no::int AS ordinal,m.user_text,m.assistant_text
     FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
@@ -127,7 +130,7 @@
     ORDER BY m.sequence_no
   ]]></select>
 
-  <select id="selectAllViewerMessagesWithoutEmbedding" resultType="map"><![CDATA[
+    <select id="selectAllViewerMessagesWithoutEmbedding" resultType="map"><![CDATA[
     SELECT m.id,m.user_text,m.assistant_text FROM session_messages m
     JOIN sessions s ON s.session_id=m.session_id
     WHERE s.session_id=#{sessionId} AND s.owner_email=#{ownerEmail} AND s.viewer_email=#{viewerEmail}
@@ -135,15 +138,12 @@
       AND m.metadata->>'deleted_at' IS NULL ORDER BY m.pair_no LIMIT 32
   ]]></select>
 
-  <select id="selectAllSessionMessages" resultType="map">
-    SELECT <include refid="contextColumns"/>
-    FROM session_messages WHERE session_id=#{sessionId}
-      AND metadata->>'deleted_at' IS NULL
-      AND EXISTS (SELECT 1 FROM sessions s WHERE s.session_id=#{sessionId} AND s.is_active=true)
-    ORDER BY sequence_no
-  </select>
+    <select id="selectAllSessionMessages" resultType="map"> SELECT <include refid="contextColumns" />
+        FROM session_messages WHERE session_id=#{sessionId} AND metadata->>'deleted_at' IS NULL AND
+        EXISTS (SELECT 1 FROM sessions s WHERE s.session_id=#{sessionId} AND s.is_active=true) ORDER
+        BY sequence_no </select>
 
-  <select id="selectAllRecentOwnerMessages" resultType="map"><![CDATA[
+    <select id="selectAllRecentOwnerMessages" resultType="map"><![CDATA[
     SELECT * FROM (
       SELECT m.* FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
       WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner'
@@ -154,13 +154,11 @@
     ORDER BY sequence_no
   ]]></select>
 
-  <select id="selectAllAssessmentSources" resultType="map">
-    SELECT m.id, m.user_text FROM session_messages m
-    JOIN sessions s ON s.session_id = m.session_id
-    WHERE s.owner_email = #{ownerEmail} AND s.conversation_type = 'owner'
-      AND s.is_active=true
-      AND m.metadata->>'deleted_at' IS NULL
-    AND m.id IN
-    <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
-  </select>
+    <select id="selectAllAssessmentSources" resultType="map"> SELECT m.id, m.user_text FROM
+        session_messages m JOIN sessions s ON s.session_id = m.session_id WHERE s.owner_email =
+        #{ownerEmail} AND s.conversation_type = 'owner' AND s.is_active=true AND
+        m.metadata->>'deleted_at' IS NULL AND m.id IN <foreach collection="ids" item="id" open="("
+            separator="," close=")">#{id}
+        </foreach>
+    </select>
 </mapper>

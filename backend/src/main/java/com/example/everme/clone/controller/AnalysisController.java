@@ -32,8 +32,8 @@ public class AnalysisController {
 
     // 영속 작업을 등록하고 모델 실행을 기다리지 않고 응답한다.
     @PostMapping("/refresh")
-    public ResponseEntity<Map<String, Object>> registerAnalysisJob(@RequestHeader(value = "Authorization", required = false) String authorization) {
-        return ResponseEntity.accepted().body(jobs.registerJob(members.requireAuthenticatedEmail(authorization), false));
+    public ResponseEntity<Map<String, Object>> registerAnalysisJob(@RequestHeader(value = "Authorization", required = false) String auth) {
+        return ResponseEntity.accepted().body(jobs.registerJob(members.requireAuthenticatedEmail(auth)));
     }
 
     // 재접속 시 활성 또는 최근 작업 상태를 복원한다.
@@ -53,7 +53,7 @@ public class AnalysisController {
     @PostMapping(value = "/refresh/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> registerAndSubscribeAnalysisJob(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = members.requireAuthenticatedEmail(authorization);
-        Map<String, Object> job = jobs.registerJob(email, false);
+        Map<String, Object> job = jobs.registerJob(email);
         return subscribe(email, Long.valueOf(job.get("jobId").toString()));
     }
 
@@ -98,8 +98,8 @@ public class AnalysisController {
     }
     // [V] 각 성향 분석 마다 하위 20개의 요소를 가져온다.
     @GetMapping("/{domain}/elements")
-    public ResponseEntity<Map<String, Object>> getDomainElements(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("domain") String domain) {
-        String email = members.requireAuthenticatedEmail(authorization);
+    public ResponseEntity<Map<String, Object>> getDomainElements(@RequestHeader(value = "Authorization", required = false) String auth, @PathVariable("domain") String domain) {
+        String email = members.requireAuthenticatedEmail(auth);
         return ResponseEntity.ok(analysisService.getDomainElements(email, domain));
     }
 }
