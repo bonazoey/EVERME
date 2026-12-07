@@ -1,4 +1,4 @@
-import ChatContent from "../../owner/chat/ChatContent";
+import ChatContent from "@/components/chat/ChatContent";
 
 // 대화 상대 클론은 ?owner=소유자 이메일(새 대화) 또는 대화 ID(기존 대화)로 정해진다.
 // 클론 이름·접근 등급은 ChatContent가 이용 권한(/api/viewer/clones)에서 가져온다.

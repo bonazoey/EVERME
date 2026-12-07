@@ -24,6 +24,12 @@ export function getViewerConversation(conversationId) {
   return api.get(`/api/viewer/${conversationId}`);
 }
 
+// 이 대화에서 서버가 아직 만들고 있는 내 답변을 조회한다. 다른 대화를 보다 돌아왔을 때 "답변 생성 중"을 다시 보여 준다.
+// 응답 data: { pending: false } 또는 { pending: true, requestId, question, stage, draft(검증 전 초안), startedAt }
+export function getViewerPending(conversationId, signal) {
+  return api.get(`/api/viewer/${conversationId}/pending`, { signal });
+}
+
 // 선택한 클론과의 가장 최근 대변인 대화 이력을 조회한다.
 export function getCurrentViewerConversation(ownerEmail) {
   return api.get("/api/viewer/current", { params: { ownerEmail } });
@@ -68,10 +74,11 @@ function serverError(status, body) {
   return Object.assign(new Error(body?.message ?? "답변을 받지 못했어요."), { response: { status, data: body ?? {} } });
 }
 
-// 대변인 질문을 스트림으로 보낸다. 진행 단계(searching·thinking·viewer_history·memory·profile·checking)를 onStatus로 알리고,
-// 검증·저장을 마친 답변(done)을 돌려준다. 검증 전 문장은 오지 않는다.
+// 대변인 질문을 스트림으로 보낸다. 진행 단계(searching·thinking·viewer_history·memory·profile·checking)를 onStatus로,
+// 검증 전 답변 초안(지금까지의 문장 전체)을 onDraft로 알리고, 검증·저장을 마친 답변(done)을 돌려준다.
+// 초안은 바뀌거나 버려질 수 있어 화면은 "확인 전"으로만 보여 주고 done 답변으로 바꿔 끼운다.
 // signal로 중지하면 null을 돌려준다. 서버의 답변 생성 중지는 stopViewerMessage로 따로 알린다(저장 전이면 저장하지 않음).
-export async function streamViewerMessage(jwt, conversationId, content, requestId, signal, onStatus) {
+export async function streamViewerMessage(jwt, conversationId, content, requestId, signal, onStatus, onDraft) {
   if (signal?.aborted) return null;
   let response;
   try {
@@ -102,6 +109,7 @@ export async function streamViewerMessage(jwt, conversationId, content, requestI
   try {
     await readServerEvents(response, signal, (type, payload) => {
       if (type === "status") onStatus?.(payload.stage);
+      if (type === "draft") onDraft?.(payload.text);
       if (type === "done") {
         result = payload;
         return true;
@@ -146,9 +154,11 @@ export function disconnectViewerRealtime(jwt, id) {
 }
 
 // 저장된 대변인 답변의 검증된 음성(WAV)을 받는다. 소유자가 고른 목소리로, 추론 문장은 "제 추측으로는"을 붙여 읽는다.
-export function getViewerMessageAudio(jwt, conversationId, messageId, signal) {
+// segment를 주면 긴 답변을 나눈 구간 하나만 받고, 전체 구간 수는 X-Audio-Segments 헤더로 온다(소유자 대화 음성과 같은 규칙).
+export function getViewerMessageAudio(jwt, conversationId, messageId, signal, segment) {
   return api.get(`/api/viewer/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio`, {
     headers: { Authorization: `Bearer ${jwt}` }, responseType: "blob", signal, timeout: 100000,
+    params: segment == null ? undefined : { segment },
   });
 }
 

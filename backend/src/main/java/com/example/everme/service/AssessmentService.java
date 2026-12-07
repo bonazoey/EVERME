@@ -88,13 +88,36 @@ public class AssessmentService {
     Map<String, Object> snapshot = analysis.getProfileSnapshot(email);
     long version = JsonUtils.longValue(snapshot.get("version"));
     CloneAssessments latest = profileDao.selectLatestCloneAssessment(email);
-    if (version == 0 || current(latest, version)) return;
+    if (version == 0 || current(latest, version)) {
+      log.info("dashboard_assessment_skipped reason={} profileVersion={}",
+          version == 0 ? "no_analyzed_profile" : "already_current", version);
+      return;
+    }
     Set<String> analyzedSourceIds = new HashSet<>();
     for (Map<String, Object> source : messageDao.selectAllSavedSources(email)) {
       String id = JsonUtils.text(source.get("id"));
       if (!id.isBlank()) analyzedSourceIds.add(id);
     }
-    if (newPairCount(analyzedSourceIds, latest) < MIN_NEW_PAIRS) return;
+    int newPairs = newPairCount(analyzedSourceIds, latest);
+    if (newPairs < MIN_NEW_PAIRS) {
+      log.info("dashboard_assessment_skipped reason=insufficient_new_pairs newPairs={} requiredPairs={}", newPairs, MIN_NEW_PAIRS);
+      return;
+    }
+    assessSnapshot(email, captureSnapshot(email), null);
+  }
+
+  // 직전 등록 평가가 없을 때 기존 완료 평가를 기준으로 잔여 원문 수를 계산한다.
+  public int unassessedPairCount(String email) {
+    Set<String> ids = new HashSet<>();
+    for (Map<String, Object> source : messageDao.selectAllSavedSources(email)) ids.add(source.get("id").toString());
+    return newPairCount(ids, profileDao.selectLatestCloneAssessment(email));
+  }
+
+  // 프로필 반영 트랜잭션 안에서 평가 입력과 원문을 함께 고정한다.
+  public Map<String, Object> captureSnapshot(String email) {
+    Map<String, Object> snapshot = analysis.getProfileSnapshot(email);
+    Set<String> analyzedSourceIds = new HashSet<>();
+    for (Map<String, Object> source : messageDao.selectAllSavedSources(email)) analyzedSourceIds.add(source.get("id").toString());
     Map<String, Object> elements = JsonUtils.map(snapshot.get("elements"));
     Set<Long> ids = new HashSet<>();
     for (Object value : elements.values()) {
@@ -132,7 +155,29 @@ public class AssessmentService {
     Map<String, Object> inputSnapshot = JsonUtils.copy(input);
     inputSnapshot.put("analyzedSourceIds", new ArrayList<>(analyzedSourceIds));
     JsonUtils.child(inputSnapshot, "policy").put("prompt", AssessmentPrompts.DASHBOARD_ASSESSMENT);
-    Ai.Result result = ai.structured("analysis", AssessmentPrompts.DASHBOARD_ASSESSMENT, input, schemas.dashboardAssessment(catalog, allowedEvidence));
+    inputSnapshot.put("schema", schemas.dashboardAssessment(catalog, allowedEvidence));
+    return inputSnapshot;
+  }
+
+  // 큐 등록 당시의 입력을 사용하며 이후 프로필 변경과 무관하게 해당 버전을 저장한다.
+  public void assessSnapshot(String email, Map<String, Object> inputSnapshot, Long itemId) {
+    evaluateSnapshot(email, inputSnapshot, itemId, () -> {});
+  }
+
+  // 저장 트랜잭션에서 큐 실행자의 임대를 확인한 후 원자적으로 평가 결과를 확정한다.
+  public void evaluateSnapshot(String email, Map<String, Object> inputSnapshot, Long itemId, Runnable beforeSave) {
+    Map<String, Object> snapshot = JsonUtils.map(inputSnapshot.get("profile"));
+    long version = JsonUtils.longValue(snapshot.get("version"));
+    Map<String, Object> elements = JsonUtils.map(snapshot.get("elements"));
+    Set<String> validIds = new HashSet<>();
+    for (Object source : JsonUtils.list(inputSnapshot.get("sources"))) validIds.add(JsonUtils.text(JsonUtils.path(source, "id")));
+    Map<String, Object> input = JsonUtils.copy(inputSnapshot);
+    Object schema = input.remove("schema");
+    input.remove("analyzedSourceIds");
+    String prompt = JsonUtils.text(JsonUtils.child(input, "policy").remove("prompt"));
+    log.info("dashboard_assessment_start itemId={} profileVersion={}", itemId, version);
+    Ai.Result result = ai.structured("analysis", prompt, input, JsonUtils.map(schema),
+        JsonUtils.map(JsonUtils.path(inputSnapshot, "policy", "modelConfig")));
     Validation.text(JsonUtils.text(JsonUtils.path(result.data(), "summaryProfile", "title")), 200, "요약 프로필 제목");
     Validation.text(JsonUtils.text(JsonUtils.path(result.data(), "summaryProfile", "description")), 4000, "요약 프로필");
     if (!JsonUtils.map(result.data().get("domains")).keySet().equals(catalog.getElementCodesByDomain().keySet())) {
@@ -148,6 +193,7 @@ public class AssessmentService {
     }
     CloneAssessments assessment = new CloneAssessments();
     assessment.setMemberEmail(email);
+    assessment.setAssessmentItemId(itemId);
     assessment.setSourceProfileVersion(version);
     assessment.setPolicyVersion(POLICY);
     assessment.setInputSnapshot(inputSnapshot);
@@ -162,11 +208,9 @@ public class AssessmentService {
     metrics.put("policyVersion", POLICY);
     assessment.setMetrics(metrics);
     tx.executeWithoutResult(status -> {
-      Map<String, Object> member = records.lockMember(email);
-      if (JsonUtils.longValue(member.get("profile_version")) != version) {
-        throw ApiException.conflict("평가 중 프로필이 변경되었습니다. 다음 요청에서 재평가합니다.");
-      }
-      if (current(profileDao.selectLatestCloneAssessment(email), version)) return;
+      beforeSave.run();
+      records.lockMember(email);
+      if (itemId == null && current(profileDao.selectLatestCloneAssessment(email), version)) return;
       profileDao.insertCloneAssessment(assessment);
       for (CloneAssessmentDomains domain : domains) {
         domain.setAssessmentId(assessment.getId());

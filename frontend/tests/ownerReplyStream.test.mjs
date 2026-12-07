@@ -1,6 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readOwnerReplyEvents } from "../src/app/apis/ownerReplyStream.mjs";
+import { analysisProgress } from "../src/app/(service)/owner/clone/analysisProgress.mjs";
+
+test("analysis and assessment occupy opposite sectors with independent actual progress", () => {
+  const state = analysisProgress({ status: "running", analysis: { total: 250, completed: 120 }, assessment: { total: 250, completed: 80 } });
+  assert.equal(state.analysis.direction, "counterclockwise");
+  assert.equal(state.assessment.direction, "clockwise");
+  assert.equal(state.analysis.extent, 50);
+  assert.equal(state.assessment.extent, 50);
+  assert.equal(state.analysis.completed, 24);
+  assert.equal(state.assessment.completed, 16);
+  assert.equal(state.label, "분석 120/250 · 평가 80/250");
+});
+
+test("no assessment uses the full circle and failed or skipped work is not success", () => {
+  const state = analysisProgress({ status: "failed", analysis: { total: 4, completed: 2, failed: 1, skipped: 1 }, assessment: { total: 0 } });
+  assert.equal(state.analysis.extent, 100);
+  assert.equal(state.assessment.extent, 0);
+  assert.equal(state.analysis.completed, 50);
+  assert.equal(state.analysis.other, 50);
+  assert.match(state.label, /실패 1/);
+  assert.match(state.label, /건너뜀 1/);
+  assert.match(state.label, /중단됨/);
+  assert.equal(analysisProgress(null).analysis.extent, 0);
+});
 
 const event = (type, data) => `event:${type}\ndata:${JSON.stringify(data)}\n\n`;
 function body(text) {

@@ -148,6 +148,21 @@ public class AiSchemas {
     return object(Map.of("observations", array(element), "memories", array(memory)));
   }
 
+  // 대변인 답변의 종합 신뢰성 판정 결과 형식(ViewerPrompts.ANSWER_RELIABILITY). 문장별 verdict와 0~100 점수, 한 줄 설명이다.
+  public Map<String, Object> reliability() {
+    Map<String, Map<String, Object>> claim = new LinkedHashMap<>();
+    claim.put("index", integer(1, 12));
+    claim.put(
+        "verdict",
+        enumeration(List.of("SUPPORTED", "PARTIAL", "UNSUPPORTED", "REASONABLE", "WEAK", "NOT_APPLICABLE")));
+    claim.put("note", string());
+    Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
+    properties.put("claims", array(object(claim), 1, 12));
+    properties.put("score", integer(0, 100));
+    properties.put("summary", string());
+    return object(properties);
+  }
+
   // 정보이용자 질문에 답변하는 메소드
   // 답변은 문장(claim)별로 사실·추론·안내를 나누고 근거 ID를 붙인다. answer·evidenceIds·inferred는 서버가 claims로 계산한다.
   public Map<String, Object> answer() {
@@ -179,10 +194,24 @@ public class AiSchemas {
                 array(conflict),
                 "note",
                 string()));
+    // 예측·가능성 질문의 판단 후보(최대 3개). 답할 판단이 하나뿐이거나 기록으로 직접 답하면 빈 배열이다.
+    Map<String, Object> candidate =
+        object(
+            Map.of(
+                "answer",
+                string(),
+                "probability",
+                integer(0, 100),
+                "reasoning",
+                string(),
+                "evidenceIds",
+                array(string())));
     return object(
         Map.of(
             "claims",
             array(claim, 1, 12),
+            "candidates",
+            array(candidate, 0, 3),
             "uncertainty",
             uncertainty,
             "stage",

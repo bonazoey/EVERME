@@ -78,6 +78,13 @@ public final class AnswerEvidence {
         if (sources.containsKey(id)) used.add(id);
       }
     }
+    // 판단 후보가 인용한 기록도 화면 근거 패널에서 번호로 확인할 수 있게 함께 싣는다.
+    for (Object candidate : JsonUtils.list(answer.get("candidates"))) {
+      for (Object idValue : JsonUtils.list(JsonUtils.path(candidate, "evidenceIds"))) {
+        String id = JsonUtils.text(idValue);
+        if (sources.containsKey(id)) used.add(id);
+      }
+    }
     Map<String, Object> result = JsonUtils.object();
     List<Object> cited = JsonUtils.childList(result, "sources");
     used.forEach(id -> cited.add(sources.get(id)));

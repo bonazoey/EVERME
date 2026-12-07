@@ -126,9 +126,19 @@ public class OpenAiClient implements Ai {
   @Override
   public Result structured(
       String stage, String instructions, Map<String, Object> input, Map<String, Object> schema) {
+    return structured(stage, instructions, input, schema, models());
+  }
+
+  // 재시작 후 서버 기본 모델이 달라져도 큐 등록 당시 모델·reasoning 설정을 사용한다.
+  @Override
+  public Result structured(String stage, String instructions, Map<String, Object> input,
+      Map<String, Object> schema, Map<String, Object> configuration) {
+    String selectedModel = JsonUtils.text(configuration.get(stage));
+    String selectedEffort = JsonUtils.text(JsonUtils.path(configuration, "reasoningEfforts", stage));
+    if (selectedModel.isBlank()) throw ApiException.invalid("고정 모델 설정이 없습니다.");
     transport.begin();
     long start = System.nanoTime();
-    try (Log.LlmTiming timing = formatter.llmTiming(stage, models.get(stage), "structured")) {
+    try (Log.LlmTiming timing = formatter.llmTiming(stage, selectedModel, "structured")) {
       Map<String, Object> dynamic = JsonUtils.copy(input);
       String fixed = instructions;
       if (dynamic.containsKey("catalog")) {
@@ -137,7 +147,7 @@ public class OpenAiClient implements Ai {
         dynamic.remove("catalog");
       }
       final String variable = JsonUtils.write(json, dynamic);
-      String effort = efforts.getOrDefault(stage, "");
+      String effort = selectedEffort;
       ResponseFormat format =
           ResponseFormat.builder()
               .type(ResponseFormat.Type.JSON_SCHEMA)
@@ -150,7 +160,7 @@ public class OpenAiClient implements Ai {
               .build();
       OpenAiChatOptions options =
           OpenAiChatOptions.builder()
-              .model(models.get(stage))
+              .model(selectedModel)
               .store(false)
               .responseFormat(format)
               .reasoningEffort(effort.isBlank() ? null : effort)
@@ -187,7 +197,7 @@ public class OpenAiClient implements Ai {
       timing.success();
       return new Result(
           data,
-          models.get(stage),
+          selectedModel,
           usage.getPromptTokens(),
           usage.getCompletionTokens(),
           (System.nanoTime() - start) / 1_000_000,

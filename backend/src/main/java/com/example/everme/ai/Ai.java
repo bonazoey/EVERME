@@ -62,6 +62,13 @@ public interface Ai {
   Result structured(
       String stage, String instructions, Map<String, Object> input, Map<String, Object> schema);
 
+  // 영속 평가의 고정 모델 설정을 사용한다. 기본 구현은 설정 변경을 허용하지 않는다.
+  default Result structured(String stage, String instructions, Map<String, Object> input,
+      Map<String, Object> schema, Map<String, Object> configuration) {
+    if (!configuration.equals(models())) throw new IllegalStateException("평가 모델 설정이 변경되었습니다.");
+    return structured(stage, instructions, input, schema);
+  }
+
   default Result streamStructured(String stage, String instructions, Map<String, Object> input,
       Map<String, Object> schema, Consumer<String> onChunk) {
     throw new UnsupportedOperationException("Streaming is unavailable");

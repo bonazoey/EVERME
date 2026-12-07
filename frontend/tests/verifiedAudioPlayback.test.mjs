@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { playVerifiedAudio } from "../src/app/(service)/owner/chat/verifiedAudioPlayback.mjs";
+import { playVerifiedAudio } from "../src/components/chat/verifiedAudioPlayback.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function fixture(load) {

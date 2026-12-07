@@ -2,6 +2,7 @@ package com.example.everme.controller;
 
 import com.example.everme.dto.*;
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -158,7 +159,7 @@ public class ViewerConversationController {
     // 검증 전 문장은 보내지 않는다(사실·추론 검증과 근거 확인이 끝난 답변만 done으로 보낸다).
     // 권한·대화 확인은 스트림을 열기 전에 해서 일반 오류 응답(403·404)으로 돌려준다.
     @PostMapping(value = "/{conversationId}/messages/stream", produces = { MediaType.TEXT_EVENT_STREAM_VALUE, MediaType.APPLICATION_JSON_VALUE })
-    public SseEmitter sendStream(@RequestHeader(value = "Authorization", required = false) String authorization,
+    public ResponseEntity<SseEmitter> sendStream(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @RequestParam("requestId") UUID requestId,
             @Valid @RequestBody MessageRequest request) {
         String viewer = members.email(authorization);
@@ -166,32 +167,27 @@ public class ViewerConversationController {
         int accessLevel = checkAndRecord(owner, viewer, conversationId, AccessHistoryService.MESSAGE_SEND);
         CloneConversationService service = service();
         SseEmitter emitter = new SseEmitter(180_000L);
-        ViewerAnswerControl[] holder = new ViewerAnswerControl[1];
-        ViewerAnswerControl control = new ViewerAnswerControl(viewer, stage -> {
-            try {
-                emitter.send(SseEmitter.event().name("status").data(Map.of("stage", stage)));
-            } catch (IOException | IllegalStateException disconnected) {
-                // 화면이 연결을 끊었으면 답변을 더 만들지 않는다.
-                holder[0].cancel();
-            }
-        });
-        holder[0] = control;
+        // 화면이 다른 대화로 옮겨 연결을 끊어도 답변은 끝까지 만들어 저장한다. 중지 요청(stopStream)만 생성을 멈춘다.
+        ViewerAnswerControl control = new ViewerAnswerControl(viewer, conversationId, requestId, request.getContent(),
+                stage -> sendQuietly(emitter, "status", Map.of("stage", stage)));
+        // 검증 전 초안(지금까지의 답변 문장 전체). 화면은 "확인 전"으로 보여 주고 done이 오면 바꿔 끼운다.
+        control.onDraft(text -> sendQuietly(emitter, "draft", Map.of("text", text)));
         if (activeAnswers.putIfAbsent(requestId, control) != null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 진행 중인 요청입니다.");
         }
         Thread worker = Thread.ofVirtual().unstarted(() -> {
             try {
-                emitter.send(SseEmitter.event().name("ready").data(Map.of("requestId", requestId.toString())));
+                sendQuietly(emitter, "ready", Map.of("requestId", requestId.toString()));
                 SessionMessages message = new SessionMessages();
                 message.setSessionId(conversationId);
                 message.setUserText(request.getContent());
                 Map<String, Object> result = service.answer(owner, viewer, message, accessLevel, control);
-                emitter.send(SseEmitter.event().name("done").data(result));
-                emitter.complete();
+                sendQuietly(emitter, "done", result);
+                completeQuietly(emitter);
             } catch (Exception failure) {
                 // 중지된 요청은 오류 없이 끝낸다(저장 전이면 아무것도 저장되지 않았다).
                 if (control.isCancelled()) {
-                    emitter.complete();
+                    completeQuietly(emitter);
                     return;
                 }
                 int status = failure instanceof ApiException api ? api.status()
@@ -199,22 +195,59 @@ public class ViewerConversationController {
                 String reason = failure instanceof ApiException api ? api.getMessage()
                         : failure instanceof ResponseStatusException statusFailure && statusFailure.getReason() != null ? statusFailure.getReason()
                         : "답변을 만들지 못했어요. 다시 시도해 주세요.";
-                try {
-                    emitter.send(SseEmitter.event().name("error").data(Map.of("status", status, "message", reason)));
-                    emitter.complete();
-                } catch (Exception disconnected) {
-                    emitter.completeWithError(disconnected);
-                }
+                sendQuietly(emitter, "error", Map.of("status", status, "message", reason));
+                completeQuietly(emitter);
             } finally {
                 activeAnswers.remove(requestId, control);
             }
         });
         control.attach(worker);
-        emitter.onTimeout(control::cancel);
-        emitter.onError(failure -> control.cancel());
-        emitter.onCompletion(control::cancel);
         worker.start();
-        return emitter;
+        // Next.js 프록시가 응답을 gzip으로 압축하며 모아 두면 진행 단계·초안이 끝에 한꺼번에 도착한다.
+        // 소유자 대화 스트림과 같이 압축·버퍼링을 끈다.
+        return ResponseEntity.ok()
+                .header("X-Accel-Buffering", "no")
+                .header("Cache-Control", "no-cache, no-transform")
+                .body(emitter);
+    }
+
+    // 스트림으로 이벤트를 보낸다. 화면이 이미 연결을 끊었으면 보내지 않고 넘어간다(답변 생성은 계속한다).
+    private static void sendQuietly(SseEmitter emitter, String name, Object data) {
+        try {
+            emitter.send(SseEmitter.event().name(name).data(data));
+        } catch (IOException | IllegalStateException disconnected) {
+            // 연결이 끊긴 화면은 돌아와서 진행 중 조회(pending)와 대화 이력으로 결과를 본다.
+        }
+    }
+
+    private static void completeQuietly(SseEmitter emitter) {
+        try {
+            emitter.complete();
+        } catch (IllegalStateException alreadyClosed) {
+            // 이미 닫힌 연결이다.
+        }
+    }
+
+    // 이 대화에서 아직 만들고 있는 내 답변을 조회한다. 다른 대화를 보다 돌아온 화면이 "답변 생성 중"을 다시 보여 줄 때 쓴다.
+    // 진행 중이면 pending=true와 요청 ID·질문·현재 단계·시작 시각을, 없으면 pending=false만 돌려준다. FR-013, FR-018
+    @GetMapping("/{conversationId}/pending")
+    public ResponseEntity<ApiResponse> pending(@RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable("conversationId") Long conversationId) {
+        String viewer = members.email(authorization);
+        access.participantOwner(viewer, conversationId);
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        activeAnswers.values().stream()
+                .filter(control -> conversationId.equals(control.getSessionId()) && viewer.equals(control.getViewerEmail()) && !control.isCancelled())
+                .min(java.util.Comparator.comparing(ViewerAnswerControl::getStartedAt))
+                .ifPresentOrElse(control -> {
+                    result.put("pending", true);
+                    result.put("requestId", control.getRequestId().toString());
+                    result.put("question", control.getQuestion());
+                    result.put("stage", control.getStage());
+                    result.put("draft", control.getDraft());
+                    result.put("startedAt", control.getStartedAt().toString());
+                }, () -> result.put("pending", false));
+        return ResponseEntity.ok(new ApiResponse(result));
     }
 
     // 진행 중인 대변인 답변 스트림을 중지한다. 저장을 시작한 뒤라면 답변은 그대로 저장된다. FR-018
@@ -281,12 +314,13 @@ public class ViewerConversationController {
         return null;
     }
 
-    // 대변인 답변 음성: 지금 권한·등급을 다시 확인하고, 서버 규칙으로 만든 문장(추론 앞 "제 추측으로는", 불확실 안내)을 읽는다. FR-059
+    // 대변인 답변 음성: 지금 권한·등급을 다시 확인하고, 서버 규칙으로 만든 문장(추론 앞 "제 추측으로는"·"내 생각엔", 불확실 안내)을 읽는다. FR-059
     // 생성·검증은 소유자 대화와 같은 OwnerAudioService를 쓴다. 읽은 내용의 전사가 문장과 다르면 502로 막는다.
     // 오류 응답은 JSON으로 받을 수 있게 produces에 application/json도 둔다.
     @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = { "audio/wav", MediaType.APPLICATION_JSON_VALUE })
     public ResponseEntity<byte[]> audio(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
+            @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId,
+            @RequestParam(value = "segment", required = false) Integer segment) {
         String viewer = members.email(authorization);
         String owner = access.participantOwner(viewer, conversationId);
         int accessLevel = checkAccess(owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO);
@@ -297,10 +331,17 @@ public class ViewerConversationController {
             recordLevelDenied(failure, owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO, accessLevel);
             throw failure;
         }
-        accessHistory.allowed(owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO, accessLevel, null);
+        // 음성 대화 화면은 긴 답변을 구간(segment)으로 나눠 차례로 받는다(소유자 대화 음성과 같은 규칙). 구간을 안 주면 전체를 한 번에 읽는다.
+        OwnerAudioService audio = audioService();
+        List<String> segments = segment == null ? List.of(speech) : audio.audioSegments(speech);
+        if (segment != null && (segment < 0 || segment >= segments.size()))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "음성 구간을 확인해 주세요.");
+        if (segment == null || segment == 0)
+            accessHistory.allowed(owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO, accessLevel, null);
         // OwnerAudioService는 첫 인자 회원의 설정으로 목소리를 고른다. 클론은 소유자가 고른 목소리로 말하므로 소유자 이메일을 넘긴다.
-        byte[] wav = audioService().audio(owner, conversationId, messageId, speech);
+        byte[] wav = audio.audio(owner, conversationId, messageId, segments.get(segment == null ? 0 : segment));
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
+                .header("X-Audio-Segments", Integer.toString(segments.size()))
                 .header("Cache-Control", "private, no-store").body(wav);
     }
 

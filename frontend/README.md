@@ -1,4 +1,4 @@
-﻿# EVERME 프론트엔드
+# EVERME 프론트엔드
 
 Next.js App Router 기반 웹 클라이언트입니다. 인증·사용자 대화·음성·클론 대시보드·초대·대변인 API를 연결하고 있으며 일부 화면에는 예시 데이터가 남아 있습니다.
 
@@ -48,7 +48,7 @@ src/
 tests/             # 음성 세션 테스트
 ```
 
-음성 세션 구현은 사용자 채팅 폴더의 `ownerVoiceSession.mjs`입니다. `AuthContext`는 JWT를 브라우저 `localStorage`에서 복원하고 Axios Authorization 헤더에 설정합니다. 실제 접근 허용 여부는 서버가 판단합니다. `(auth)`·`(service)` 라우트 그룹 자체는 접근 제어가 아닙니다.
+공유 채팅 화면·입력창·음성 모듈은 `src/components/chat/`에 있으며 음성 세션 구현은 `ownerVoiceSession.mjs`입니다. viewer 대화는 최신 dev의 백그라운드 응답·초안 스트리밍·음성·답변 및 근거 패널 구현을 공통 `ChatContent.js`에서 사용합니다. viewer 페이지는 공통 컴포넌트를 호출하며 이전 viewer 전용 컴포넌트 주입은 제거했습니다. `AuthContext`는 JWT를 브라우저 `localStorage`에서 복원하고 Axios Authorization 헤더에 설정합니다. 실제 접근 허용 여부는 서버가 판단합니다. `(auth)`·`(service)` 라우트 그룹 자체는 접근 제어가 아닙니다.
 
 ## 스타일과 상태 관리
 

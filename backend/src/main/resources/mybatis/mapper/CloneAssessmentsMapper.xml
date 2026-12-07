@@ -3,6 +3,7 @@
 <mapper namespace="com.example.everme.dao.ProfileDao">
   <resultMap id="CloneAssessmentsResult" type="com.example.everme.entity.CloneAssessments">
     <id column="id" property="id" />
+    <result column="assessment_item_id" property="assessmentItemId" />
     <result column="member_email" property="memberEmail" />
     <result column="source_profile_version" property="sourceProfileVersion" />
     <result column="policy_version" property="policyVersion" />
@@ -33,11 +34,11 @@
   <insert id="insertCloneAssessment" useGeneratedKeys="true" keyProperty="assessment.id" keyColumn="id">
     INSERT INTO clone_assessments
       (member_email, source_profile_version, policy_version, status, overall_readiness_score,
-       input_snapshot, metrics, completed_at)
+       input_snapshot, metrics, completed_at, assessment_item_id)
     VALUES (#{assessment.memberEmail}, #{assessment.sourceProfileVersion}, #{assessment.policyVersion},
       'completed', #{assessment.overallReadinessScore},
       #{assessment.inputSnapshot,typeHandler=com.example.everme.common.JsonbTypeHandler},
-      #{assessment.metrics,typeHandler=com.example.everme.common.JsonbTypeHandler}, now())
+      #{assessment.metrics,typeHandler=com.example.everme.common.JsonbTypeHandler}, now(), #{assessment.assessmentItemId})
   </insert>
 
   <insert id="insertCloneAssessmentDomain">

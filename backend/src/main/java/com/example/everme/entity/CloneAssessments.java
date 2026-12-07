@@ -13,6 +13,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class CloneAssessments {
   private Long id;
+  private Long assessmentItemId;
   private String memberEmail;
   private Long sourceProfileVersion;
   private String policyVersion;
