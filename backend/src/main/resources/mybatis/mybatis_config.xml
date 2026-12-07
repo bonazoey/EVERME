@@ -10,6 +10,7 @@
         <package name="com.example.everme.entity" />
     </typeAliases>
     <mappers>
+        <mapper resource="mybatis/mapper/AnalysisJobsMapper.xml" />
         <mapper resource="mybatis/mapper/MemberMapper.xml" />
         <mapper resource="mybatis/mapper/AuthSessionsMapper.xml" />
         <mapper resource="mybatis/mapper/SocialAccountMapper.xml" />

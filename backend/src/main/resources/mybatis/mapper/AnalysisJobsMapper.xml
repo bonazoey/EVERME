@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.everme.dao.AnalysisJobDao">
+    <!-- insert -->
+    <select id="insertJob" resultType="long" affectData="true">
+        INSERT INTO analysis_jobs(owner_email,analysis_total,assessment_total,remainder)
+        VALUES(#{ownerEmail},#{analysisTotal},#{assessmentTotal},#{remainder}) RETURNING id
+    </select>
+    <insert id="insertAnalysisItem">INSERT INTO analysis_job_items(job_id,kind,ordinal,payload) VALUES(#{jobId},'ANALYSIS',#{ordinal},CAST(#{payload} AS jsonb))</insert>
+    <insert id="insertAssessmentItem">INSERT INTO analysis_job_items(job_id,kind,ordinal,payload) VALUES(#{jobId},'ASSESSMENT',#{ordinal},CAST(#{snapshot} AS jsonb))</insert>
+    <!-- update -->
+    <update id="updateResume">
+        WITH resumed AS (UPDATE analysis_job_items SET status='pending',reason=NULL WHERE job_id=#{jobId} AND status='failed')
+        UPDATE analysis_jobs SET status='running',revision=revision+1,updated_at=now() WHERE id=#{jobId}
+    </update>
+    <update id="updateFollowUp">UPDATE analysis_jobs SET follow_up=true WHERE id=#{jobId}</update>
+    <update id="updateClaimAnalysis"><![CDATA[
+        UPDATE analysis_jobs SET analysis_token=#{token},analysis_until=now()+interval '120 seconds'
+        WHERE id=#{jobId} AND status='running' AND (analysis_until IS NULL OR analysis_until<now())
+    ]]></update>
+    <update id="updateClaimAssessment"><![CDATA[
+        UPDATE analysis_jobs SET assessment_token=#{token},assessment_until=now()+interval '120 seconds'
+        WHERE id=#{jobId} AND status='running' AND (assessment_until IS NULL OR assessment_until<now())
+    ]]></update>
+    <update id="updateHeartbeat">
+        UPDATE analysis_jobs SET
+        analysis_until=CASE WHEN analysis_token=#{token} THEN now()+interval '120 seconds' ELSE analysis_until END,
+        assessment_until=CASE WHEN assessment_token=#{token} THEN now()+interval '120 seconds' ELSE assessment_until END
+        WHERE id=#{jobId}
+    </update>
+    <update id="updateRelease">
+        UPDATE analysis_jobs SET
+        analysis_until=CASE WHEN analysis_token=#{token} THEN NULL ELSE analysis_until END,
+        analysis_token=CASE WHEN analysis_token=#{token} THEN NULL ELSE analysis_token END,
+        assessment_until=CASE WHEN assessment_token=#{token} THEN NULL ELSE assessment_until END,
+        assessment_token=CASE WHEN assessment_token=#{token} THEN NULL ELSE assessment_token END
+        WHERE id=#{jobId}
+    </update>
+    <update id="updateAnalysisResult">UPDATE analysis_job_items SET result=CAST(#{result} AS jsonb) WHERE id=#{id} AND kind='ANALYSIS'</update>
+    <update id="updateAnalysisStatus">UPDATE analysis_job_items SET status=#{status},reason=#{reason} WHERE id=#{id} AND kind='ANALYSIS'</update>
+    <update id="updateRemainingSkipped">UPDATE analysis_job_items SET status='skipped',reason='source_changed_replan_required' WHERE job_id=#{jobId} AND kind='ANALYSIS' AND status='pending'</update>
+    <update id="updateAssessmentStatus">
+        WITH changed AS (UPDATE analysis_job_items SET status=#{status},reason=#{reason} WHERE id=#{id} AND kind='ASSESSMENT' RETURNING job_id)
+        UPDATE analysis_jobs SET revision=revision+1,updated_at=now() WHERE id IN (SELECT job_id FROM changed)
+    </update>
+    <update id="updateRemainder">UPDATE analysis_jobs SET remainder=#{remainder},revision=revision+1,updated_at=now() WHERE id=#{jobId}</update>
+    <update id="updateFailed">UPDATE analysis_jobs SET status='failed',revision=revision+1,updated_at=now() WHERE id=#{jobId}</update>
+    <update id="updateCompleted">
+        UPDATE analysis_jobs SET status='completed',revision=revision+1,updated_at=now() WHERE id=#{jobId} AND status='running'
+        AND NOT EXISTS(SELECT 1 FROM analysis_job_items WHERE job_id=#{jobId} AND status IN ('pending','failed'))
+    </update>
+    <!-- select -->
+    <select id="selectReady" resultType="boolean">SELECT to_regclass('analysis_jobs') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='analysis_job_items' AND column_name='kind')</select>
+    <select id="selectOwnerForUpdate" resultType="string">SELECT email FROM member WHERE email=#{ownerEmail} AND is_active FOR UPDATE</select>
+    <select id="selectJobForUpdate" resultType="map">SELECT *, analysis_until&gt;now() AS analysis_live, assessment_until&gt;now() AS assessment_live FROM analysis_jobs WHERE id=#{jobId} FOR UPDATE</select>
+    <select id="selectActive" resultType="map">SELECT * FROM analysis_jobs WHERE owner_email=#{ownerEmail} AND status&lt;&gt;'completed' ORDER BY id LIMIT 1</select>
+    <select id="selectLatest" resultType="map">SELECT * FROM analysis_jobs WHERE owner_email=#{ownerEmail} ORDER BY id DESC LIMIT 1</select>
+    <select id="selectJob" resultType="map">SELECT * FROM analysis_jobs WHERE id=#{jobId} AND owner_email=#{ownerEmail}</select>
+    <select id="selectCounts" resultType="map">
+        SELECT
+        (SELECT count(*) FROM analysis_job_items WHERE job_id=#{jobId} AND kind='ASSESSMENT') AS assessment_created,
+        (SELECT count(*) FROM analysis_job_items WHERE job_id=#{jobId} AND kind='ANALYSIS' AND status='completed') AS analysis_completed,
+        (SELECT count(*) FROM analysis_job_items WHERE job_id=#{jobId} AND kind='ANALYSIS' AND status='failed') AS analysis_failed,
+        (SELECT count(*) FROM analysis_job_items WHERE job_id=#{jobId} AND kind='ANALYSIS' AND status='skipped') AS analysis_skipped,
+        (SELECT count(*) FROM analysis_job_items WHERE job_id=#{jobId} AND kind='ASSESSMENT' AND status='completed') AS assessment_completed,
+        (SELECT count(*) FROM analysis_job_items WHERE job_id=#{jobId} AND kind='ASSESSMENT' AND status='failed') AS assessment_failed,
+        (SELECT count(*) FROM analysis_job_items WHERE job_id=#{jobId} AND kind='ASSESSMENT' AND status='skipped') AS assessment_skipped
+    </select>
+    <select id="selectAssessmentId" resultType="long">SELECT id FROM clone_assessments WHERE assessment_item_id=#{id}</select>
+    <!-- selectAll -->
+    <select id="selectAllRunning" resultType="map">SELECT * FROM analysis_jobs WHERE status='running' ORDER BY id LIMIT 32</select>
+    <select id="selectAllAnalysisItems" resultType="map">SELECT *,payload::text AS payload_json,result::text AS result_json FROM analysis_job_items WHERE job_id=#{jobId} AND kind='ANALYSIS' AND status IN ('pending','failed') ORDER BY ordinal</select>
+    <select id="selectAllAssessmentItems" resultType="map">SELECT *,payload::text AS snapshot_json FROM analysis_job_items WHERE kind='ASSESSMENT' AND job_id=#{jobId} AND status IN ('pending','failed') ORDER BY ordinal</select>
+</mapper>

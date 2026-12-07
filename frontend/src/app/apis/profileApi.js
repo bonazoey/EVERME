@@ -15,8 +15,17 @@ export function refreshMyAnalysis(jwt) {
 
 // 서버가 처리한 세션 수와 최종 평가 상태를 받아 실제 진행률을 표시한다.
 export async function streamMyAnalysis(jwt, signal, onProgress) {
-  const response = await authenticatedFetch(`${api.defaults.baseURL}/api/analysis/refresh/stream`, {
-    method: "POST",
+  const { data } = await refreshMyAnalysis(jwt);
+  return subscribeAnalysisJob(jwt, data.jobId, signal, onProgress);
+}
+
+export function getCurrentAnalysisJob(jwt, signal) {
+  return api.get("/api/analysis/jobs/current", { headers: { Authorization: `Bearer ${jwt}` }, signal });
+}
+
+export async function subscribeAnalysisJob(jwt, jobId, signal, onProgress) {
+  const response = await authenticatedFetch(`${api.defaults.baseURL}/api/analysis/jobs/${encodeURIComponent(jobId)}/events`, {
+    method: "GET",
     cache: "no-store",
     headers: { Authorization: `Bearer ${jwt}`, Accept: "text/event-stream, application/json" },
     signal,

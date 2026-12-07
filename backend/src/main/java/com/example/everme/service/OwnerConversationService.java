@@ -54,7 +54,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public class OwnerConversationService {
   private static final Logger log = LoggerFactory.getLogger(OwnerConversationService.class);
   private final OwnerAudioService audioService;
-  private final AnalysisService analysis;
+  private final AnalysisJobService analysisJobs;
   private final AssessmentService assessments;
   private final ConcurrentHashMap<UUID, ActiveConversationStream> activeStreams = new ConcurrentHashMap<>();
   private final ConversationKnowledgeService memory;
@@ -72,10 +72,10 @@ public class OwnerConversationService {
   @org.springframework.beans.factory.annotation.Value("${knowledge.owner-unified-enabled:true}")
   private boolean ownerUnifiedEnabled = true;
 
-  public OwnerConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, AiSchemas schemas, Ai ai, MessageWriter messages, ContextService contexts, ConversationKnowledgeService memory, ProfileDao profileDao, OwnerAudioService audioService, AnalysisService analysis, AssessmentService assessments, CloneTools cloneTools) {
+  public OwnerConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, AiSchemas schemas, Ai ai, MessageWriter messages, ContextService contexts, ConversationKnowledgeService memory, ProfileDao profileDao, OwnerAudioService audioService, AnalysisJobService analysisJobs, AssessmentService assessments, CloneTools cloneTools) {
     this.cloneTools = cloneTools;
     this.audioService = audioService;
-    this.analysis = analysis;
+    this.analysisJobs = analysisJobs;
     this.assessments = assessments;
     this.memory = memory;
     this.sessionDao = sessionDao;
@@ -508,8 +508,7 @@ public class OwnerConversationService {
     Runnable followUp = () -> {
       try {
         contexts.recorded(id);
-        analysis.analyzeCompletedContexts(email, id);
-        assessments.assessIfChanged(email);
+        analysisJobs.register(email, true);
       } catch (RuntimeException failure) {
         log.error("owner_analysis_deferred ownerEmail={} sessionId={}", email, id, failure);
       }

@@ -8,6 +8,12 @@
   --color-muted: var(--muted);
   --color-line: var(--line);
   --color-surface: var(--surface);
+  --color-assessment: var(--assessment);
+  --color-assessment-light: var(--assessment-light);
+  --color-analysis-complete: var(--analysis-complete);
+  --color-analysis-range: var(--analysis-range);
+  --color-assessment-range: var(--assessment-range);
+  --color-assessment-complete: var(--assessment-complete);
   --color-sidebar-hover: #3d5d49;
   --color-sidebar-selected: #2c4838;
   --color-sidebar-pressed: #233e30;
@@ -38,6 +44,12 @@
     --muted: #526d5b;
     --line: #e0e7e4;
     --surface: #f7f9f8;
+    --assessment: #416fa3;
+    --assessment-light: #e5eef9;
+    --analysis-complete: #00a84f;
+    --analysis-range: #d5e4db;
+    --assessment-range: #d7e1ed;
+    --assessment-complete: #1769ff;
   }
   * {
     box-sizing: border-box;

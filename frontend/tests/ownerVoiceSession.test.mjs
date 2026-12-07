@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createOwnerVoiceSession } from "../src/app/(service)/owner/chat/ownerVoiceSession.mjs";
+import { createOwnerVoiceSession } from "../src/components/chat/ownerVoiceSession.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function fixture(overrides = {}) {

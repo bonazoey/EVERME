@@ -7,6 +7,9 @@ import { useAnalysisRefresh } from "@/app/context/AnalysisRefresh";
 import Icon from "@/components/Icon";
 import Card from "@/components/Card";
 import Badge from "@/components/Badge";
+import AnalysisProgressRing from "./AnalysisProgressRing";
+import AnalysisProgressTooltip from "./AnalysisProgressTooltip";
+import { analysisProgress } from "./analysisProgress.mjs";
 
 const profileDomains = [
     ["emotion", "정서·자극 반응"],
@@ -73,7 +76,7 @@ export default function CloneDashboard() {
     const currentToken = useEffectEvent(() => jwt);
     const [profile, setProfile] = useState(null);
     const [localRetryCount, setRetryCount] = useState(0);
-    const { refreshing, refreshPercent, refreshVersion, refreshAnalysis } = useAnalysisRefresh();
+    const { refreshing, refreshProgress, refreshVersion, refreshAnalysis } = useAnalysisRefresh();
     const retryCount = `${localRetryCount}:${refreshVersion}`;
     const [selectedDomain, setSelectedDomain] = useState(null);
     const [elementResult, setElementResult] = useState(null);
@@ -164,25 +167,20 @@ export default function CloneDashboard() {
                                 <span>{label}</span>
                             </p>
                             {label === "최근 업데이트" && (
+                                <AnalysisProgressTooltip job={refreshProgress}>
                                 <button type="button" onClick={refreshAnalysis}
                                     disabled={!isInitialized || !jwt || refreshing}
-                                    aria-label={refreshing ? "분석 중" : "새로고침"}
-                                    title="미분석 대화 분석 및 새로고침" aria-busy={refreshing}
-                                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-green hover:bg-green-light focus-visible:outline-2 focus-visible:outline-green disabled:opacity-50 disabled:cursor-not-allowed">
+                                    aria-label={refreshProgress?.jobId ? `${analysisProgress(refreshProgress).label} · ${refreshing ? "처리 중" : "새로고침"}` : "새로고침"}
+                                    aria-busy={refreshing}
+                                    className={`inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-green hover:bg-green-light focus-visible:outline-2 focus-visible:outline-green disabled:pointer-events-none disabled:cursor-not-allowed ${refreshing ? "disabled:opacity-100" : "disabled:opacity-50"}`}>
                                     <span className="relative inline-flex size-8 items-center justify-center">
-                                        {refreshing && <svg viewBox="0 0 32 32" className="absolute inset-0 size-full -rotate-90"
-                                            role="progressbar" aria-label="대화 분석 진행률" aria-valuemin={0} aria-valuemax={100}
-                                            aria-valuenow={refreshPercent}>
-                                            <circle cx="16" cy="16" r="14" fill="none" strokeWidth="2.5" className="stroke-green-light" />
-                                            <circle cx="16" cy="16" r="14" fill="none" strokeWidth="2.5" pathLength="100"
-                                                strokeDasharray={`${refreshPercent} ${100 - refreshPercent}`} strokeLinecap="round"
-                                                className="stroke-green transition-[stroke-dasharray] duration-300 motion-reduce:transition-none" />
-                                        </svg>}
+                                        {refreshProgress?.jobId && <AnalysisProgressRing job={refreshProgress} />}
                                         <span className={refreshing ? "inline-flex motion-safe:animate-spin" : "inline-flex"}>
                                             <Icon name="refresh-single" size={17} />
                                         </span>
                                     </span>
                                 </button>
+                                </AnalysisProgressTooltip>
                             )}
                         </div>
                         <div className="flex items-end justify-between gap-3 mb-3">

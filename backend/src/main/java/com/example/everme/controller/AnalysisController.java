@@ -1,8 +1,6 @@
 package com.example.everme.controller;
 
 import java.util.Map;
-import java.io.IOException;
-import java.util.concurrent.CancellationException;
 import org.springframework.http.MediaType;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -16,7 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.example.everme.common.ApiMemberContext;
 import com.example.everme.service.AnalysisService;
-import com.example.everme.service.OwnerDialogueService;
+import com.example.everme.service.AnalysisJobService;
 
 // 본인 대화의 분석 갱신과 영역별 요소 점수 조회를 제공한다.
 @RestController
@@ -24,71 +22,79 @@ import com.example.everme.service.OwnerDialogueService;
 public class AnalysisController {
     private final ApiMemberContext members;
     private final AnalysisService analysisService;
-    private final OwnerDialogueService ownerDialogueService;
+    private final AnalysisJobService jobs;
 
-    public AnalysisController(ApiMemberContext members, AnalysisService analysisService, OwnerDialogueService ownerDialogueService) {
+    public AnalysisController(ApiMemberContext members, AnalysisService analysisService, AnalysisJobService jobs) {
         this.members = members;
         this.analysisService = analysisService;
-        this.ownerDialogueService = ownerDialogueService;
+        this.jobs = jobs;
     }
 
-    // [V] 대화 분석을 즉시 실행하고, 대시보드 평가도 반영한다.
+    // 영속 작업을 등록하고 모델 실행을 기다리지 않고 응답한다.
     @PostMapping("/refresh")
     public ResponseEntity<Map<String, Object>> refresh(@RequestHeader(value = "Authorization", required = false) String authorization) {
-        String email = members.email(authorization);
-        return ResponseEntity.ok(ownerDialogueService.refreshPending(email));
+        return ResponseEntity.accepted().body(jobs.register(members.email(authorization), false));
     }
 
-    // 분석 진행률과 최종 결과를 보내고 연결이 끊기면 남은 작업을 중단한다.
+    // 재접속 시 활성 또는 최근 작업 상태를 복원한다.
+    @GetMapping("/jobs/current")
+    public Map<String, Object> currentJob(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        return jobs.latest(members.email(authorization));
+    }
+
+    // 본인 작업의 공개 진행 상태만 반환한다.
+    @GetMapping("/jobs/{jobId}")
+    public Map<String, Object> job(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("jobId") Long jobId) {
+        return jobs.detail(members.email(authorization), jobId);
+    }
+
+    // 기존 스트리밍 경로도 같은 영속 작업을 재사용한다.
     @PostMapping(value = "/refresh/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> refreshStream(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String email = members.email(authorization);
-        SseEmitter emitter = new SseEmitter(0L);
-        Thread worker = Thread.ofVirtual().unstarted(() -> {
-            Thread heartbeat = Thread.ofVirtual().start(() -> {
-                try {
-                    while (!Thread.currentThread().isInterrupted()) {
-                        Thread.sleep(15_000);
-                        emitter.send(SseEmitter.event().comment("keep-alive"));
-                    }
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                } catch (IOException | IllegalStateException disconnected) {
-                    emitter.completeWithError(disconnected);
-                }
-            });
-            try {
-                emitter.send(SseEmitter.event().name("ready").data(Map.of("stage", "preparing")));
-                Map<String, Object> result = ownerDialogueService.refreshPending(email, progress -> {
-                    try {
-                        emitter.send(SseEmitter.event().name("progress").data(progress));
-                    } catch (IOException | IllegalStateException disconnected) {
-                        throw new CancellationException("분석 진행 연결이 종료되었습니다.");
-                    }
-                });
-                emitter.send(SseEmitter.event().name("done").data(result));
-                emitter.complete();
-            } catch (Exception failure) {
-                try {
-                    emitter.send(SseEmitter.event().name("error").data(Map.of("message", "분석 연결이 종료되었습니다. 다시 시도해 주세요.")));
-                    emitter.complete();
-                } catch (IOException | IllegalStateException disconnected) {
-                    emitter.completeWithError(disconnected);
-                }
-            } finally {
-                heartbeat.interrupt();
-            }
-        });
-        emitter.onCompletion(worker::interrupt);
-        emitter.onTimeout(worker::interrupt);
-        emitter.onError(failure -> worker.interrupt());
-        worker.start();
-        return ResponseEntity.ok()
-                .header("Cache-Control", "no-cache, no-transform")
-                .header("X-Accel-Buffering", "no")
-                .body(emitter);
+        Map<String, Object> job = jobs.register(email, false);
+        return subscribe(email, Long.valueOf(job.get("jobId").toString()));
     }
 
+    // 연결 종료는 구독만 종료한다. 작업 실행자는 중단하지 않는다.
+    @GetMapping(value = "/jobs/{jobId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public ResponseEntity<SseEmitter> events(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("jobId") Long jobId) {
+        String email = members.email(authorization);
+        jobs.detail(email, jobId);
+        return subscribe(email, jobId);
+    }
+
+    private ResponseEntity<SseEmitter> subscribe(String email, Long jobId) {
+        SseEmitter emitter = new SseEmitter(0L);
+        Thread subscriber = Thread.ofVirtual().unstarted(() -> {
+            try {
+                Map<String, Object> previous = null;
+                int ticks = 0;
+                while (!Thread.currentThread().isInterrupted()) {
+                    Map<String, Object> state = jobs.detail(email, jobId);
+                    boolean terminal = !"running".equals(state.get("status"));
+                    if (!state.equals(previous) || terminal) {
+                        emitter.send(SseEmitter.event().name(terminal ? "done" : "progress").data(state));
+                        previous = state;
+                    } else if (++ticks % 15 == 0) {
+                        emitter.send(SseEmitter.event().comment("keep-alive"));
+                    }
+                    if (terminal) { emitter.complete(); return; }
+                    Thread.sleep(1000);
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } catch (Exception disconnected) {
+                emitter.completeWithError(disconnected);
+            }
+        });
+        emitter.onCompletion(subscriber::interrupt);
+        emitter.onTimeout(subscriber::interrupt);
+        emitter.onError(failure -> subscriber.interrupt());
+        subscriber.start();
+        return ResponseEntity.ok().header("Cache-Control", "no-cache, no-transform")
+                .header("X-Accel-Buffering", "no").body(emitter);
+    }
     // [V] 각 성향 분석 마다 하위 20개의 요소를 가져온다.
     @GetMapping("/{domain}/elements")
     public ResponseEntity<Map<String, Object>> getDomainElements(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("domain") String domain) {
