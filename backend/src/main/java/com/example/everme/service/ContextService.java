@@ -73,6 +73,20 @@ public class ContextService {
     List<Message> messages = memory.get(session.toString());
     List<Map<String, Object>> pairs = messageDao.selectAllSessionPairs(session);
     int first = pairs.size() - messages.size() / 2;
+    // 최근 문맥이 첫 쌍부터 시작하면 첫 발언 전에 AI가 던진 추천 질문을 앞에 붙인다.
+    if (first == 0 && !messages.isEmpty()) {
+      String openingQuestion = JsonUtils.text(pairs.getFirst().get("opening_question"));
+      if (!openingQuestion.isBlank()) {
+        Object pairId = pairs.getFirst().get("id");
+        Map<String, Object> item = JsonUtils.object();
+        item.put("id", "context:" + pairId + ":opening");
+        item.put("messageId", pairId.toString());
+        item.put("sessionId", session.toString());
+        item.put("role", "assistant");
+        item.put("content", openingQuestion);
+        recent.add(item);
+      }
+    }
     for (int index = 0; index < messages.size(); index++) {
       Message message = messages.get(index);
       Object pairId = pairs.get(first + index / 2).get("id");
@@ -113,6 +127,10 @@ public class ContextService {
         summaries.add(Map.of("summary", summary.getContent()));
     }
     List<Object> recent = JsonUtils.childList(input, "recent");
+    String openingQuestion = JsonUtils.text(pairs.getFirst().get("opening_question"));
+    if (start == 0 && !openingQuestion.isBlank()) {
+      recent.add(Map.of("role", "assistant", "content", openingQuestion));
+    }
     for (int i = start; i < end; i++) {
       Map<String, Object> pair = pairs.get(i);
       recent.add(Map.of("role", "user", "content", pair.get("user_text")));

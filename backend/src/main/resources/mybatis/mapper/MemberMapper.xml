@@ -20,24 +20,6 @@
                 ))
     </insert>
 
-    <insert id="insertDefaultSettings">
-        INSERT INTO everme_settings (member_email) VALUES (#{email})
-    </insert>
-
-    <select id="selectSettings" resultType="map">
-        SELECT voice_code AS "voice"
-        FROM everme_settings WHERE member_email = #{email}
-    </select>
-    <insert id="ensureSettings">
-        INSERT INTO everme_settings (member_email) VALUES (#{email}) ON CONFLICT (member_email) DO NOTHING
-    </insert>
-    <update id="saveSettings">
-        UPDATE everme_settings SET
-            voice_code = #{voice},
-            updated_at = CURRENT_TIMESTAMP
-        WHERE member_email = #{email}
-    </update>
-
     <select id="selectRequestedMemoriesForUpdate" resultType="string">
         SELECT CASE WHEN jsonb_typeof(information-&gt;'keyMemories') = 'array'
                     THEN (information-&gt;'keyMemories')::text ELSE '[]' END

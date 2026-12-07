@@ -1,5 +1,13 @@
 package com.example.everme.service;
 
+import java.io.IOException;
+
+import org.springframework.beans.factory.annotation.Value;
+
+import com.example.everme.ai.OpenAiClient;
+
+import com.example.everme.support.KnowledgeResults;
+
 import java.time.Instant;
 import com.example.everme.support.ActiveConversationStream;
 import com.example.everme.support.OwnerStreamEvents;
@@ -69,7 +77,7 @@ public class OwnerConversationService {
   private final ContextService contexts;
   private final ProfileDao profileDao;
   private final CloneTools cloneTools;
-  @org.springframework.beans.factory.annotation.Value("${knowledge.owner-unified-enabled:true}")
+  @Value("${knowledge.owner-unified-enabled:true}")
   private boolean ownerUnifiedEnabled = true;
 
   public OwnerConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, AiSchemas schemas, Ai ai, MessageWriter messages, ContextService contexts, ConversationKnowledgeService memory, ProfileDao profileDao, OwnerAudioService audioService, AnalysisService analysis, AssessmentService assessments, CloneTools cloneTools) {
@@ -167,7 +175,11 @@ public class OwnerConversationService {
     metadata.put("assistant_text", reply);
     metadata.put("classification", classification);
     metadata.put("access_level", Integer.parseInt(JsonUtils.text(classification.get("level")).substring(1)));
-    metadata.put("response", result.data());
+    // response는 통째로 교체되므로 첫 발언 전 추천 질문을 새 response에 다시 담아 보존한다.
+    Map<String, Object> response = new LinkedHashMap<>(result.data());
+    String openingQuestion = JsonUtils.text(message.get("opening_question"));
+    if (!openingQuestion.isBlank()) response.put("openingQuestion", openingQuestion);
+    metadata.put("response", response);
     metadata.put("edited_at", Instant.now().toString());
     metadata.put("assistant_received_at", Instant.now().toString());
     String vector = null;
@@ -292,6 +304,10 @@ public class OwnerConversationService {
       Map<String, Object> turn = pair(content, reply);
       turn.put("classification", replyClassification(result));
       turn.put("requestedMemory", requestedMemory(result));
+      // 새 대화의 첫 발언이면 사용자가 고른 추천 질문을 AI의 첫 말로 함께 저장한다.
+      if (existing == null && selectedQuestion != null && !selectedQuestion.isBlank()) {
+        turn.put("openingQuestion", selectedQuestion);
+      }
       turns.add(turn);
       timing.mark("validate_turns");
       if (cancelled.getAsBoolean()) throw new CancellationException();
@@ -438,6 +454,10 @@ public class OwnerConversationService {
             int vectorIndex = 0;
             for (Object turn : turns) {
               Long id = records.nextId("session_messages", "id");
+              Map<String, Object> savedResponse = new LinkedHashMap<>();
+              savedResponse.put("requestedMemory", JsonUtils.text(JsonUtils.path(turn, "requestedMemory")));
+              String openingQuestion = JsonUtils.text(JsonUtils.path(turn, "openingQuestion"));
+              if (!openingQuestion.isBlank()) savedResponse.put("openingQuestion", openingQuestion);
               messages.turn(
                   id,
                   user,
@@ -451,7 +471,7 @@ public class OwnerConversationService {
                   receivedAt,
                   answeredAt,
                   false,
-                  Map.of("requestedMemory", JsonUtils.text(JsonUtils.path(turn, "requestedMemory"))),
+                  savedResponse,
                   JsonUtils.map(JsonUtils.path(turn, "classification")));
               String remembered = JsonUtils.text(JsonUtils.path(turn, "requestedMemory"));
               if (!remembered.isBlank()) records.updateRequestedMemory(user, id, remembered,
@@ -486,7 +506,14 @@ public class OwnerConversationService {
     Map<String, Object> row = records.requireOwnerSession(user, batch);
     Map<String, Object> r = new LinkedHashMap<>(row);
     r.put("analysis", JsonUtils.parse(json, row.get("analysis")));
-    r.put("turns", messageDao.selectAllSessionMessages(batch));
+    List<Map<String, Object>> turns = messageDao.selectAllSessionMessages(batch);
+    r.put("turns", turns);
+    // 첫 발언 전에 AI가 던진 추천 질문은 대화방을 다시 열 때 첫 AI 말풍선으로 보여 준다.
+    if (!turns.isEmpty()) {
+      Map<String, Object> firstMetadata = JsonUtils.parseMap(json, turns.getFirst().get("metadata"));
+      String openingQuestion = JsonUtils.text(JsonUtils.path(firstMetadata, "response", "openingQuestion"));
+      if (!openingQuestion.isBlank()) r.put("openingQuestion", openingQuestion);
+    }
     return r;
   }
 
@@ -556,7 +583,7 @@ public class OwnerConversationService {
         text -> audioService.prepareAudio(email, requestId, text))) {
       events.ready(requestId);
       if (cancelled.get()) { events.complete(); return; }
-      java.util.function.Consumer<String> onDelta = delta -> {
+      Consumer<String> onDelta = delta -> {
         events.delta(delta);
         if (!cancelled.get()) prepared.append(delta);
       };
@@ -619,14 +646,14 @@ public class OwnerConversationService {
                     new AssistantTextStream(json, delta -> {
                         if (cancelled.getAsBoolean())
                             throw new CancellationException();
-                        com.example.everme.common.Log.firstText();
+                        Log.firstText();
                         onDelta.accept(delta);
                     })::accept);
         }
         try (Log.Timing timing = Log.timing("owner.knowledge_answer")) {
             long start = System.nanoTime(), inputTokens = 0, outputTokens = 0, cachedTokens = 0;
             KnowledgeToolSession session = cloneTools.knowledgeSession(owner, owner, currentSession, 4, false);
-            com.example.everme.support.KnowledgeResults evidence = new com.example.everme.support.KnowledgeResults();
+            KnowledgeResults evidence = new KnowledgeResults();
             List<Object> input = new ArrayList<>();
             input.add(Map.of("role", "user", "content", JsonUtils.write(json, request)));
             String prompt = instructions + "\n" + KnowledgePrompts.OWNER_UNIFIED;
@@ -640,11 +667,11 @@ public class OwnerConversationService {
                 AssistantTextStream stream = new AssistantTextStream(json, delta -> {
                     if (cancelled.getAsBoolean())
                         throw new CancellationException();
-                    com.example.everme.common.Log.firstText();
+                    Log.firstText();
                     if (onDelta != null)
                         onDelta.accept(delta);
                 });
-                List<Object> compact = com.example.everme.support.KnowledgeResults.compact(json, input);
+                List<Object> compact = KnowledgeResults.compact(json, input);
                 Map<String, Object> response = onDelta == null
                         ? ai.respond(prompt, compact, schemas.ownerKnowledgeReply(), descriptors)
                         : ai.streamRespond(prompt, compact, schemas.ownerKnowledgeReply(), descriptors, stream::accept,
@@ -664,15 +691,15 @@ public class OwnerConversationService {
                         called = true;
                 if (!called) {
                     Map<String, Object> answer = new LinkedHashMap<>(
-                            com.example.everme.ai.OpenAiClient.output(json, response));
+                            OpenAiClient.output(json, response));
                     validateOwnerAnswer(answer);
                     List<Object> selected = JsonUtils.list(answer.remove("selectedMessageIds"));
                     evidence.validate(selected);
                     evidence.log(selected.size());
                     if (onDelta == null)
-                        com.example.everme.common.Log.firstText();
+                        Log.firstText();
                     LoggerFactory.getLogger(getClass()).info("owner_evidence req={} selectedMessageIds={}",
-                            com.example.everme.common.Log.requestNumber(), selected);
+                            Log.requestNumber(), selected);
                     timing.success();
                     return new Result(answer, JsonUtils.text(ai.models().get("answer")), inputTokens, outputTokens,
                             (System.nanoTime() - start) / 1_000_000, cachedTokens, 0);
@@ -721,7 +748,7 @@ public class OwnerConversationService {
     private List<Object> searchForOwner(String owner, Long currentSession, Map<String, Object> request,
             BooleanSupplier cancelled, boolean excludeCurrentSession) {
         List<Object> records = new ArrayList<>();
-        com.example.everme.support.KnowledgeResults unique = new com.example.everme.support.KnowledgeResults();
+        KnowledgeResults unique = new KnowledgeResults();
         if (!memory.enabled()) {
             records.addAll(memory.ownerRelated(owner, currentSession, JsonUtils.text(request.get("content"))));
             return records;
@@ -736,7 +763,7 @@ public class OwnerConversationService {
             for (ToolCallback callback : session.tools().values())
                 descriptors.add(cloneTools.descriptor(callback));
             Map<String, Object> response = ai.respond(KnowledgePrompts.OWNER_SEARCH,
-                    com.example.everme.support.KnowledgeResults.compact(json, input),
+                    KnowledgeResults.compact(json, input),
                     schemas.object(Map.of("done", Map.of("type", "boolean"))), descriptors);
             if (!"completed".equals(response.get("status")))
                 throw ApiException.invalid("검색 계획 응답이 완료되지 않았습니다.");
@@ -761,7 +788,7 @@ public class OwnerConversationService {
                     if ("getAnalysisProfile".equals(output.get("name")))
                         records.add(Map.of("profileInferenceOnly", parsed));
                     unique.add(parsed, excludeCurrentSession ? currentSession : null);
-                } catch (java.io.IOException failure) {
+                } catch (IOException failure) {
                     throw ApiException.invalid("검색 도구 결과를 읽지 못했습니다.");
                 }
             }
@@ -772,6 +799,28 @@ public class OwnerConversationService {
         unique.log(0);
         return records;
     }
+    public Map<String, Object> batch(String email, Sessions session) {
+        return batch(email, session.getSessionId());
+    }
 
+    public void deactivate(String email, Sessions session) {
+        deactivate(email, session.getSessionId());
+    }
+
+    public void requireConversation(String email, Sessions session) {
+        requireConversation(email, session.getSessionId());
+    }
+
+    public String assistantText(String email, SessionMessages message) {
+        return assistantText(email, message.getSessionId(), message.getId());
+    }
+
+    public Map<String, Object> regenerateMessage(String email, SessionMessages message) {
+        return regenerateMessage(email, message.getSessionId(), message.getId());
+    }
+
+    public boolean deactivateMessage(String email, SessionMessages message) {
+        return deactivateMessage(email, message.getSessionId(), message.getId());
+    }
 
 }

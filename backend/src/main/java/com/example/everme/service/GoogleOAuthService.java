@@ -92,7 +92,7 @@ public class GoogleOAuthService {
     }
 
     public Identity authenticate(String code, String verifier) {
-        var form = new LinkedMultiValueMap<String, String>();
+        LinkedMultiValueMap<String, String> form = new LinkedMultiValueMap<String, String>();
         form.add("code", code); form.add("client_id", clientId); form.add("client_secret", clientSecret);
         form.add("redirect_uri", redirectUri); form.add("grant_type", "authorization_code"); form.add("code_verifier", verifier);
         Map<?, ?> token = webClient.post().uri("https://oauth2.googleapis.com/token")

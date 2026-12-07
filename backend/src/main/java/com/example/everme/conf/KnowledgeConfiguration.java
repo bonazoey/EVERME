@@ -1,5 +1,15 @@
 package com.example.everme.conf;
 
+import org.apache.ibatis.mapping.BoundSql;
+
+import org.apache.ibatis.mapping.MappedStatement;
+
+import java.sql.ResultSet;
+
+import java.sql.PreparedStatement;
+
+import java.io.InputStream;
+
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.springframework.boot.CommandLineRunner;
@@ -38,7 +48,7 @@ public class KnowledgeConfiguration {
                 String command = environment.getRequiredProperty("knowledge.command");
                 if ("migrate".equals(command)) {
                     String sql;
-                    try (var input = new ClassPathResource("db/knowledge-search.sql").getInputStream()) {
+                    try (InputStream input = new ClassPathResource("db/knowledge-search.sql").getInputStream()) {
                         sql = new String(input.readAllBytes(), StandardCharsets.UTF_8);
                     }
                     tx.executeWithoutResult(status -> jdbc.execute(sql));
@@ -106,15 +116,15 @@ public class KnowledgeConfiguration {
                         parameters.put("queryVector", sample.get("vector"));
                         parameters.put("keywords", List.of());
                         parameters.put("offset", 0);
-                        var statement = factory.getConfiguration().getMappedStatement(
+                        MappedStatement statement = factory.getConfiguration().getMappedStatement(
                                 "com.example.everme.dao.ConversationSearchDao.selectAllSearchResults");
-                        var bound = statement.getBoundSql(parameters);
+                        BoundSql bound = statement.getBoundSql(parameters);
                         String plan = jdbc
                                 .execute((org.springframework.jdbc.core.ConnectionCallback<String>) connection -> {
-                                    try (var query = connection.prepareStatement(
+                                    try (PreparedStatement query = connection.prepareStatement(
                                             "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + bound.getSql())) {
                                         new DefaultParameterHandler(statement, parameters, bound).setParameters(query);
-                                        try (var result = query.executeQuery()) {
+                                        try (ResultSet result = query.executeQuery()) {
                                             result.next();
                                             return result.getString(1);
                                         }

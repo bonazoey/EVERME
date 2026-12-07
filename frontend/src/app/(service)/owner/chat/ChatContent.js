@@ -283,6 +283,8 @@ export default function ChatContent({
   const [topicsError, setTopicsError] = useState(false);
   const [topicsRetry, setTopicsRetry] = useState(0);
   const [selectedQuestion, setSelectedQuestion] = useState(null);
+    const [questionSkipped, setQuestionSkipped] = useState(true);
+    const [openingQuestion, setOpeningQuestion] = useState(null);
   const [featuredDomain, setFeaturedDomain] = useState("emotion");
   const [editing, setEditing] = useState(false);
   const [regeneratingTurn, setRegeneratingTurn] = useState(null);
@@ -488,6 +490,7 @@ export default function ChatContent({
         setSentTurns(data.turns.map((turn) => ({
           id: turn.id, user: turn.user_text, assistant: turn.assistant_text,
         })));
+        setOpeningQuestion(data.openingQuestion ?? null);
         completeConversation(mode, data.turns[0]?.user_text ?? "", String(data.id), base, data.topic);
       })
       .catch((failure) => {
@@ -505,11 +508,15 @@ export default function ChatContent({
       setTopicsLoading(true);
       setTopicsError(false);
       setSuggestedQuestions([]);
+      setSelectedQuestion(null);
     });
     refreshOwnerTopics(currentToken())
       .then((questions) => {
         if (controller.signal.aborted) return;
-        setSuggestedQuestions(pickTopicQuestions(questions));
+        const picked = pickTopicQuestions(questions);
+        setSuggestedQuestions(picked);
+        const pick = picked[0];
+        setFeaturedDomain(pick.domain);
         setSelectedQuestion(null);
         setTopicsError(false);
       })
@@ -540,9 +547,10 @@ export default function ChatContent({
       setError("");
       try {
         setMessage(text);
+        if (sentTurns.length === 0) setOpeningQuestion(selectedQuestion);
         setSentTurns((previous) => [...previous, { user: text, assistant: "" }]);
         const data = await streamOwnerMessage(jwt, sessionIdRef.current ?? (serverConversation ? conversationId : null), text,
-          voice ? null : selectedQuestion, requestId, controller.signal,
+          selectedQuestion, requestId, controller.signal,
           (delta) => {
             if (controller.signal.aborted) return;
             setSentTurns((previous) => previous.map((turn, index) =>
@@ -725,9 +733,11 @@ export default function ChatContent({
   }));
   const featuredQuestion = ownerQuestions.find((question) => question.domain === featuredDomain) ?? ownerQuestions[0];
 
-  function toggleQuestion(question) {
+  function moveQuestion(direction) {
+      const index = ownerQuestions.findIndex((question) => question.domain === featuredDomain);
+      const question = ownerQuestions[(index + direction + ownerQuestions.length) % ownerQuestions.length];
       setFeaturedDomain(question.domain);
-      setSelectedQuestion((current) => current === question.text ? null : question.text);
+      setSelectedQuestion(question.text);
   }
   return (
     <div className="flex h-full min-h-0">
@@ -760,7 +770,45 @@ export default function ChatContent({
           className={`px-7 pt-6 [@media(max-width:_760px)]:px-5 [@media(max-width:_760px)]:pt-5 ${empty ? "mt-auto shrink-0 pb-1" : "min-h-0 flex-1 overflow-y-auto overscroll-contain pb-6 focus-visible:-outline-offset-2 [@media(max-width:_760px)]:pb-5 [@media(min-width:_1600px)]:pt-8"}`}
         >
           {empty ? (
-            <div className="mx-auto w-full max-w-200 text-center">
+            !viewer ? (
+                <article aria-label="AI 추천 질문" className="mx-auto flex w-full max-w-200 flex-col items-start gap-3 py-4 pl-16 leading-[1.8] [@media(max-width:_760px)]:pl-12">
+                    <div className="flex items-center gap-2">
+                        <span aria-hidden="true" className="size-6 shrink-0 rounded-full bg-green-light p-0.5">
+                            <EvermeMascot animated={false} />
+                        </span>
+                        <span className="text-xs font-medium text-muted">EVERME</span>
+                        {!questionSkipped && !topicsLoading && !topicsError && (
+                            <strong className="text-sm font-bold text-green">나의 {featuredQuestion.label}</strong>
+                        )}
+                    </div>
+                    <div aria-live="polite" aria-atomic="true" className="w-full">
+                        {questionSkipped ? <>
+                            <p className="m-0">나누고 싶은 이야기를 편하게 들려주세요.</p>
+                            <Button variant="secondary" className="mt-4 [&.ui-button]:h-8 [&.ui-button]:w-40 [&.ui-button]:min-h-8 [&.ui-button]:rounded-full [&.ui-button]:px-3 [&.ui-button]:py-1 [&.ui-button]:text-xs [&.ui-button]:font-medium" onClick={() => {
+                                setQuestionSkipped(false);
+                                setSelectedQuestion(topicsLoading || topicsError ? null : featuredQuestion.text);
+                            }}><Icon name="chat" size={14} />질문으로 시작하기</Button>
+                        </> : topicsLoading ? <p role="status" className="m-0 text-muted">이야기 시작 질문을 불러오고 있어요…</p>
+                            : topicsError ? <div>
+                                <p className="m-0 text-muted">질문을 불러오지 못했어요. 직접 이야기를 시작해도 좋아요.</p>
+                                <Button variant="secondary" className="mt-2 [&.ui-button]:min-h-8 [&.ui-button]:rounded-full [&.ui-button]:px-3 [&.ui-button]:py-1 [&.ui-button]:text-xs [&.ui-button]:font-medium" onClick={() => setTopicsRetry((current) => current + 1)}>다시 시도</Button>
+                            </div> : <>
+                                <div>
+                                    <p className="mb-0 mt-2 font-normal">{featuredQuestion.text}</p>
+                                </div>
+                                <div className="mt-4 flex items-center gap-2 [&_.ui-button]:min-h-8 [&_.ui-button]:rounded-full [&_.ui-button]:px-3 [&_.ui-button]:py-1 [&_.ui-button]:text-xs [&_.ui-button]:font-medium">
+                                    <Button variant="secondary" className="[&.ui-button]:h-8 [&.ui-button]:w-40" onClick={() => {
+                                        setSelectedQuestion(null);
+                                        setQuestionSkipped(true);
+                                    }}><Icon name="chat" size={14} />자유롭게 이야기하기</Button>
+                                    <Button variant="secondary" onClick={() => moveQuestion(1)}>
+                                        다음 질문<Icon name="arrow-right" size={14} />
+                                    </Button>
+                                </div>
+                            </>}
+                    </div>
+                </article>
+            ) : <div className="mx-auto w-full max-w-200 text-center">
               <span
                 className="mx-auto mb-5 inline-flex size-24 items-center justify-center rounded-full bg-green-light p-3 [@media(max-width:_760px)]:mb-3 [@media(max-width:_760px)]:size-18"
                 aria-hidden="true"
@@ -777,38 +825,7 @@ export default function ChatContent({
                   ? "AI 대변인이 공유된 이야기와 기억을 바탕으로 답해요."
                   : "오늘의 일상부터 오래 간직한 기억까지, 편하게 이야기해 주세요."}
               </p>
-                {!viewer && (!topicsLoading || suggestedQuestions.length > 0) && !topicsError ? (
-                  <div className="mx-auto mt-5 max-w-160 text-left">
-                    <p className="mb-3 text-center text-sm font-semibold text-green">오늘의 질문</p>
-                    <button type="button" onClick={() => toggleQuestion(featuredQuestion)}
-                      aria-pressed={selectedQuestion === featuredQuestion.text}
-                      className={`block min-h-36 w-full rounded-3xl border p-6 text-left text-ink [@media(max-width:_760px)]:p-5 ${selectedQuestion === featuredQuestion.text ? "border-green bg-green-light" : "border-line bg-surface hover:border-green"}`}>
-                      <span className="mb-3 block text-sm font-semibold text-green">{featuredQuestion.label}</span>
-                      <span className="block text-xl font-semibold leading-relaxed [@media(max-width:_760px)]:text-lg">{featuredQuestion.text}</span>
-                    </button>
-                    <div className="mt-4 flex flex-wrap justify-center gap-2">
-                      {ownerQuestions.map((question) => (
-                        <button key={question.domain} type="button" onClick={() => toggleQuestion(question)}
-                          aria-pressed={selectedQuestion === question.text}
-                          className={`rounded-full border px-4 py-2 text-sm text-green hover:border-green hover:bg-green-light ${selectedQuestion === question.text ? "border-green bg-green-light" : "border-line bg-white"}`}>
-                          {question.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : !viewer ? <div className="mx-auto mt-5 text-center text-sm text-muted">
-                  {topicsLoading ? "이야기 시작 질문을 불러오고 있어요…" : topicsError ? (
-                    <>
-                      <p className="mb-2">질문을 불러오지 못했어요. 직접 이야기를 시작해도 좋아요.</p>
-                      <button type="button" className="font-semibold text-green underline underline-offset-4"
-                        onClick={() => {
-                          setTopicsLoading(true);
-                          setTopicsError(false);
-                          setTopicsRetry((current) => current + 1);
-                        }}>다시 시도</button>
-                    </>
-                  ) : null}
-                </div> : <div className="mx-auto mt-5 flex max-w-200 flex-col items-center gap-2">
+                {<div className="mx-auto mt-5 flex max-w-200 flex-col items-center gap-2">
                   <div className="flex flex-wrap justify-center gap-2">
                     {questionSets[0].map((topic) => (
                       <button
@@ -841,6 +858,17 @@ export default function ChatContent({
             </p>
           ) : (
             <div className="mx-auto w-full max-w-200 space-y-8 py-4">
+                {!viewer && openingQuestion && (
+                    <article aria-label="AI 추천 질문" className="relative flex flex-col items-start gap-3 pl-16 leading-[1.8] [@media(max-width:_760px)]:pl-12">
+                        {turns.length === 0 && (
+                            <div aria-hidden="true" className="absolute left-0 top-5 size-14 rounded-full bg-green-light p-0.5 [@media(max-width:_760px)]:size-10">
+                                <EvermeMascot animated={false} />
+                            </div>
+                        )}
+                        <span className="text-xs font-medium text-muted">EVERME</span>
+                        <p className="m-0 whitespace-pre-wrap break-words">{openingQuestion}</p>
+                    </article>
+                )}
               {turns.map((turn, index) => (
                 <Fragment key={index}>
                     <article
@@ -890,7 +918,7 @@ export default function ChatContent({
                     <span className="block text-[12px] font-medium text-muted">
                       {viewer ? `${ownerName}님의 AI 대변인` : "EVERME"}
                     </span>
-                    <div data-answer className="relative max-w-full space-y-4 rounded-[20px] rounded-tl-sm bg-surface px-5 py-3 before:absolute before:-left-1.5 before:top-3 before:size-3 before:rotate-45 before:rounded-[2px] before:bg-surface">
+                    <div data-answer className="max-w-full space-y-4">
                       {viewer ? (
                         turn.pending ? (
                           <p role="status" className="text-muted">

@@ -464,6 +464,11 @@ export default function AppSidebar({ viewer, active, chat }) {
                 )}
               <div className="min-w-0 flex-1 [&_strong]:block [&_strong]:truncate [&_small]:truncate">
                 <strong>{user?.name ?? "사용자"}</strong>
+                {user?.email && (
+                    <small className="block text-xs text-green-light" title={user.email}>
+                        {user.email}
+                    </small>
+                )}
               </div>
               <span
                 className={`transition-transform duration-200 motion-reduce:transition-none ${profileOpen ? "rotate-180" : ""}`}

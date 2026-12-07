@@ -76,12 +76,14 @@ public final class QueryResponse {
     private @JsonUnwrapped Session session;
     private Object analysis;
     private List<Turn> turns;
+    // 첫 발언 전에 AI가 던진 추천 질문. 없으면 null이다.
+    private String openingQuestion;
 
     public static Detail from(Map<String, Object> row) {
       @SuppressWarnings("unchecked")
       List<Map<String, Object>> turns = (List<Map<String, Object>>) row.get("turns");
       return new Detail(Session.from(row), row.get("analysis"),
-          turns.stream().map(Turn::from).toList());
+          turns.stream().map(Turn::from).toList(), (String) row.get("openingQuestion"));
     }
   }
 

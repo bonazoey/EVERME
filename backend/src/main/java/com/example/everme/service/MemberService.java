@@ -1,5 +1,8 @@
 package com.example.everme.service;
 
+
+import java.util.Iterator;
+
 import java.io.ByteArrayInputStream;
 import java.util.Locale;
 
@@ -46,6 +49,7 @@ import lombok.extern.slf4j.Slf4j;
 public class MemberService {
 
     private final MemberDao memberDao;
+    private final EvermeSettingsService evermeSettingsService;
     private final SessionDao sessionDao;
     private final MessageDao messageDao;
     private final MemoryDao memoryDao;
@@ -60,11 +64,12 @@ public class MemberService {
     private final String sender;
     private final String baseUrl;
 
-    public MemberService(MemberDao memberDao, @Nullable SessionDao sessionDao, @Nullable MessageDao messageDao,
+    public MemberService(MemberDao memberDao, EvermeSettingsService evermeSettingsService, @Nullable SessionDao sessionDao, @Nullable MessageDao messageDao,
             @Nullable MemoryDao memoryDao, AuthSessionDao authSessionDao, TransactionTemplate tx, JavaMailSender mail,
             @Value("${spring.mail.username:}") String sender,
             @Value("${app.frontend-url:http://localhost:3000}") String baseUrl) {
         this.memberDao = memberDao;
+        this.evermeSettingsService = evermeSettingsService;
         this.sessionDao = sessionDao;
         this.messageDao = messageDao;
         this.memoryDao = memoryDao;
@@ -101,18 +106,6 @@ public class MemberService {
                 }).toList();
         return Map.of("formatVersion", 1, "exportedAt", Instant.now(), "conversations", conversations,
                 "memories", memoryDao.selectExportMemories(email));
-    }
-
-    @Transactional
-    public Map<String, Object> getSettings(String email) {
-        memberDao.ensureSettings(email);
-        return memberDao.selectSettings(email);
-    }
-
-    @Transactional
-    public void saveSettings(String email, String voice) {
-        memberDao.ensureSettings(email);
-        memberDao.saveSettings(email, voice);
     }
 
     public Member getMember(String email){
@@ -177,7 +170,7 @@ public class MemberService {
         if (format == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "PNG 또는 JPEG 이미지만 업로드할 수 있습니다.");
         try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
             if (input == null) throw new IOException("Invalid image");
-            var readers = ImageIO.getImageReaders(input);
+            Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
             if (!readers.hasNext()) throw new IOException("Invalid image");
             ImageReader reader = readers.next();
             try {
@@ -206,7 +199,7 @@ public class MemberService {
         member.setPassword(passwordEncoder.encode(member.getPassword()));
         int inserted = memberDao.insert(member);
         if (inserted != 1) throw new IllegalStateException("Failed to create member");
-        memberDao.insertDefaultSettings(member.getEmail());
+        evermeSettingsService.createDefaultSettings(member.getEmail());
         return inserted;
     }
 
@@ -314,4 +307,11 @@ public class MemberService {
         return "success";
     }
 
+    public boolean updateTwoFactor(Member member) {
+        return updateTwoFactor(member.getEmail(), Boolean.TRUE.equals(member.getTwoFactorEnabled()));
+    }
+
+    public synchronized void resetPassword(String token, Member member) {
+        resetPassword(token, member.getPassword());
+    }
 }

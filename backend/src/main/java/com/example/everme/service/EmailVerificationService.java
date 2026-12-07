@@ -1,5 +1,7 @@
 package com.example.everme.service;
 
+import com.example.everme.entity.Member;
+
 import java.security.GeneralSecurityException;
 import java.util.Locale;
 
@@ -28,6 +30,7 @@ public class EmailVerificationService {
     private final byte[] secret = new byte[32];
     private final JavaMailSender mailSender;
     private final String sender;
+    private final MemberService memberService;
 
     private static class Entry {
         byte[] codeHash;
@@ -37,9 +40,11 @@ public class EmailVerificationService {
         int attempts;
     }
 
-    public EmailVerificationService(JavaMailSender mailSender, @Value("${spring.mail.username:}") String sender) {
+    public EmailVerificationService(JavaMailSender mailSender, @Value("${spring.mail.username:}") String sender,
+            MemberService memberService) {
         this.mailSender = mailSender;
         this.sender = sender;
+        this.memberService = memberService;
         random.nextBytes(secret);
     }
 
@@ -102,13 +107,15 @@ public class EmailVerificationService {
         return token;
     }
 
-    public synchronized void signupVerified(String email, String token, Runnable signup) {
+    // 인증 확인과 가입을 같은 잠금에서 처리하고 가입 성공 후에만 인증 증표를 소모한다.
+    public synchronized void signupVerified(Member member, String token) {
+        String email = member.getEmail();
         Entry entry = email == null ? null : entries.get(email.trim());
         if (entry == null || token == null || entry.tokenHash == null || !entry.expiresAt.isAfter(Instant.now())
                 || !MessageDigest.isEqual(entry.tokenHash, hash(token))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "이메일 인증이 필요하거나 만료되었습니다.");
         }
-        signup.run();
+        memberService.signup(member);
         entries.remove(email.trim());
     }
 }

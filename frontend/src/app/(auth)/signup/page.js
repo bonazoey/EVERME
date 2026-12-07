@@ -160,7 +160,7 @@ const SignupPage = () => {
       await login(token);
       router.push("/owner/chat");
     } catch (error) {
-      if (error.response?.status === 400 && error.response?.data?.code === "INVALID_REQUEST") {
+      if (error.response?.status === 422) {
         setSignupError("회원 정보를 확인해 주세요. 이전 단계에서 입력 내용을 수정할 수 있습니다.");
         return;
       }

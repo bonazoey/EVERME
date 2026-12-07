@@ -1,5 +1,9 @@
 package com.example.everme.conf;
 
+import java.util.Enumeration;
+
+import java.net.InetAddress;
+
 import java.net.Inet4Address;
 import java.net.NetworkInterface;
 import java.net.SocketException;
@@ -50,13 +54,13 @@ public class CorsConfig implements WebMvcConfigurer {
         URI frontend = URI.create(frontendUrl);
         if ("localhost".equals(frontend.getHost()) || "127.0.0.1".equals(frontend.getHost())) {
             try {
-                var interfaces = NetworkInterface.getNetworkInterfaces();
+                Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
                 while (interfaces.hasMoreElements()) {
-                    var network = interfaces.nextElement();
+                    NetworkInterface network = interfaces.nextElement();
                     if (!network.isUp() || network.isLoopback()) continue;
-                    var addresses = network.getInetAddresses();
+                    Enumeration<InetAddress> addresses = network.getInetAddresses();
                     while (addresses.hasMoreElements()) {
-                        var address = addresses.nextElement();
+                        InetAddress address = addresses.nextElement();
                         if (address instanceof Inet4Address && address.isSiteLocalAddress()) {
                             String port = frontend.getPort() == -1 ? "" : ":" + frontend.getPort();
                             origins.add(frontend.getScheme() + "://" + address.getHostAddress() + port);

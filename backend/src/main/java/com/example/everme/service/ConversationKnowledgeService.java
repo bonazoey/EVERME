@@ -89,7 +89,7 @@ public class ConversationKnowledgeService {
     for (Map<String, Object> row : messageDao.selectAllRecentOwnerMessages(owner)) candidates.add(String.valueOf(row.get("id")));
     if (candidates.isEmpty()) return List.of();
     FilterExpressionBuilder builder = new FilterExpressionBuilder();
-    var filter = builder.and(scope(owner, owner, "owner"), builder.in("message_id", candidates));
+    FilterExpressionBuilder.Op filter = builder.and(scope(owner, owner, "owner"), builder.in("message_id", candidates));
     if (session != null) filter = builder.and(filter, builder.eq("session_id", session.toString()));
     filter = withAccessLevel(filter, maxAccessLevel);
     return context.similaritySearch(

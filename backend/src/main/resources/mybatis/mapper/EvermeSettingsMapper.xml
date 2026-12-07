@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+    "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.everme.dao.EvermeSettingsDao">
+
+    <!-- insert -->
+    <insert id="insertDefaultEvermeSettings">
+        INSERT INTO everme_settings (member_email) VALUES (#{memberEmail})
+    </insert>
+
+    <insert id="insertEvermeSettings">
+        INSERT INTO everme_settings (member_email) VALUES (#{memberEmail}) ON CONFLICT (member_email) DO NOTHING
+    </insert>
+
+    <!-- update -->
+    <update id="updateEvermeSettings">
+        UPDATE everme_settings SET
+            voice_code = #{voiceCode},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE member_email = #{memberEmail}
+    </update>
+
+    <!-- select -->
+    <select id="selectEvermeSettings" resultType="map">
+        SELECT voice_code AS "voice"
+        FROM everme_settings WHERE member_email = #{memberEmail}
+    </select>
+
+</mapper>

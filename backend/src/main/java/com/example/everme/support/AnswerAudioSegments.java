@@ -25,21 +25,7 @@ public final class AnswerAudioSegments {
     List<String> segments = new ArrayList<>();
     int start = 0;
     while (start < answer.length() && !answer.substring(start).isBlank()) {
-      int end = segments.isEmpty() ? firstEnd(answer, true) : Math.min(start + 320, answer.length());
-      if (!segments.isEmpty() && end < answer.length()) {
-        int boundary = -1;
-        for (int i = start; i < end; i++) {
-          char c = answer.charAt(i);
-          if (c == '\n' || (".!?。！？".indexOf(c) >= 0 && Character.isWhitespace(answer.charAt(i + 1))))
-            boundary = i + 1;
-        }
-        if (boundary > start) end = boundary;
-        else {
-          int space = answer.lastIndexOf(' ', end - 1);
-          if (space > start + 160) end = space + 1;
-          else if (Character.isHighSurrogate(answer.charAt(end - 1))) end--;
-        }
-      }
+      int end = start + firstEnd(answer.substring(start), true);
       segments.add(answer.substring(start, end));
       start = end;
     }

@@ -32,6 +32,7 @@ public class Member {
     private String gender;
     // 계정 활성 상태
     private Boolean isActive = true;
+    private Boolean twoFactorEnabled;
     // 가입일자
     private LocalDateTime createdAt;
 

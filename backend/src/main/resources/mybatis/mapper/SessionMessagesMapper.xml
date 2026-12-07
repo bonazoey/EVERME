@@ -19,7 +19,8 @@
   </select>
 
   <select id="selectAllSessionPairs" resultType="map"><![CDATA[
-    SELECT id,pair_no,user_text,assistant_text FROM session_messages
+    SELECT id,pair_no,user_text,assistant_text,
+           metadata->'response'->>'openingQuestion' AS opening_question FROM session_messages
     WHERE session_id=#{sessionId} AND metadata->>'deleted_at' IS NULL
       AND EXISTS (SELECT 1 FROM sessions s WHERE s.session_id=#{sessionId} AND s.is_active=true)
     ORDER BY pair_no
@@ -126,7 +127,8 @@
     UPDATE session_messages SET status=CAST(#{status} AS message_status) WHERE id=#{id}
   ]]></update>
   <select id="selectOwnerMessage" resultType="map"><![CDATA[
-    SELECT m.id, m.status::text AS status, m.user_text, m.assistant_text, m.pair_no
+    SELECT m.id, m.status::text AS status, m.user_text, m.assistant_text, m.pair_no,
+           m.metadata->'response'->>'openingQuestion' AS opening_question
     FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
     WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.owner_email=#{ownerEmail}
       AND s.conversation_type='owner' AND s.is_active=true

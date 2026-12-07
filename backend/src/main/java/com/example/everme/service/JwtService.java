@@ -59,7 +59,7 @@ public class JwtService {
         UUID deviceId = null;
         String agent = "", ip = "";
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
-            var request = attributes.getRequest();
+            HttpServletRequest request = attributes.getRequest();
             agent = request.getHeader("User-Agent") == null ? "" : request.getHeader("User-Agent");
             ip = request.getRemoteAddr() == null ? "" : request.getRemoteAddr();
             deviceId = browserDeviceId(request, attributes.getResponse());
@@ -201,5 +201,8 @@ public class JwtService {
 
     public void revokeAll(String email) {
         authSessionDao.revokeAll(email);
+    }
+    public boolean revoke(AuthSessions session) {
+        return revoke(session.getMemberEmail(), session.getId());
     }
 }

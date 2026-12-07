@@ -14,14 +14,6 @@ public interface MemberDao {
 
     public int insert(Member member);
 
-    Map<String, Object> selectSettings(@Param("email") String email);
-
-    int ensureSettings(@Param("email") String email);
-
-    int saveSettings(@Param("email") String email, @Param("voice") String voice);
-
-    int insertDefaultSettings(@Param("email") String email);
-
     public Member selectById(@Param ("email") String email);
 
     Member selectForLogin(@Param("email") String email);

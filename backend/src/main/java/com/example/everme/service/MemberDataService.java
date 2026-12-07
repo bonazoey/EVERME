@@ -73,8 +73,8 @@ public class MemberDataService {
                 List<Map<String, Object>> existing = json.readValue(stored,
                         new TypeReference<List<Map<String, Object>>>() {
                         });
-                var restored = restoreMemorySources(email, existing);
-                var updated = RequestedMemories.update(restored, messageId, memory, level);
+                List<Map<String, Object>> restored = restoreMemorySources(email, existing);
+                List<Map<String, Object>> updated = RequestedMemories.update(restored, messageId, memory, level);
                 memberDao.updateRequestedMemories(email, JsonUtils.write(json, updated));
                 if (TransactionSynchronizationManager.isSynchronizationActive()) {
                     TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -116,7 +116,7 @@ public class MemberDataService {
             List<Map<String, Object>> existing = json.readValue(snapshot,
                     new TypeReference<List<Map<String, Object>>>() {
                     });
-            var sources = restoreMemorySources(email, existing);
+            List<Map<String, Object>> sources = restoreMemorySources(email, existing);
             if (sources.isEmpty() || sources.size() > 100)
                 return;
             String basicSnapshot = memberDao.selectMemoryBasicFacts(email);
@@ -126,7 +126,7 @@ public class MemberDataService {
             });
             Result result = ai.structured("summary", AnalysisPrompts.REQUESTED_MEMORY_MERGE,
                     Map.of("sources", sources, "basicFacts", basicFacts), schemas.requestedMemoryMerge());
-            var merged = RequestedMemories.consolidate(sources, result.data());
+            List<Map<String, Object>> merged = RequestedMemories.consolidate(sources, result.data());
             String overview = JsonUtils.text(result.data().get("overview")).strip();
             Validation.text(overview, 500, "기억 개요");
             if (!(result.data().get("overviewSourceMessageIds") instanceof List<?> overviewIds))
@@ -157,12 +157,6 @@ public class MemberDataService {
     @PreDestroy
     public void closeMemoryMerges() {
         memoryMerges.shutdownNow();
-    }
-
-    // 음성 응답에 사용할 회원의 음성 코드를 조회한다.
-    public String voiceCode(String email) {
-        Map<String, Object> settings = memberDao.selectSettings(email);
-        return settings == null ? "marin" : (String) settings.getOrDefault("voice", "marin");
     }
 
     // 후속 저장이 사용할 사용자 행 잠금을 획득한다.

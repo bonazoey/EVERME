@@ -6,6 +6,7 @@ import lombok.Data;
 
 @Data
 public class ConversationStreamRequest {
+    private Long conversationId;
     @NotNull
     private UUID requestId;
     private Boolean voice = false;
