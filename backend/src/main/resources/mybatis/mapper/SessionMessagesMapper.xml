@@ -1,12 +1,87 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.dao.MessageDao">
+<mapper namespace="com.example.everme.conversation.dao.MessageDao">
   <sql id="contextColumns"><![CDATA[
     id, session_id, sequence_no, created_at, status, metadata::text, pair_no::int AS ordinal, user_text, assistant_text, access_level
   ]]></sql>
 
-  <!-- select -->
+  <!-- insert -->
+  <insert id="insertSessionMessage"><![CDATA[
+    INSERT INTO session_messages(id,session_id,content,embedding,metadata,user_text,assistant_text,
+      user_received_at,assistant_received_at,pair_no,status,access_level)
+    VALUES(#{id},
+      (CAST(#{metadata} AS jsonb)->>'session_id')::bigint,
+      #{content},
+      CAST(#{embedding} AS vector),
+      CAST(#{metadata} AS jsonb),
+      CAST(#{metadata} AS jsonb)->>'user_text',
+      CAST(#{metadata} AS jsonb)->>'assistant_text',
+      (CAST(#{metadata} AS jsonb)->>'user_received_at')::timestamptz,
+      (CAST(#{metadata} AS jsonb)->>'assistant_received_at')::timestamptz,
+      (CAST(#{metadata} AS jsonb)->>'ordinal')::bigint,
+      CAST(#{status} AS message_status),
+      COALESCE((CAST(#{metadata} AS jsonb)->>'access_level')::int, 4))
+  ]]></insert>
 
+  <!-- update -->
+  <update id="updateMessageEmbedding"><![CDATA[
+    UPDATE session_messages SET embedding=CAST(#{embedding} AS vector)
+    WHERE id=#{id} AND embedding IS NULL AND metadata->>'deleted_at' IS NULL
+  ]]></update>
+
+  <update id="updateMessagesPending"><![CDATA[
+    UPDATE session_messages SET status='pending'
+    WHERE metadata->>'session_id'=CAST(#{sessionId} AS text) AND status='analyzed'
+      AND metadata->>'deleted_at' IS NULL
+  ]]></update>
+
+  <update id="updateMessageStatus"><![CDATA[
+    UPDATE session_messages SET status=CAST(#{status} AS message_status) WHERE id=#{id}
+  ]]></update>
+
+  <update id="updateOwnerMessageReply"><![CDATA[
+    UPDATE session_messages m SET user_text=#{userText}, assistant_text=#{assistantText},
+      content='USER: ' || #{userText} || E'\nASSISTANT: ' || #{assistantText},
+      metadata=m.metadata || CAST(#{metadata} AS jsonb),
+      access_level=(CAST(#{metadata} AS jsonb)->>'access_level')::int,
+      assistant_received_at=now(), embedding=CAST(#{embedding,jdbcType=VARCHAR} AS vector)
+    FROM sessions s
+    WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.session_id=m.session_id
+      AND s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active=true
+      AND m.status='pending' AND m.metadata->>'deleted_at' IS NULL
+      AND m.user_text=#{previousUserText} AND m.assistant_text=#{previousAssistantText}
+      AND NOT EXISTS (SELECT 1 FROM context_summaries cs WHERE cs.session_id=s.session_id
+        AND m.id BETWEEN cs.start_message_id AND cs.end_message_id)
+      AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
+      AND m.pair_no > COALESCE((s.analysis->>'ownerAnalyzedThrough')::bigint,0)
+      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(
+        COALESCE(s.analysis->'processedSourceIds','[]'::jsonb)) AS source(id)
+        WHERE source.id=m.id::text)
+  ]]></update>
+
+  <!-- delete (논리 삭제 / 물리 삭제) -->
+  <update id="deleteOwnerMessage"><![CDATA[
+    UPDATE session_messages m SET metadata=jsonb_set(m.metadata,'{deleted_at}',to_jsonb(now()::text))
+    FROM sessions s
+    WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.session_id=m.session_id
+      AND s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active=true
+      AND m.status='pending' AND m.metadata->>'deleted_at' IS NULL
+      AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
+      AND m.pair_no > COALESCE((s.analysis->>'ownerAnalyzedThrough')::bigint,0)
+      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(
+        COALESCE(s.analysis->'processedSourceIds','[]'::jsonb)) AS source(id)
+        WHERE source.id=m.id::text)
+  ]]></update>
+
+  <update id="deleteViewerMessage"><![CDATA[
+    UPDATE session_messages m SET metadata=jsonb_set(COALESCE(m.metadata,'{}'::jsonb),'{deleted_at}',to_jsonb(now()::text))
+    FROM sessions s
+    WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.session_id=m.session_id
+      AND s.owner_email=#{ownerEmail} AND s.viewer_email=#{viewerEmail}
+      AND s.conversation_type='viewer' AND s.is_active=true AND m.metadata->>'deleted_at' IS NULL
+  ]]></update>
+
+  <!-- select -->
   <select id="selectUserMessageCount" resultType="long">
     SELECT count(*)
     FROM session_messages m
@@ -18,6 +93,16 @@
       AND m.metadata->>'deleted_at' IS NULL
   </select>
 
+  <select id="selectOwnerMessage" resultType="map"><![CDATA[
+    SELECT m.id, m.status::text AS status, m.user_text, m.assistant_text, m.pair_no
+    FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
+    WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.owner_email=#{ownerEmail}
+      AND s.conversation_type='owner' AND s.is_active=true
+      AND m.metadata->>'deleted_at' IS NULL
+      AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
+  ]]></select>
+
+  <!-- selectAll -->
   <select id="selectAllSessionPairs" resultType="map"><![CDATA[
     SELECT id,pair_no,user_text,assistant_text FROM session_messages
     WHERE session_id=#{sessionId} AND metadata->>'deleted_at' IS NULL
@@ -38,6 +123,7 @@
     WHERE s.owner_email=#{ownerEmail} AND s.viewer_email=#{viewerEmail} AND s.session_id=#{sessionId}
       AND s.conversation_type='viewer'
       AND s.is_active=true
+      AND m.metadata->>'deleted_at' IS NULL
     ORDER BY m.sequence_no
   ]]></select>
 
@@ -45,7 +131,8 @@
     SELECT m.id,m.user_text,m.assistant_text FROM session_messages m
     JOIN sessions s ON s.session_id=m.session_id
     WHERE s.session_id=#{sessionId} AND s.owner_email=#{ownerEmail} AND s.viewer_email=#{viewerEmail}
-      AND s.conversation_type='viewer' AND s.is_active=true AND m.embedding IS NULL ORDER BY m.pair_no LIMIT 32
+      AND s.conversation_type='viewer' AND s.is_active=true AND m.embedding IS NULL
+      AND m.metadata->>'deleted_at' IS NULL ORDER BY m.pair_no LIMIT 32
   ]]></select>
 
   <select id="selectAllSessionMessages" resultType="map">
@@ -67,104 +154,6 @@
     ORDER BY sequence_no
   ]]></select>
 
-
-  <!-- 검색 원문과 인접한 실제 대화쌍을 사용자·AI 역할과 시각을 유지해 읽는다. -->
-  <select id="selectAllOwnerSearchContexts" resultType="map">
-    WITH valid AS (
-      SELECT m.* FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
-      WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active=true
-        AND m.metadata->>'deleted_at' IS NULL
-        AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
-        <if test="excludedSessionId != null">AND m.session_id != #{excludedSessionId}</if>
-    )
-    SELECT a.id AS anchor_id, n.id, n.session_id, n.user_text, n.assistant_text,
-           n.user_received_at, n.assistant_received_at
-    FROM valid a
-    CROSS JOIN LATERAL (
-      (SELECT m.* FROM valid m WHERE m.session_id=a.session_id AND m.pair_no &lt; a.pair_no
-       ORDER BY m.pair_no DESC LIMIT 1)
-      UNION ALL
-      SELECT a.*
-      UNION ALL
-      (SELECT m.* FROM valid m WHERE m.session_id=a.session_id AND m.pair_no &gt; a.pair_no
-       ORDER BY m.pair_no LIMIT 1)
-    ) n
-    WHERE a.id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
-    ORDER BY a.id, n.pair_no
-  </select>
-
-  <update id="updateMessageEmbedding"><![CDATA[
-    UPDATE session_messages SET embedding=CAST(#{embedding} AS vector)
-    WHERE id=#{id} AND embedding IS NULL AND metadata->>'deleted_at' IS NULL
-  ]]></update>
-
-  <insert id="insertSessionMessage"><![CDATA[
-    INSERT INTO session_messages(id,session_id,content,embedding,metadata,user_text,assistant_text,
-      user_received_at,assistant_received_at,pair_no,status,access_level)
-    VALUES(#{id},
-      (CAST(#{metadata} AS jsonb)->>'session_id')::bigint,
-      #{content},
-      CAST(#{embedding} AS vector),
-      CAST(#{metadata} AS jsonb),
-      CAST(#{metadata} AS jsonb)->>'user_text',
-      CAST(#{metadata} AS jsonb)->>'assistant_text',
-      (CAST(#{metadata} AS jsonb)->>'user_received_at')::timestamptz,
-      (CAST(#{metadata} AS jsonb)->>'assistant_received_at')::timestamptz,
-      (CAST(#{metadata} AS jsonb)->>'ordinal')::bigint,
-      CAST(#{status} AS message_status),
-      COALESCE((CAST(#{metadata} AS jsonb)->>'access_level')::int, 4))
-  ]]></insert>
-
-
-  <update id="updateMessagesPending"><![CDATA[
-    UPDATE session_messages SET status='pending'
-    WHERE metadata->>'session_id'=CAST(#{sessionId} AS text) AND status='analyzed'
-      AND metadata->>'deleted_at' IS NULL
-  ]]></update>
-
-  <update id="updateMessageStatus"><![CDATA[
-    UPDATE session_messages SET status=CAST(#{status} AS message_status) WHERE id=#{id}
-  ]]></update>
-  <select id="selectOwnerMessage" resultType="map"><![CDATA[
-    SELECT m.id, m.status::text AS status, m.user_text, m.assistant_text, m.pair_no
-    FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
-    WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.owner_email=#{ownerEmail}
-      AND s.conversation_type='owner' AND s.is_active=true
-      AND m.metadata->>'deleted_at' IS NULL
-      AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
-  ]]></select>
-  <update id="updateOwnerMessageReply"><![CDATA[
-    UPDATE session_messages m SET user_text=#{userText}, assistant_text=#{assistantText},
-      content='USER: ' || #{userText} || E'\nASSISTANT: ' || #{assistantText},
-      metadata=m.metadata || CAST(#{metadata} AS jsonb),
-      access_level=(CAST(#{metadata} AS jsonb)->>'access_level')::int,
-      assistant_received_at=now(), embedding=CAST(#{embedding,jdbcType=VARCHAR} AS vector)
-    FROM sessions s
-    WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.session_id=m.session_id
-      AND s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active=true
-      AND m.status='pending' AND m.metadata->>'deleted_at' IS NULL
-      AND m.user_text=#{previousUserText} AND m.assistant_text=#{previousAssistantText}
-      AND NOT EXISTS (SELECT 1 FROM context_summaries cs WHERE cs.session_id=s.session_id
-        AND m.id BETWEEN cs.start_message_id AND cs.end_message_id)
-      AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
-      AND m.pair_no > COALESCE((s.analysis->>'ownerAnalyzedThrough')::bigint,0)
-      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(
-        COALESCE(s.analysis->'processedSourceIds','[]'::jsonb)) AS source(id)
-        WHERE source.id=m.id::text)
-  ]]></update>
-  <update id="deactivateOwnerMessage"><![CDATA[
-    UPDATE session_messages m SET metadata=jsonb_set(m.metadata,'{deleted_at}',to_jsonb(now()::text))
-    FROM sessions s
-    WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.session_id=m.session_id
-      AND s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active=true
-      AND m.status='pending' AND m.metadata->>'deleted_at' IS NULL
-      AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
-      AND m.pair_no > COALESCE((s.analysis->>'ownerAnalyzedThrough')::bigint,0)
-      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(
-        COALESCE(s.analysis->'processedSourceIds','[]'::jsonb)) AS source(id)
-        WHERE source.id=m.id::text)
-  ]]></update>
-  <!-- selectAll -->
   <select id="selectAllAssessmentSources" resultType="map">
     SELECT m.id, m.user_text FROM session_messages m
     JOIN sessions s ON s.session_id = m.session_id

@@ -29,7 +29,7 @@ node --test tests/ownerVoiceSession.test.mjs
 npm run lint
 npm run build
 cd ../backend
-.\gradlew.bat test --tests com.example.everme.controller.OwnerRealtimeApiTests --tests com.example.everme.service.OwnerRealtimeServiceTests --tests com.example.everme.controller.OwnerConversationApiTests --tests com.example.everme.service.OwnerAudioServiceTests
+.\gradlew.bat test --tests com.example.everme.controller.OwnerRealtimeApiTests --tests com.example.everme.service.OwnerRealtimeServiceTests --tests com.example.everme.controller.OwnerConversationApiTests --tests com.example.everme.conversation.service.OwnerAudioServiceTests
 ```
 
 모의 WebRTC 테스트는 자동 전송·재생, 중복 전사, 끼어들기, 권한 대기 중 취소, SDP 연결 중 취소, 음소거, 종료 후 지연 답변을 확인한다. 백엔드 테스트는 로컬 가짜 HTTP 서버로 SDP 중계 정책·API 키 비노출·통화 소유권과 JWT 인증을 검증한다. 실제 OpenAI API 호출은 수행하지 않는다.

@@ -53,13 +53,13 @@ public final class AiTransport {
     this.key = key;
     this.base = base;
     client =
-        builder()
+        createRestClientBuilder()
             .baseUrl(base.replaceAll("/+$", ""))
             .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + key)
             .build();
   }
 
-  public RestClient.Builder builder() {
+  public RestClient.Builder createRestClientBuilder() {
     HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
     JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
     factory.setReadTimeout(Duration.ofMinutes(5));
@@ -80,7 +80,7 @@ public final class AiTransport {
   // 모델 요청을 처리하는 메소드
   // 요청 본문 Map은 RestClient의 Jackson 변환기가 직렬화하고, 응답 JSON 객체는 Map으로 받는다.
   @SuppressWarnings("unchecked")
-  public Map<String, Object> request(String route, Map<String, Object> body) {
+  public Map<String, Object> executeRequest(String route, Map<String, Object> body) {
     return body == null
         ? client.get().uri(route).retrieve().body(Map.class)
         : client
@@ -92,7 +92,7 @@ public final class AiTransport {
             .body(Map.class);
   }
 
-  public void begin() {
+  public void beginRequestTracking() {
     retries.set(0);
   }
 
@@ -189,7 +189,7 @@ public final class AiTransport {
     return retries.get();
   }
 
-  public void end() {
+  public void endRequestTracking() {
     retries.remove();
   }
 

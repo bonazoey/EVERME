@@ -53,7 +53,7 @@ public final class ResponsesChatModel implements ChatModel {
                                 "schema", options.getSchema())));
         body.put("tools", options.getTools());
         body.put("parallel_tool_calls", false);
-        Map<String, Object> raw = transport.request("/responses", body);
+        Map<String, Object> raw = transport.executeRequest("/responses", body);
         if (raw == null || !"completed".equals(JsonUtils.text(raw.get("status")))) {
             throw ApiException.invalid("모델 응답이 완료되지 않았습니다.");
         }

@@ -76,8 +76,8 @@ export const getTwoFactor = () => api.get("/api/member/two-factor");
 export const updateTwoFactor = (enabled) => api.patch("/api/member/two-factor", { enabled });
 
 export const getGoogleConnection = () => api.get("/api/member/oauth/google/connection");
-export const startGoogleConnection = () => api.post("/api/member/oauth/google/connection/start", {}, { withCredentials: true });
-export const disconnectGoogle = (password) => api.post("/api/member/oauth/google/connection/delete", { password });
+export const startGoogleConnection = () => api.post("/api/member/oauth/google/connection", {}, { withCredentials: true });
+export const disconnectGoogle = (password) => api.delete("/api/member/oauth/google/connection", { data: { password } });
 
 export const getConversationSettings = () => api.get("/api/member/settings");
 export const getMyDataExport = () => api.get("/api/member/export", { responseType: "blob", timeout: 120000 });

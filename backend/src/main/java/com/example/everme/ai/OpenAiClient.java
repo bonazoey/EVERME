@@ -98,7 +98,7 @@ public class OpenAiClient implements Ai {
     }
   }
 
-  public static Map<String, Object> output(ObjectMapper json, Map<String, Object> response) {
+  public static Map<String, Object> parseStructuredOutput(ObjectMapper json, Map<String, Object> response) {
     if (!"completed".equals(JsonUtils.text(response.get("status")))) {
       throw ApiException.invalid("모델이 결과 생성을 완료하지 못했습니다.");
     }
@@ -136,7 +136,7 @@ public class OpenAiClient implements Ai {
     String selectedModel = JsonUtils.text(configuration.get(stage));
     String selectedEffort = JsonUtils.text(JsonUtils.path(configuration, "reasoningEfforts", stage));
     if (selectedModel.isBlank()) throw ApiException.invalid("고정 모델 설정이 없습니다.");
-    transport.begin();
+    transport.beginRequestTracking();
     long start = System.nanoTime();
     try (Log.LlmTiming timing = formatter.llmTiming(stage, selectedModel, "structured")) {
       Map<String, Object> dynamic = JsonUtils.copy(input);
@@ -208,14 +208,14 @@ public class OpenAiClient implements Ai {
     } catch (Exception failure) {
       throw providerFailure(failure);
     } finally {
-      transport.end();
+      transport.endRequestTracking();
     }
   }
 
   @Override
   public Result streamStructured(String stage, String instructions, Map<String, Object> input,
       Map<String, Object> schema, Consumer<String> onChunk) {
-    transport.begin();
+    transport.beginRequestTracking();
     long start = System.nanoTime();
     try (Log.LlmTiming timing = formatter.llmTiming(stage, models.get(stage), "stream")) {
       String variable = JsonUtils.write(json, input);
@@ -276,7 +276,7 @@ public class OpenAiClient implements Ai {
     } catch (Exception failure) {
       throw providerFailure(failure);
     } finally {
-      transport.end();
+      transport.endRequestTracking();
     }
   }
 
@@ -287,7 +287,7 @@ public class OpenAiClient implements Ai {
       List<Object> input,
       Map<String, Object> schema,
       List<Map<String, Object>> tools) {
-    transport.begin();
+    transport.beginRequestTracking();
     try (Log.LlmTiming timing = formatter.llmTiming("answer", models.get("answer"), "tools")) {
       ResponsesOptions options =
           new ResponsesOptions(
@@ -316,7 +316,7 @@ public class OpenAiClient implements Ai {
     } catch (Exception failure) {
       throw providerFailure(failure);
     } finally {
-      transport.end();
+      transport.endRequestTracking();
     }
   }
 
@@ -324,7 +324,7 @@ public class OpenAiClient implements Ai {
   public Map<String, Object> streamRespond(String instructions, List<Object> input,
       Map<String, Object> schema, List<Map<String, Object>> tools, Consumer<String> onChunk,
       java.util.function.BooleanSupplier cancelled) {
-    transport.begin();
+    transport.beginRequestTracking();
     try (Log.LlmTiming timing = formatter.llmTiming("answer", models.get("answer"), "tools_stream")) {
       Map<String, Object> body = JsonUtils.object();
       body.put("model", models.get("answer"));
@@ -354,7 +354,7 @@ public class OpenAiClient implements Ai {
       throw failure;
     } catch (Exception failure) {
       throw providerFailure(failure);
-    } finally { transport.end(); }
+    } finally { transport.endRequestTracking(); }
   }
 
   // 텍스트 임베딩을 생성하는 메소드
@@ -363,7 +363,7 @@ public class OpenAiClient implements Ai {
     if (texts.isEmpty()) {
       return List.of();
     }
-    transport.begin();
+    transport.beginRequestTracking();
     try (Log.LlmTiming timing = formatter.llmTiming("embedding", embedding, "embedding")) {
       List<float[]> vectors = embeddingModel.embed(texts);
       timing.mark("complete");
@@ -388,7 +388,7 @@ public class OpenAiClient implements Ai {
     } catch (Exception failure) {
       throw providerFailure(failure);
     } finally {
-      transport.end();
+      transport.endRequestTracking();
     }
   }
 

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.dao.AnalysisJobDao">
+<mapper namespace="com.example.everme.clone.dao.AnalysisJobDao">
     <!-- insert -->
     <select id="insertJob" resultType="long" affectData="true">
         INSERT INTO analysis_jobs(owner_email,analysis_total,assessment_total,remainder)
@@ -50,11 +50,11 @@
         AND NOT EXISTS(SELECT 1 FROM analysis_job_items WHERE job_id=#{jobId} AND status IN ('pending','failed'))
     </update>
     <!-- select -->
-    <select id="selectReady" resultType="boolean">SELECT to_regclass('analysis_jobs') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='analysis_job_items' AND column_name='kind')</select>
+    <select id="selectJobSchemaReady" resultType="boolean">SELECT to_regclass('analysis_jobs') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='analysis_job_items' AND column_name='kind')</select>
     <select id="selectOwnerForUpdate" resultType="string">SELECT email FROM member WHERE email=#{ownerEmail} AND is_active FOR UPDATE</select>
     <select id="selectJobForUpdate" resultType="map">SELECT *, analysis_until&gt;now() AS analysis_live, assessment_until&gt;now() AS assessment_live FROM analysis_jobs WHERE id=#{jobId} FOR UPDATE</select>
-    <select id="selectActive" resultType="map">SELECT * FROM analysis_jobs WHERE owner_email=#{ownerEmail} AND status&lt;&gt;'completed' ORDER BY id LIMIT 1</select>
-    <select id="selectLatest" resultType="map">SELECT * FROM analysis_jobs WHERE owner_email=#{ownerEmail} ORDER BY id DESC LIMIT 1</select>
+    <select id="selectActiveJob" resultType="map">SELECT * FROM analysis_jobs WHERE owner_email=#{ownerEmail} AND status&lt;&gt;'completed' ORDER BY id LIMIT 1</select>
+    <select id="selectLatestJob" resultType="map">SELECT * FROM analysis_jobs WHERE owner_email=#{ownerEmail} ORDER BY id DESC LIMIT 1</select>
     <select id="selectJob" resultType="map">SELECT * FROM analysis_jobs WHERE id=#{jobId} AND owner_email=#{ownerEmail}</select>
     <select id="selectCounts" resultType="map">
         SELECT

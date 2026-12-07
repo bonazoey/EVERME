@@ -8,8 +8,10 @@
 
 - Spring MVC의 기본 흐름은 Controller → Service → Dao로 구성한다.
 - Controller는 HTTP 요청·응답과 입력 검증 및 DTO↔Entity 필드 변환, Service는 업무 처리·트랜잭션, Dao는 DB 접근을 담당한다.
-- 일반 백엔드는 `com.example.everme` 하위의 `controller`, `service`, `dao`, `dto` 패키지에 배치한다.
-- `service`에는 업무 처리·트랜잭션을 담당하는 `XxxService`를 둔다. 카탈로그·검증·원문 저장·답변 근거 객체는 `support`, Spring 설정은 `conf`, AI 통신·도구·출력 스키마는 `ai`, 공통 처리는 `common`, 고정 프롬프트는 `prompt`에 둔다.
+- 일반 백엔드는 `com.example.everme` 하위의 `member`, `conversation`, `clone`, `access` 도메인으로 먼저 나누고 각 도메인 안에 필요한 `controller`, `service`, `dao`, `dto`, `entity`, `support`, `prompt` 계층을 둔다. 파일이 없는 계층은 미리 만들지 않는다.
+- `member`는 회원·인증·계정 설정, `conversation`은 소유자·대변인 대화·음성·문맥·RAG, `clone`은 분석·프로필·평가·작업·대시보드, `access`는 초대·개인/그룹 권한·접근 이력을 담당한다. `owner`, `viewer`, `auth`, `knowledge`로 도메인이나 파일을 추가 세분화하지 않는다.
+- 도메인의 `service`에는 업무 처리·트랜잭션을 담당하는 `XxxService`를 둔다. 카탈로그·검증·원문 저장·답변 근거 객체는 해당 도메인의 `support`, 고정 프롬프트는 해당 도메인의 `prompt`에 둔다. Spring 설정은 최상위 `conf`, AI 통신·출력 스키마는 `ai`, 기술 공통 처리와 여러 도메인이 공유하는 응답·업로드 DTO는 `common`, 공통 예외는 `exception`에 둔다.
+- 공유 세션·메시지·문맥 DAO와 Entity는 `conversation`, 회원·인증 자료는 `member`, 분석·평가 자료는 `clone`에 한 번만 정의한다. 패키지 배치를 위해 같은 DAO·Entity·서비스를 복제하거나 단순 위임 클래스를 추가하지 않는다. `ApiMemberContext`는 `member.support`, `CloneTools`는 `conversation.support`에 둔다.
 - `legacy/`는 과거 실험 코드의 보관 경로이며 일반 빌드 대상이 아니다. 일반 서비스에 실험 실행용 프로필이나 의존성을 추가하지 않는다.
 - 패키지 이동으로 서비스 필드를 공개하지 않는다. 다른 패키지에서 필요한 업무 처리는 서비스의 명시적인 메소드로 호출한다.
 - 클래스명은 `XxxController`, `XxxService`, `XxxDao`를 사용한다. MyBatis 매퍼 인터페이스도 `XxxDao`로 명명한다.
@@ -20,7 +22,7 @@
 
 아래 규칙은 특정 기능이나 클래스에 한정하지 않고 `backend/` 하위의 MyBatis DAO에 적용한다.
 
-- DAO는 `dao` 패키지의 `XxxDao` 인터페이스로 정의하고 `@Mapper`를 사용한다. 별도의 `XxxMapper` 인터페이스와 이를 단순 위임하는 DAO 구현체를 중복으로 만들지 않는다.
+- DAO는 각 도메인의 `dao` 패키지에 `XxxDao` 인터페이스로 정의하고 `@Mapper`를 사용한다. 별도의 `XxxMapper` 인터페이스와 이를 단순 위임하는 DAO 구현체를 중복으로 만들지 않는다.
 - DAO에는 SQL에 연결되는 DB 조회·등록·수정·삭제 메소드 선언만 둔다. 업무 판단, 존재 확인 후 예외 처리, 여러 조회 결과 조립, JSON·벡터 변환, 식별자 검증 등의 로직은 Service 또는 해당 책임의 공통 클래스로 분리한다. DAO에 이를 구현한 `default`·`static` 메소드나 내부 Mapper 접근자를 두지 않는다.
 - XML 파일명은 엔티티명 기준의 `XxxMapper.xml`로 정의하고 `resources/mybatis/mapper/`에 둔다. namespace는 DAO 인터페이스의 전체 패키지명으로 맞추고 statement ID는 DAO 메소드명과 일치시킨다. 하나의 DAO를 여러 XML에서 사용할 수 있으나 statement와 SQL 조각 ID는 namespace 내에서 중복되지 않게 한다. XML은 `mybatis_config.xml`에서 명시적으로 등록하고 다른 설정으로 중복 로딩하지 않는다.
 - 메소드명은 camelCase로 작성하고 등록은 `insertXxx`, 수정은 `updateXxx`, 삭제는 `deleteXxx`, 단건·단일 값 조회는 `selectXxx`, 목록 조회는 `selectAllXxx`로 통일한다. `insert-` 같은 하이픈은 사용하지 않는다.
@@ -129,7 +131,7 @@ public MemberController(MemberService memberService) {
 
 ## LLM 프롬프트와 카탈로그
 
-- 고정 프롬프트는 `prompt/`의 `AnalysisPrompts`, `OwnerPrompts`, `ViewerPrompts`, `AssessmentPrompts`에서 기능별로 관리한다. 서비스 안에 고정 지침 문자열을 분산하지 않는다.
+- 고정 프롬프트는 `clone/prompt/`의 `AnalysisPrompts`, `AssessmentPrompts`와 `conversation/prompt/`의 `OwnerPrompts`, `ViewerPrompts`, `KnowledgePrompts`에서 기능별로 관리한다. 서비스 안에 고정 지침 문자열을 분산하지 않는다.
 - 각 프롬프트 상수 위에는 사용 단계와 목적을 설명하는 한국어 Javadoc을 작성한다.
 - 프롬프트는 Java 텍스트 블록(`"""`)으로 표현한다. 줄마다 문자열을 `+`로 연결하지 않는다.
 - 공통 지침 삽입은 텍스트 블록과 `.formatted(...)`를 사용한다. 줄바꿈은 문장의 의미를 기준으로 나눈다.

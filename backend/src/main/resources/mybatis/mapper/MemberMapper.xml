@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
     "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.dao.MemberDao">
+<mapper namespace="com.example.everme.member.dao.MemberDao">
 
-    <insert id="insert" parameterType="com.example.everme.entity.Member">
+    <insert id="insertMember" parameterType="com.example.everme.member.entity.Member">
         INSERT INTO member (name, email, password, birth_date, nationality, phone, gender, is_active, created_at, information)
         VALUES (#{name}, #{email}, #{password}, #{birthDate}, #{nationality}, #{phone},
                 #{gender}, #{isActive}, COALESCE(CAST(#{createdAt} AS timestamp), CURRENT_TIMESTAMP),
@@ -31,7 +31,7 @@
     <insert id="ensureSettings">
         INSERT INTO everme_settings (member_email) VALUES (#{email}) ON CONFLICT (member_email) DO NOTHING
     </insert>
-    <update id="saveSettings">
+    <update id="updateSettings">
         UPDATE everme_settings SET
             voice_code = #{voice},
             updated_at = CURRENT_TIMESTAMP
@@ -115,13 +115,13 @@
         UPDATE member SET two_factor_enabled = #{enabled}
         WHERE email = #{email} AND is_active = true
     </update>
-    <update id="deactivate">
+    <update id="deleteMember">
         UPDATE member SET is_active = false WHERE email = #{email} AND is_active = true
     </update>
-    <update id="reactivate">
+    <update id="updateMemberActive">
         UPDATE member SET is_active = true WHERE email = #{email} AND is_active = false
     </update>
-    <select id="selectById" resultType="com.example.everme.entity.Member">
+    <select id="selectActiveMemberByEmail" resultType="com.example.everme.member.entity.Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at
         FROM member
         WHERE email = #{email}
@@ -138,19 +138,14 @@
     <select id="isTwoFactorEnabled" resultType="boolean">
         SELECT two_factor_enabled FROM member WHERE email = #{email} AND is_active = true
     </select>
-    <select id="selectForLogin" resultType="com.example.everme.entity.Member">
+    <select id="selectForLogin" resultType="com.example.everme.member.entity.Member">
         SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at
         FROM member WHERE email = #{email}
     </select>
 
    
 
-    <select id="selectMemberByEmail" resultType="com.example.everme.entity.Member">
-        SELECT name, email, password, birth_date, nationality, phone, gender, is_active, created_at
-        FROM member
-        WHERE email = #{email}
-        and is_active  = true
-    </select>
+
 
   <select id="selectMember" resultType="map"><![CDATA[
     SELECT email,name,information::text,profile_version FROM member WHERE email=#{email} AND is_active=true

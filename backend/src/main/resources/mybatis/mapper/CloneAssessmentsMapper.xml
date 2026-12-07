@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.dao.ProfileDao">
-  <resultMap id="CloneAssessmentsResult" type="com.example.everme.entity.CloneAssessments">
+<mapper namespace="com.example.everme.clone.dao.ProfileDao">
+  <resultMap id="CloneAssessmentsResult" type="com.example.everme.clone.entity.CloneAssessments">
     <id column="id" property="id" />
     <result column="assessment_item_id" property="assessmentItemId" />
     <result column="member_email" property="memberEmail" />
@@ -18,7 +18,7 @@
     <result column="completed_at" property="completedAt" />
   </resultMap>
 
-  <resultMap id="CloneAssessmentDomainsResult" type="com.example.everme.entity.CloneAssessmentDomains">
+  <resultMap id="CloneAssessmentDomainsResult" type="com.example.everme.clone.entity.CloneAssessmentDomains">
     <id column="id" property="id" />
     <result column="assessment_id" property="assessmentId" />
     <result column="domain" property="domain" />

@@ -1,25 +1,32 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.dao.ContextDao">
-  <delete id="deletePrematureSummaries"><![CDATA[
-    DELETE FROM context_summaries WHERE session_id=#{sessionId}
-      AND segment_no > #{completedBlocks}
-  ]]></delete>
-
-  <select id="selectAllContextSummaries" resultType="com.example.everme.entity.ContextSummaries"><![CDATA[
-    SELECT id,session_id,segment_no,start_message_id,end_message_id,content,created_at
-    FROM context_summaries WHERE session_id=#{sessionId} ORDER BY segment_no
-  ]]></select>
-
+<mapper namespace="com.example.everme.conversation.dao.ContextDao">
+  <!-- insert -->
   <insert id="insertContextSummary"><![CDATA[
     INSERT INTO context_summaries(session_id,segment_no,start_message_id,end_message_id,content)
     VALUES(#{sessionId},#{segmentNo},#{startMessageId},#{endMessageId},#{content})
     ON CONFLICT(session_id,segment_no) DO NOTHING
   ]]></insert>
 
+  <!-- delete (논리 삭제 / 물리 삭제) -->
+  <delete id="deletePrematureSummaries"><![CDATA[
+    DELETE FROM context_summaries WHERE session_id=#{sessionId}
+      AND segment_no > #{completedBlocks}
+  ]]></delete>
+
   <delete id="deleteOldContextSummaries"><![CDATA[
     DELETE FROM context_summaries WHERE session_id=#{sessionId} AND segment_no NOT IN (
       SELECT segment_no FROM context_summaries WHERE session_id=#{sessionId}
       ORDER BY segment_no DESC LIMIT 5)
   ]]></delete>
+
+  <delete id="deleteSessionSummaries">
+    DELETE FROM context_summaries WHERE session_id=#{sessionId}
+  </delete>
+
+  <!-- selectAll -->
+  <select id="selectAllContextSummaries" resultType="com.example.everme.conversation.entity.ContextSummaries"><![CDATA[
+    SELECT id,session_id,segment_no,start_message_id,end_message_id,content,created_at
+    FROM context_summaries WHERE session_id=#{sessionId} ORDER BY segment_no
+  ]]></select>
 </mapper>

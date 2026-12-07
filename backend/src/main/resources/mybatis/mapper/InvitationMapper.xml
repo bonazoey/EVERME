@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.dao.InvitationDao">
+<mapper namespace="com.example.everme.access.dao.InvitationDao">
   <!-- 화면에서 바로 쓰도록 시각은 UTC ISO-8601 문자열, 상태는 텍스트로 반환한다. -->
   <sql id="invitationColumns"><![CDATA[
     i.id, i.owner_email, m.name AS owner_name, i.invitee_email, i.group_id, i.max_access_level,
@@ -17,7 +17,7 @@
     RETURNING id
   ]]></select>
 
-  <insert id="upsertActiveGrant"><![CDATA[
+  <insert id="insertActiveGrant"><![CDATA[
     INSERT INTO access_grants(owner_email,viewer_email,group_id,max_access_level,status,granted_at)
     VALUES(#{ownerEmail},#{viewerEmail},#{groupId},#{maxAccessLevel},'active',now())
     ON CONFLICT (owner_email,viewer_email) DO UPDATE
@@ -25,13 +25,13 @@
         granted_at=now(), revoked_at=NULL, updated_at=now()
   ]]></insert>
 
-  <update id="expireOverdueForPair"><![CDATA[
+  <update id="updateExpiredInvitationsForPair"><![CDATA[
     UPDATE invitations SET status='expired', updated_at=now()
     WHERE owner_email=#{ownerEmail} AND invitee_email=#{inviteeEmail}
       AND status='pending' AND expires_at<=now()
   ]]></update>
 
-  <update id="expireOverdueForInvitee"><![CDATA[
+  <update id="updateExpiredInvitationsForInvitee"><![CDATA[
     UPDATE invitations SET status='expired', updated_at=now()
     WHERE invitee_email=#{inviteeEmail} AND status='pending' AND expires_at<=now()
   ]]></update>
@@ -99,7 +99,7 @@
     FROM invitations WHERE id=#{invitationId} FOR UPDATE
   ]]></select>
 
-  <select id="selectInvitationsForInvitee" resultType="map">
+  <select id="selectAllInvitationsForInvitee" resultType="map">
     SELECT <include refid="invitationColumns"/>
     FROM invitations i JOIN member m ON m.email=i.owner_email
     WHERE i.invitee_email=#{inviteeEmail}

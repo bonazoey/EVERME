@@ -7,7 +7,9 @@
         <setting name="jdbcTypeForNull" value="NULL" />
     </settings>
     <typeAliases>
-        <package name="com.example.everme.entity" />
+        <package name="com.example.everme.member.entity" />
+        <package name="com.example.everme.conversation.entity" />
+        <package name="com.example.everme.clone.entity" />
     </typeAliases>
     <mappers>
         <mapper resource="mybatis/mapper/AnalysisJobsMapper.xml" />

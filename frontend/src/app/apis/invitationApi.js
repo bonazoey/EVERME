@@ -42,7 +42,7 @@ export function getMembers() {
 export function changeMemberAccess(member, maxAccessLevel) {
   return api
     .patch(
-      `/api/access/members/${member.id}/access`,
+      `/api/access/members/${member.id}/level`,
       { maxAccessLevel },
       { params: { kind: member.kind } },
     )
@@ -61,14 +61,14 @@ export function deleteMember(member) {
 //            members: [{ id, kind, groupId | groupTempId, maxAccessLevel }] }
 export function saveAccessChanges(changes) {
   return api
-    .post("/api/access/members/changes", changes)
+    .post("/api/access/changes", changes)
     .then(requireBody((data) => data.createdGroupIds != null));
 }
 
 // 그룹 접근 범위를 바꾼다. 범위를 넘는 그룹원만 서버가 그룹 범위로 낮추고, 낮춘 인원(loweredCount)을 돌려준다.
 export function changeGroupAccess(groupId, maxAccessLevel) {
   return api
-    .patch(`/api/access/groups/${groupId}/access`, { maxAccessLevel })
+    .patch(`/api/access/groups/${groupId}/level`, { maxAccessLevel })
     .then(requireBody((data) => data.id != null));
 }
 
