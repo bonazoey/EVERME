@@ -1,18 +1,18 @@
 # 백엔드 엔드포인트 정의
 
-화면 도넛은 서버 작업 수(분석 구간 + 평가)에 시각적 진행 1칸을 더해 계산한다. 분석 제출 후 첫 `progress`부터 20초 동안 시각적 1칸을 채우며, 서버 작업이 완료될 때마다 1칸을 추가한다. 최종 `complete`를 받으면 100%로 표시한다. 시각적 진행은 LLM 내부 진행률을 의미하지 않는다.
+현재 분석 작업은 `POST /api/analysis/refresh`로 등록하고 `GET /api/analysis/jobs/{jobId}/events`로 구독한다. 작업은 연결 종료와 무관하게 유지된다. `POST /api/analysis/refresh/stream`은 기존 클라이언트용 호환 경로로 유지하지만 신규 호출에서는 사용하지 않는다. 실제 실행·평가 정책은 [분석 작업 문서](ANALYSIS_JOBS.md)를 참고한다.
 
-대시보드 수동 분석은 `POST /api/analysis/refresh/stream`으로 진행 상황을 수신한다(JWT 인증, `text/event-stream`). 시작 시점의 미분석 대화를 세션별 최대 20쌍 구간으로 나눠 최대 4개씩 병렬 분석하고, 결과를 원문 순서대로 병합·저장한 뒤 최종 평가를 한 번 수행한다(최신 평가가 있으면 LLM 평가 호출 생략). `progress`의 `total`은 분석 구간 수 + 평가 1회이며 `completed`는 응답·검증을 마친 분석 수와 마지막 평가 완료를 센다. 실패한 구간도 처리 완료 수에 포함하며 해당 세션의 뒤 구간은 저장하지 않고 다음 요청에서 재시도한다. 단계는 `analysis`, `assessment`, `complete`이고 `done`은 기존 `/refresh`와 같은 결과를 반환한다. `error`는 오류 안내를 전달한다. 연결이 끊기면 남은 작업을 중단하며 이미 저장한 분석은 유지한다.
+2026-12-07 명명 정리에서 조회·검색·생성·저장·검증 메소드명을 구분하고 DAO 이름과 XML statement ID를 함께 변경했다. 경로는 접근 이력 `/api/access/history`, 일괄 변경 `/api/access/changes`, 개인·그룹 등급 `.../level`, 대변인 음성 `.../speech`, 요약·최근 문맥 `.../context`로 정리했다. Google 연동은 `/api/member/oauth/google/connection`에 GET(상태), POST(시작), DELETE(해제)를 사용한다. DELETE 요청 본문의 password 검증은 유지한다. OAuth callback 경로는 변경하지 않았다.
 
 기준: 2026-11-26. Notion 요구사항·화면·ETL/RAG 아키텍처를 반영한다. X·구현 범위 밖·관리자는 제외하며 검토 중 항목은 초안으로 포함한다.
 
 설계 변경: 실행 코드 57개, 지식 5대 분류 목표 계약은 58개다. 상세는 문서 끝의 변경 설계를 참조한다.
 
-## 구현 경계
+## 초기 설계의 구현 경계 (과거 기록)
 
-컨트롤러 8개, 엔드포인트 57개. 모든 엔드포인트 메서드 본문은 `return null;` 한 줄만 포함한다. 반환형은 향후 응답 계약 확정을 위한 `ResponseEntity<?>`이며 501 응답·예외·상태 처리 코드는 없다. 현재 정상 바인딩 요청은 기본 빈 응답이므로 실제 기능 성공을 의미하지 않는다. Spring MVC의 기본 입력 바인딩은 동작한다.
+컨트롤러 8개, 엔드포인트 57개. 초기 스켈레톤 작성 당시 모든 엔드포인트 메서드 본문은 `return null;` 한 줄만 포함한다. 반환형은 향후 응답 계약 확정을 위한 `ResponseEntity<?>`이며 501 응답·예외·상태 처리 코드는 없다. 현재 정상 바인딩 요청은 기본 빈 응답이므로 실제 기능 성공을 의미하지 않는다. Spring MVC의 기본 입력 바인딩은 동작한다.
 
-Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업무 메서드·주입·SQL·인증·인가·검증·ETL·RAG·음성 처리·DB 변경은 후속 구현한다. 기존 루트 HomeController는 유지한다.
+초기 설계에서는 Service·Dao를 XxxService·XxxDao 이름의 빈 클래스로 두었다. 현재 구현 상태는 컨트롤러·서비스 코드와 루트 README를 기준으로 한다. 업무 메서드·주입·SQL·인증·인가·검증·ETL·RAG·음성 처리·DB 변경은 후속 구현한다. 기존 루트 HomeController는 유지한다.
 
 ## 기능 분리
 
@@ -33,18 +33,18 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | MemberController | GET | `/api/member/oauth/google/signup` | 세션 | Google 가입 대기 이메일·이름 조회. |
 | MemberController | POST | `/api/member/oauth/google/signup` | GoogleSignupRequest | Google 인증 신원으로 회원가입 후 JWT 발급. |
 | MemberController | GET | `/api/member/oauth/google/connection` | Authorization | Google 계정 연결 상태 조회. |
-| MemberController | POST | `/api/member/oauth/google/connection/start` | Authorization, 세션 | 로그인한 회원의 Google 계정 연결 시작. |
-| MemberController | POST | `/api/member/oauth/google/connection/delete` | Authorization, password | 비밀번호 확인 후 Google 계정 연결 해제. |
+| MemberController | POST | `/api/member/oauth/google/connection` | Authorization, 세션 | 로그인한 회원의 Google 계정 연결 시작. |
+| MemberController | DELETE | `/api/member/oauth/google/connection` | Authorization, password | 비밀번호 확인 후 Google 계정 연결 해제. |
 | AccessController | GET | `/api/access/members` | 경로/쿼리 | FR-071,074,075: 정보이용자 목록. |
-| AccessController | PATCH | `/api/access/members/{memberId}/access` | AccessRequest | FR-074,075,077-05: 개별 최대 접근 등급 변경. |
+| AccessController | PATCH | `/api/access/members/{memberId}/level` | AccessRequest | FR-074,075,077-05: 개별 최대 접근 등급 변경. |
 | AccessController | DELETE | `/api/access/members/{memberId}` | 경로/쿼리 | FR-076: 이용 권한 철회. |
 | AccessController | GET | `/api/access/groups` | 경로/쿼리 | FR-074-01: 그룹 조회. |
 | AccessController | POST | `/api/access/groups` | GroupRequest | FR-074-01: 그룹 생성. |
 | AccessController | PATCH | `/api/access/groups/{groupId}` | GroupRequest | FR-074-01: 그룹 이름 변경. |
 | AccessController | DELETE | `/api/access/groups/{groupId}` | 경로/쿼리 | FR-074-01: 그룹 해제. |
 | AccessController | PUT | `/api/access/members/{memberId}/group` | MembershipRequest | FR-074-01: 그룹 이동 또는 해제. |
-| AccessController | PATCH | `/api/access/groups/{groupId}/access` | AccessRequest | FR-074-01: 그룹 구성원 등급 일괄 변경. |
-| AccessController | GET | `/api/access/clone/access-history` | 경로/쿼리 | FR-078: 클론 접근·이용 이력. |
+| AccessController | PATCH | `/api/access/groups/{groupId}/level` | AccessRequest | FR-074-01: 그룹 구성원 등급 일괄 변경. |
+| AccessController | GET | `/api/access/history` | 경로/쿼리 | FR-078: 클론 접근·이용 이력. |
 | MemberController | GET | `/api/member` | 없음 | FR-006: 내 프로필. |
 | MemberController | PATCH | `/api/member` | ProfileRequest | FR-006: 프로필 변경. |
 | MemberController | POST | `/api/member/image` | multipart file | FR-006: 프로필 이미지 업로드. |
@@ -99,9 +99,9 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | ViewerConversationController | GET | `/api/viewer/{conversationId}/messages/{messageId}/events` | 경로/쿼리 | FR-013: 응답 스트림 구독 (향후 SSE). |
 | ViewerConversationController | POST | `/api/viewer/{conversationId}/messages/{messageId}/stop` | 경로/쿼리 | FR-018: 응답 생성·음성 출력 중단. |
 | ViewerConversationController | DELETE | `/api/viewer/{conversationId}/messages/{messageId}` | 경로/쿼리 | FR-027; NFR-013: 메시지 논리 비활성화. |
-| ViewerConversationController | GET | `/api/viewer/{conversationId}/summary` | 경로/쿼리 | FR-029,070: 대변인 세션 요약. 현재 권한으로 조회 범위를 검사 예정. |
+| ViewerConversationController | GET | `/api/viewer/{conversationId}/context` | 경로/쿼리 | FR-029,070: 본인 대화 요약과 최근 문맥. 기존 요약은 등급 하향 후에도 유지. |
 | ViewerConversationController | GET | `/api/viewer/{conversationId}/messages/{messageId}/evidence` | 경로/쿼리 | FR-064,069; NFR-023: 응답 지식 버전·출처 조회. 원문은 현재 권한 검사와 마스킹 후 제공 예정. |
-| ViewerConversationController | POST | `/api/viewer/{conversationId}/speech-recognitions` | multipart file | FR-059: 대변인 질문 음성 인식 요청. |
+| ViewerConversationController | POST | `/api/viewer/{conversationId}/speech` | multipart file | FR-059: 대변인 질문 음성 인식 요청. |
 | ViewerConversationController | GET | `/api/viewer/{conversationId}/messages/{messageId}/audio` | 경로/쿼리 | FR-059: 현재 권한 내 검증된 대변인 답변 음성 조회. |
 
 ## 요청과 정책
@@ -144,7 +144,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | [FR-007 회원탈퇴](https://app.notion.com/5fe1a5bdc5208313a8fd01834e6b6b1e) | 확정 | `DELETE /member` |
 | [FR-008 약관 및 동의 관리](https://app.notion.com/8071a5bdc52082ffab00014440d14a09) | 확정 | 프론트에 약관 하드코딩; `POST /api/auth/signup`에서 agreedToTerms 수신; 동의 테이블 없음 |
 | [FR-009 텍스트 대화](https://app.notion.com/a851a5bdc52082c791d8011f1b7dacfe) | 확정 | `POST /api/owner/{conversationId}/messages`<br>`POST /api/viewer/{conversationId}/messages` |
-| [FR-010 실시간 음성 인식](https://app.notion.com/6bb1a5bdc5208282bd050131fda8dcbf) | 확정 | `POST /api/owner/{conversationId}/speech`<br>`POST /api/viewer/{conversationId}/speech-recognitions` |
+| [FR-010 실시간 음성 인식](https://app.notion.com/6bb1a5bdc5208282bd050131fda8dcbf) | 확정 | `POST /api/owner/{conversationId}/speech`<br>`POST /api/viewer/{conversationId}/speech` |
 | [FR-011 실시간 음성 출력](https://app.notion.com/a391a5bdc520831f9f0b81b533056688) | 확정 | `GET /api/owner/{conversationId}/messages/{messageId}/audio`<br>`GET /api/viewer/{conversationId}/messages/{messageId}/audio` |
 | [FR-012 음성 대화 모드](https://app.notion.com/c4b1a5bdc520828e97ab010de3a5900a) | 확정 | 프론트엔드 모드 전환 및 음성 입출력 API |
 | [FR-013 스트리밍 응답](https://app.notion.com/46b1a5bdc52082deb61681b17873af27) | 확정 | `GET /api/owner/{conversationId}/messages/{messageId}/events`<br>`GET /api/viewer/{conversationId}/messages/{messageId}/events` |
@@ -163,7 +163,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | [FR-026 대화 기록 수정](https://app.notion.com/b4b1a5bdc52082b1b8c3811f1afefd9c) | 확정 | `PATCH /api/owner/{conversationId}/messages/{messageId}` |
 | [FR-027 대화 기록 삭제](https://app.notion.com/8641a5bdc520834b82dd810c12ef5cb0) | 확정 | `DELETE /api/owner/{conversationId}`<br>`DELETE /api/viewer/{conversationId}`<br>`DELETE /api/owner/{conversationId}/messages/{messageId}`<br>`DELETE /api/viewer/{conversationId}/messages/{messageId}` |
 | [FR-028 대화 분석 제외](https://app.notion.com/4501a5bdc52082c29e5a8173e7dca68a) | X | 제외 |
-| [FR-029 대화 요약](https://app.notion.com/a681a5bdc52082f892f0819fb1aeabfa) | 확정 | 대화 문맥 요약은 자동 생성하여 `context_summaries`에 저장. 정보이용자 요약: `GET /api/viewer/{conversationId}/summary` |
+| [FR-029 대화 요약](https://app.notion.com/a681a5bdc52082f892f0819fb1aeabfa) | 확정 | 대화 문맥 요약은 자동 생성하여 `context_summaries`에 저장. 정보이용자 요약: `GET /api/viewer/{conversationId}/context` |
 | [FR-030 사용자 정보 추출](https://app.notion.com/9231a5bdc52082148306811422dd58de) | 확정 | 후속 내부/UI/운영; 분석 조회 API와 내부 분석 파이프라인 |
 | [FR-031 사실 정보 분석](https://app.notion.com/8d11a5bdc520828680360130ffea417b) | 확정 | 후속 내부/UI/운영; 분석 조회 API와 내부 분석 파이프라인 |
 | [FR-032 경험 및 기억 분석](https://app.notion.com/1451a5bdc52083a8a43e01fdca3097ed) | 확정 | 후속 내부/UI/운영; 분석 조회 API와 내부 분석 파이프라인 |
@@ -205,8 +205,8 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | [FR-071 정보 이용자 등록](https://app.notion.com/2a81a5bdc52082498ef6013de09755f3) | 확정 | `GET /api/access/members`<br>`POST /api/invitation` |
 | [FR-072 정보 이용자 초대](https://app.notion.com/8ad1a5bdc520824ea24d018f15a1f302) | 확정 | 후속 내부/UI/운영 |
 | [FR-073 이용 권한 수락](https://app.notion.com/ff41a5bdc52083719e7281c75b9624ae) | 확정 | `GET /api/invitation/viewer`<br>`PATCH /api/invitation/viewer/{invitationId}` |
-| [FR-074 접근 범위 설정](https://app.notion.com/0aa1a5bdc5208310a6b0819f1728753b) | 확정 | `PATCH /api/access/members/{memberId}/access` |
-| [FR-074-01 정보 이용자 그룹별 접근 권한 설정](https://app.notion.com/41e1a5bdc52081eb8e59c7becc0bfe65) | 검토 중 | `GET /api/access/groups`<br>`POST /api/access/groups`<br>`PATCH /api/access/groups/{groupId}`<br>`DELETE /api/access/groups/{groupId}`<br>`PUT /api/access/members/{memberId}/group`<br>`PATCH /api/access/groups/{groupId}/access` |
+| [FR-074 접근 범위 설정](https://app.notion.com/0aa1a5bdc5208310a6b0819f1728753b) | 확정 | `PATCH /api/access/members/{memberId}/level` |
+| [FR-074-01 정보 이용자 그룹별 접근 권한 설정](https://app.notion.com/41e1a5bdc52081eb8e59c7becc0bfe65) | 검토 중 | `GET /api/access/groups`<br>`POST /api/access/groups`<br>`PATCH /api/access/groups/{groupId}`<br>`DELETE /api/access/groups/{groupId}`<br>`PUT /api/access/members/{memberId}/group`<br>`PATCH /api/access/groups/{groupId}/level` |
 | [FR-075 이용 권한 변경](https://app.notion.com/0a81a5bdc5208374b63c81b7341be227) | 확정 | 후속 내부/UI/운영 |
 | [FR-076 이용 권한 철회](https://app.notion.com/b081a5bdc52082d68bb181dacc402485) | 확정 | `DELETE /api/access/members/{memberId}` |
 | [FR-077 민감정보 공개 제한](https://app.notion.com/66c1a5bdc5208226a33b818003c6bd5b) | 확정 | 후속 내부/UI/운영 |
@@ -221,7 +221,7 @@ Service·Dao는 XxxService·XxxDao 이름의 빈 클래스만 유지한다. 업�
 | [FR-077-09 고위험 민감정보 접근 관리](https://app.notion.com/41e1a5bdc52081eeaa51fee9517185e0) | 확정 | 후속 내부/UI/운영 |
 | [FR-077-10 공개 권한 변경 이력](https://app.notion.com/41e1a5bdc520817baf16d2d5f8838a05) | X | 제외 |
 | [FR-077-11 미분류 정보 저장 제한](https://app.notion.com/41e1a5bdc52081b283c9c3b496011d62) | 검토 중 | 후속 내부/UI/운영 |
-| [FR-078 접근 이력 조회](https://app.notion.com/8971a5bdc520833d84800130c1801717) | 확정 | `GET /api/access/clone/access-history` |
+| [FR-078 접근 이력 조회](https://app.notion.com/8971a5bdc520833d84800130c1801717) | 확정 | `GET /api/access/history` |
 | [FR-079 이용 가능 클론 조회](https://app.notion.com/14c1a5bdc520829fa8000185aedc6a58) | 확정 | `GET /api/viewer/clones` |
 | [FR-080 접근 제한 알림](https://app.notion.com/8ba1a5bdc52083d2ae0581ea9eaf39ba) | X | 제외 |
 | [FR-081 회원 관리](https://app.notion.com/18e1a5bdc5208287bf34811952a62ff1) | 미정 | 제외 |

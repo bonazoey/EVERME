@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.dao.ConversationSearchDao">
+<mapper namespace="com.example.everme.conversation.dao.ConversationSearchDao">
   <sql id="fingerprint">md5(concat_ws('|',m.id::text,m.user_text,m.assistant_text,m.access_level::text,COALESCE(m.metadata->>'deleted_at',''),COALESCE(m.metadata->>'synthetic','false')))</sql>
   <!-- insert -->
   <insert id="insertDocument">
@@ -26,7 +26,7 @@
   <!-- delete (논리 삭제 / 물리 삭제) -->
   <update id="updateDocumentsStale">UPDATE conversation_search_documents SET status='STALE',updated_at=now() WHERE session_id=#{sessionId}</update>
   <!-- select -->
-  <select id="selectReady" resultType="boolean">SELECT to_regclass('conversation_search_documents') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='sessions' AND column_name='knowledge_state')</select>
+  <select id="selectSearchSchemaReady" resultType="boolean">SELECT to_regclass('conversation_search_documents') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='sessions' AND column_name='knowledge_state')</select>
   <select id="selectSessionForUpdate" resultType="map">SELECT session_id,owner_email,viewer_email,conversation_type::text,is_active,knowledge_state::text FROM sessions WHERE session_id=#{sessionId} FOR UPDATE</select>
   <select id="selectSession" resultType="map">SELECT session_id,owner_email,viewer_email,conversation_type::text,is_active,knowledge_state::text FROM sessions WHERE session_id=#{sessionId}</select>
   <select id="selectLatestDocument" resultType="map">SELECT *,sources::text AS source_json FROM conversation_search_documents WHERE session_id=#{sessionId} AND status='READY' ORDER BY segment_no DESC LIMIT 1</select>
@@ -78,7 +78,7 @@
     )
     SELECT * FROM results WHERE similarity>=0.35 OR matched>0 ORDER BY matched DESC,similarity DESC,id LIMIT 9 OFFSET #{offset}
   </select>
-  <select id="selectAllWindow" resultType="map">
+  <select id="selectAllConversationWindow" resultType="map">
     WITH anchor AS (
       SELECT m.session_id,m.pair_no FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
       WHERE m.id=#{id} AND s.owner_email=#{ownerEmail} AND s.is_active

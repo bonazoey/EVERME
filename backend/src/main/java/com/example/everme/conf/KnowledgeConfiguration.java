@@ -23,11 +23,11 @@ import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.support.TransactionTemplate;
-import com.example.everme.dao.ConversationSearchDao;
-import com.example.everme.service.ConversationKnowledgeService;
-import com.example.everme.service.CloneConversationService;
-import com.example.everme.service.OwnerConversationService;
-import com.example.everme.support.ViewerAnswerControl;
+import com.example.everme.conversation.dao.ConversationSearchDao;
+import com.example.everme.conversation.service.ConversationKnowledgeService;
+import com.example.everme.conversation.service.CloneConversationService;
+import com.example.everme.conversation.service.OwnerConversationService;
+import com.example.everme.conversation.support.ViewerAnswerControl;
 import org.apache.ibatis.session.SqlSessionFactory;
 import org.apache.ibatis.scripting.defaults.DefaultParameterHandler;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -61,7 +61,7 @@ public class KnowledgeConfiguration {
                     System.out.println(jdbc.queryForList(
                             "SELECT tablename,indexname FROM pg_indexes WHERE schemaname=current_schema() AND tablename IN ('session_messages','vector_store','conversation_search_documents')"));
                 } else if ("backfill".equals(command)) {
-                    if (!dao.selectReady())
+                    if (!dao.selectSearchSchemaReady())
                         throw new IllegalStateException("먼저 migrate 명령을 실행해야 합니다.");
                     // 한 실행에서 실패한 대상을 무한 재시도하지 않고 다음 실행에서 이어간다.
                     List<Long> ids = dao.selectAllPendingSessions(1, Integer.MAX_VALUE);
@@ -87,15 +87,15 @@ public class KnowledgeConfiguration {
                                 "INSERT INTO session_messages(session_id,content,user_text,assistant_text,user_received_at,assistant_received_at,pair_no,status,access_level) VALUES(?,?,?, ?,now(),now(),2,'saved',1) RETURNING id",
                                 Long.class, session, "USER: 사과\nASSISTANT: 그렇구나", "사과", "그렇구나");
                         knowledge.indexConversation(session);
-                        java.util.Map<String, Object> conversation = clones.start(owner, owner, session);
+                        java.util.Map<String, Object> conversation = clones.createConversation(owner, owner, session);
                         Long viewerSession = Long.valueOf(String.valueOf(conversation.get("sessionId")));
-                        java.util.Map<String, Object> result = clones.answer(owner, owner, viewerSession,
+                        java.util.Map<String, Object> result = clones.generateAndSaveAnswer(owner, owner, viewerSession,
                                 "검증기록Q7에서 사용자가 좋아한다고 답한 과일은 무엇인가요?", 4, ViewerAnswerControl.none());
                         if (!String.valueOf(result.get("answer")).contains("사과")
                                 || !String.valueOf(result.get("evidenceIds")).contains(answerId.toString()))
                             throw new IllegalStateException("생략된 과일 답변을 실제 원문 근거로 확인하지 못했습니다.");
                         StringBuilder streamed = new StringBuilder();
-                        java.util.Map<String, Object> ownerResult = owners.message(owner, null,
+                        java.util.Map<String, Object> ownerResult = owners.generateAndSaveReply(owner, null,
                                 "검증기록Q7에서 내가 좋아한다고 답한 과일이 뭐였지?", List.of(), null, streamed::append, () -> false);
                         if (!String.valueOf(ownerResult.get("turns")).contains("사과")
                                 || !streamed.toString().contains("사과"))
@@ -117,7 +117,7 @@ public class KnowledgeConfiguration {
                         parameters.put("keywords", List.of());
                         parameters.put("offset", 0);
                         MappedStatement statement = factory.getConfiguration().getMappedStatement(
-                                "com.example.everme.dao.ConversationSearchDao.selectAllSearchResults");
+                                "com.example.everme.conversation.dao.ConversationSearchDao.selectAllSearchResults");
                         BoundSql bound = statement.getBoundSql(parameters);
                         String plan = jdbc
                                 .execute((org.springframework.jdbc.core.ConnectionCallback<String>) connection -> {

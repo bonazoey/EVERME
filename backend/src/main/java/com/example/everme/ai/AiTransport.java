@@ -53,13 +53,13 @@ public final class AiTransport {
     this.key = key;
     this.base = base;
     client =
-        builder()
+        createRestClientBuilder()
             .baseUrl(base.replaceAll("/+$", ""))
             .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + key)
             .build();
   }
 
-  public RestClient.Builder builder() {
+  public RestClient.Builder createRestClientBuilder() {
     HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
     JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
     factory.setReadTimeout(Duration.ofMinutes(5));
@@ -80,7 +80,7 @@ public final class AiTransport {
   // 모델 요청을 처리하는 메소드
   // 요청 본문 Map은 RestClient의 Jackson 변환기가 직렬화하고, 응답 JSON 객체는 Map으로 받는다.
   @SuppressWarnings("unchecked")
-  public Map<String, Object> request(String route, Map<String, Object> body) {
+  public Map<String, Object> executeRequest(String route, Map<String, Object> body) {
     return body == null
         ? client.get().uri(route).retrieve().body(Map.class)
         : client
@@ -92,7 +92,7 @@ public final class AiTransport {
             .body(Map.class);
   }
 
-  public void begin() {
+  public void beginRequestTracking() {
     retries.set(0);
   }
 
@@ -170,14 +170,14 @@ public final class AiTransport {
           completed = JsonUtils.map(event.get("response"));
           break;
         } else if (java.util.Set.of("error", "response.failed", "response.incomplete").contains(type))
-          throw ApiException.invalid("모델 스트리밍 응답이 완료되지 않았습니다.");
+          throw ApiException.badGateway("모델 스트리밍 응답이 완료되지 않았습니다.");
       } else if (line.startsWith("data:")) {
         if (!data.isEmpty()) data.append('\n');
         data.append(line.substring(5).stripLeading());
       }
     }
     if (completed == null || !"completed".equals(completed.get("status")))
-      throw ApiException.invalid("모델 스트리밍 완료 응답이 없습니다.");
+      throw ApiException.badGateway("모델 스트리밍 완료 응답이 없습니다.");
     return completed;
   }
 
@@ -189,7 +189,7 @@ public final class AiTransport {
     return retries.get();
   }
 
-  public void end() {
+  public void endRequestTracking() {
     retries.remove();
   }
 

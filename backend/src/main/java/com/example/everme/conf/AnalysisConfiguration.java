@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Configuration;
 
 
 import com.example.everme.ai.AiSchemas;
-import com.example.everme.support.Catalog;
+import com.example.everme.clone.support.Catalog;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 일반 백엔드 분석에 필요한 명세만 등록하며 DB 초기화와 실험 복구는 실행하지 않는다.

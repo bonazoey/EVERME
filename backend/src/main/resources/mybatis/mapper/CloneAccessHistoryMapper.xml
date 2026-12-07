@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.dao.CloneAccessHistoryDao">
+<mapper namespace="com.example.everme.access.dao.CloneAccessHistoryDao">
   <!-- hideRoutine이면 허용된 대화 시작·근거 조회(일상적인 기록)를 뺀다. 거부된 기록과 질문·음성 기록은 남긴다. -->
   <sql id="hideRoutineCondition">
     <if test="hideRoutine">AND NOT (result='allowed' AND action IN ('conversation.start','evidence.read'))</if>

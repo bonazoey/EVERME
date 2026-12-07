@@ -1,77 +1,77 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.dao.ProfileDao">
-  <resultMap id="CloneAssessmentsResult" type="com.example.everme.entity.CloneAssessments">
-    <id column="id" property="id" />
-    <result column="assessment_item_id" property="assessmentItemId" />
-    <result column="member_email" property="memberEmail" />
-    <result column="source_profile_version" property="sourceProfileVersion" />
-    <result column="policy_version" property="policyVersion" />
-    <result column="status" property="status" />
-    <result column="overall_readiness_score" property="overallReadinessScore" />
-    <result column="reproduction_score" property="reproductionScore" />
-    <result column="evaluated_case_count" property="evaluatedCaseCount" />
-    <result column="input_snapshot" property="inputSnapshot" typeHandler="com.example.everme.common.JsonbTypeHandler" />
-    <result column="metrics" property="metrics" typeHandler="com.example.everme.common.JsonbTypeHandler" />
-    <result column="error_code" property="errorCode" />
-    <result column="created_at" property="createdAt" />
-    <result column="completed_at" property="completedAt" />
-  </resultMap>
+<mapper namespace="com.example.everme.clone.dao.ProfileDao">
+    <resultMap id="CloneAssessmentsResult" type="com.example.everme.clone.entity.CloneAssessments">
+        <id column="id" property="id" />
+        <result column="assessment_item_id" property="assessmentItemId" />
+        <result column="member_email" property="memberEmail" />
+        <result column="source_profile_version" property="sourceProfileVersion" />
+        <result column="policy_version" property="policyVersion" />
+        <result column="status" property="status" />
+        <result column="overall_readiness_score" property="overallReadinessScore" />
+        <result column="reproduction_score" property="reproductionScore" />
+        <result column="evaluated_case_count" property="evaluatedCaseCount" />
+        <result column="input_snapshot" property="inputSnapshot"
+            typeHandler="com.example.everme.common.JsonbTypeHandler" />
+        <result column="metrics" property="metrics"
+            typeHandler="com.example.everme.common.JsonbTypeHandler" />
+        <result column="error_code" property="errorCode" />
+        <result column="created_at" property="createdAt" />
+        <result column="completed_at" property="completedAt" />
+    </resultMap>
 
-  <resultMap id="CloneAssessmentDomainsResult" type="com.example.everme.entity.CloneAssessmentDomains">
-    <id column="id" property="id" />
-    <result column="assessment_id" property="assessmentId" />
-    <result column="domain" property="domain" />
-    <result column="score" property="score" />
-    <result column="covered_element_count" property="coveredElementCount" />
-    <result column="criterion_results" property="criterionResults" typeHandler="com.example.everme.common.JsonbTypeHandler" />
-    <result column="evidence" property="evidence" typeHandler="com.example.everme.common.JsonbTypeHandler" />
-    <result column="explanation" property="explanation" />
-    <result column="missing_information" property="missingInformation" typeHandler="com.example.everme.common.JsonbTypeHandler" />
-  </resultMap>
+    <resultMap id="CloneAssessmentDomainsResult"
+        type="com.example.everme.clone.entity.CloneAssessmentDomains">
+        <id column="id" property="id" />
+        <result column="assessment_id" property="assessmentId" />
+        <result column="domain" property="domain" />
+        <result column="score" property="score" />
+        <result column="covered_element_count" property="coveredElementCount" />
+        <result column="criterion_results" property="criterionResults"
+            typeHandler="com.example.everme.common.JsonbTypeHandler" />
+        <result column="evidence" property="evidence"
+            typeHandler="com.example.everme.common.JsonbTypeHandler" />
+        <result column="explanation" property="explanation" />
+        <result column="missing_information" property="missingInformation"
+            typeHandler="com.example.everme.common.JsonbTypeHandler" />
+    </resultMap>
 
-  <!-- insert -->
-  <insert id="insertCloneAssessment" useGeneratedKeys="true" keyProperty="assessment.id" keyColumn="id">
-    INSERT INTO clone_assessments
-      (member_email, source_profile_version, policy_version, status, overall_readiness_score,
-       input_snapshot, metrics, completed_at, assessment_item_id)
-    VALUES (#{assessment.memberEmail}, #{assessment.sourceProfileVersion}, #{assessment.policyVersion},
-      'completed', #{assessment.overallReadinessScore},
-      #{assessment.inputSnapshot,typeHandler=com.example.everme.common.JsonbTypeHandler},
-      #{assessment.metrics,typeHandler=com.example.everme.common.JsonbTypeHandler}, now(), #{assessment.assessmentItemId})
-  </insert>
+    <!-- insert -->
+    <insert id="insertCloneAssessment" useGeneratedKeys="true" keyProperty="assessment.id"
+        keyColumn="id"> INSERT INTO clone_assessments (member_email, source_profile_version,
+        policy_version, status, overall_readiness_score, input_snapshot, metrics, completed_at,
+        assessment_item_id) VALUES (#{assessment.memberEmail}, #{assessment.sourceProfileVersion},
+        #{assessment.policyVersion}, 'completed', #{assessment.overallReadinessScore},
+        #{assessment.inputSnapshot,typeHandler=com.example.everme.common.JsonbTypeHandler},
+        #{assessment.metrics,typeHandler=com.example.everme.common.JsonbTypeHandler}, now(),
+        #{assessment.assessmentItemId})
+    </insert>
 
-  <insert id="insertCloneAssessmentDomain">
-    INSERT INTO clone_assessment_domains
-      (assessment_id, domain, score, covered_element_count, criterion_results, evidence, explanation, missing_information)
-    VALUES (#{domain.assessmentId}, CAST(#{domain.domain} AS analysis_domain), #{domain.score},
-      #{domain.coveredElementCount},
-      #{domain.criterionResults,typeHandler=com.example.everme.common.JsonbTypeHandler},
-      #{domain.evidence,typeHandler=com.example.everme.common.JsonbTypeHandler}, #{domain.explanation},
-      #{domain.missingInformation,typeHandler=com.example.everme.common.JsonbTypeHandler})
-  </insert>
+    <insert id="insertCloneAssessmentDomain"> INSERT INTO clone_assessment_domains (assessment_id,
+        domain, score, covered_element_count, criterion_results, evidence, explanation,
+        missing_information) VALUES (#{domain.assessmentId}, CAST(#{domain.domain} AS
+        analysis_domain), #{domain.score}, #{domain.coveredElementCount},
+        #{domain.criterionResults,typeHandler=com.example.everme.common.JsonbTypeHandler},
+        #{domain.evidence,typeHandler=com.example.everme.common.JsonbTypeHandler},
+        #{domain.explanation},
+        #{domain.missingInformation,typeHandler=com.example.everme.common.JsonbTypeHandler}) </insert>
 
-  <!-- select -->
-  <select id="selectCompletedAssessmentCount" resultType="long">
-    SELECT count(*)
-    FROM clone_assessments
-    WHERE member_email = #{email} AND status = 'completed'
-  </select>
+    <!-- select -->
+    <select id="selectCompletedAssessmentCount" resultType="long"> SELECT count(*) FROM
+        clone_assessments WHERE member_email = #{email} AND status = 'completed' </select>
 
-  <select id="selectLatestCloneAssessment" resultMap="CloneAssessmentsResult">
-    SELECT a.*
-    FROM clone_assessments a
-    WHERE a.member_email = #{email}
-      AND a.status = 'completed'
-    ORDER BY a.completed_at DESC, a.id DESC
-    LIMIT 1
-  </select>
+    <select id="selectLatestCloneAssessment" resultMap="CloneAssessmentsResult">
+        SELECT a.*
+        FROM clone_assessments a
+        WHERE a.member_email = #{email}
+            AND a.status = 'completed'
+        ORDER BY a.completed_at DESC,
+            a.id DESC
+        LIMIT 1
+    </select>
 
-  <!-- selectAll -->
-  <select id="selectAllCloneAssessmentDomains" resultMap="CloneAssessmentDomainsResult">
-    SELECT d.*
-    FROM clone_assessment_domains d
-    WHERE d.assessment_id = #{assessmentId}
-    ORDER BY d.domain
-  </select>
+    <!-- selectAll -->
+    <select id="selectAllCloneAssessmentDomains" resultMap="CloneAssessmentDomainsResult"> SELECT
+        d.* FROM clone_assessment_domains d WHERE d.assessment_id = #{assessmentId} ORDER BY
+        d.domain </select>
 </mapper>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.dao.ContextDao">
+<mapper namespace="com.example.everme.conversation.dao.ContextDao">
   <insert id="insertContextMessages"><![CDATA[
     INSERT INTO context(conversation_id,content,type,timestamp,source_message_id,is_active)
     SELECT s.memory_key,v.content,v.type,v.received_at,m.id,false
@@ -32,7 +32,7 @@
     WHERE c.conversation_id=CAST(#{sessionId} AS varchar)
   ]]></update>
 
-  <update id="deactivateSessionContext"><![CDATA[
+  <update id="deleteSessionContext"><![CDATA[
     UPDATE context SET is_active=false
     WHERE conversation_id=CAST(#{sessionId} AS varchar) AND is_active=true
   ]]></update>
@@ -53,7 +53,7 @@
     UPDATE context SET content=CASE WHEN type='USER' THEN #{userText} ELSE #{assistantText} END
     WHERE source_message_id=#{messageId} AND type IN ('USER','ASSISTANT')
   ]]></update>
-  <update id="deactivateMessageContext"><![CDATA[
+  <update id="deleteMessageContext"><![CDATA[
     UPDATE context SET is_active=false
     WHERE source_message_id=#{messageId} AND is_active=true
   ]]></update>

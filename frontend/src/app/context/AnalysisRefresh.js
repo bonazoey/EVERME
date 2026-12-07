@@ -21,6 +21,7 @@ function MemberAnalysisRefreshProvider({ children, jwt }) {
     const latestRef = useRef(null);
     const jobId = refreshProgress?.jobId;
     const running = refreshProgress?.status === "running";
+    const resumable = refreshProgress?.resumable === true;
 
     function receive(job) {
         if (!job?.jobId) return;
@@ -40,23 +41,20 @@ function MemberAnalysisRefreshProvider({ children, jwt }) {
     useEffect(() => {
         if (!jwt) return;
         const controller = new AbortController();
-        let timer;
         async function restore() {
             try {
                 const { data } = await getCurrentAnalysisJob(jwt, controller.signal);
                 if (!controller.signal.aborted) receive(data);
             } catch (error) {
                 if (!controller.signal.aborted) console.error("[analysis refresh] restore failed", error);
-            } finally {
-                if (!controller.signal.aborted) timer = setTimeout(restore, 5000);
             }
         }
         void restore();
-        return () => { controller.abort(); clearTimeout(timer); };
+        return () => controller.abort();
     }, [jwt]);
 
     useEffect(() => {
-        if (!jwt || !jobId || !running) return;
+        if (!jwt || !jobId || !running || resumable) return;
         const controller = new AbortController();
         let timer;
         async function connect() {
@@ -72,7 +70,7 @@ function MemberAnalysisRefreshProvider({ children, jwt }) {
         }
         void connect();
         return () => { controller.abort(); clearTimeout(timer); };
-    }, [jwt, jobId, running]);
+    }, [jwt, jobId, running, resumable]);
 
     async function refreshAnalysis() {
         if (!jwt || requestRef.current) return;
@@ -91,7 +89,7 @@ function MemberAnalysisRefreshProvider({ children, jwt }) {
     }
 
     return <AnalysisRefreshContext.Provider value={{
-        refreshing: submitting || running, refreshProgress, refreshVersion, refreshAnalysis,
+        refreshing: submitting || (running && !resumable), refreshProgress, refreshVersion, refreshAnalysis,
     }}>{children}</AnalysisRefreshContext.Provider>;
 }
 

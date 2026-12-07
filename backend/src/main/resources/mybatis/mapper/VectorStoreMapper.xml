@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.dao.MemoryDao">
+<mapper namespace="com.example.everme.conversation.dao.MemoryDao">
   <insert id="insertArchivedMemory"><![CDATA[
     INSERT INTO vector_store(owner_email,source_session_record_id,content,embedding,metadata)
     SELECT s.owner_email,m.id,m.content,m.embedding,m.metadata
@@ -21,7 +21,7 @@
   ]]></select>
 
 
-  <select id="selectExportMemories" resultType="map"><![CDATA[
+  <select id="selectAllExportMemories" resultType="map"><![CDATA[
     SELECT v.id, v.content, v.created_at AS "createdAt"
     FROM vector_store v
     JOIN session_messages m ON m.id=v.source_session_record_id
@@ -35,7 +35,7 @@
   <select id="selectArchiveReady" resultType="boolean"><![CDATA[
     SELECT status='saved' AND embedding IS NOT NULL FROM session_messages WHERE id=#{id}
   ]]></select>
-  <select id="selectActiveArchivedMessageIds" resultType="string"><![CDATA[
+  <select id="selectAllActiveArchivedMessageIds" resultType="string"><![CDATA[
     SELECT m.id::text FROM vector_store v
     JOIN session_messages m ON m.id=v.source_session_record_id
     JOIN sessions s ON s.session_id=m.session_id

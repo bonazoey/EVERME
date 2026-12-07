@@ -69,7 +69,7 @@ public class AiConfiguration {
         .baseUrl(base.replaceAll("/+$", ""))
         .completionsPath("/chat/completions")
         .embeddingsPath("/embeddings")
-        .restClientBuilder(transport.builder())
+        .restClientBuilder(transport.createRestClientBuilder())
         .build();
   }
 
