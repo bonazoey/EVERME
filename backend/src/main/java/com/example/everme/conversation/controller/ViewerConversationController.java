@@ -400,7 +400,7 @@ public class ViewerConversationController {
 
     // 선택한 클론과 로그인 이용자 사이의 최신 대화 이력을 조회한다.
     @GetMapping("/current")
-    public ApiResponse getCurrentConversation(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestParam String ownerEmail) {
+    public ApiResponse getCurrentConversation(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestParam("ownerEmail") String ownerEmail) {
         String viewer = members.requireAuthenticatedEmail(authorization);
         int accessLevel = access.requireCloneAccess(ownerEmail, viewer);
         return new ApiResponse(conversations.getCurrentConversationHistory(ownerEmail, viewer, accessLevel));

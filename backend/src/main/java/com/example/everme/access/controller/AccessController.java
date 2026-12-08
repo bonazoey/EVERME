@@ -39,7 +39,7 @@ public class AccessController {
     // FR-071, 074, 075
     @GetMapping("/members")
     public ResponseEntity<?> getMembers(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(name = "page", defaultValue = "0") int page, @RequestParam(name = "size", defaultValue = "20") int size) {
         String owner = members.requireAuthenticatedEmail(authorization);
         return ResponseEntity.ok(new ApiResponse(service().getMembers(owner, page, size)));
     }
@@ -48,7 +48,7 @@ public class AccessController {
     // FR-074, 075, 077-05
     @PatchMapping("/members/{memberId}/level")
     public ResponseEntity<?> updateMemberAccessLevel(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable("memberId") Long memberId, @RequestParam(defaultValue = "grant") String kind,
+            @PathVariable("memberId") Long memberId, @RequestParam(name = "kind", defaultValue = "grant") String kind,
             @RequestBody AccessRequest request) {
         String owner = members.requireAuthenticatedEmail(authorization);
         return ResponseEntity.ok(new ApiResponse(service().updateMemberAccessLevel(owner, kind, memberId, request.getMaxAccessLevel())));
@@ -58,7 +58,7 @@ public class AccessController {
     // FR-076
     @DeleteMapping("/members/{memberId}")
     public ResponseEntity<?> revokeMemberAccess(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable("memberId") Long memberId, @RequestParam(defaultValue = "grant") String kind) {
+            @PathVariable("memberId") Long memberId, @RequestParam(name = "kind", defaultValue = "grant") String kind) {
         String owner = members.requireAuthenticatedEmail(authorization);
         return ResponseEntity.ok(new ApiResponse(service().revokeMemberAccess(owner, kind, memberId)));
     }
@@ -66,7 +66,7 @@ public class AccessController {
     /** FR-074-01: 그룹 조회. */
     @GetMapping("/groups")
     public ResponseEntity<?> getGroups(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(name = "page", defaultValue = "0") int page, @RequestParam(name = "size", defaultValue = "20") int size) {
         String owner = members.requireAuthenticatedEmail(authorization);
         return ResponseEntity.ok(new ApiResponse(service().getGroups(owner, page, size)));
     }
@@ -113,7 +113,7 @@ public class AccessController {
     // FR-074-01
     @PutMapping("/members/{memberId}/group")
     public ResponseEntity<?> moveMember(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable("memberId") Long memberId, @RequestParam(defaultValue = "grant") String kind,
+            @PathVariable("memberId") Long memberId, @RequestParam(name = "kind", defaultValue = "grant") String kind,
             @RequestBody MembershipRequest request) {
         String owner = members.requireAuthenticatedEmail(authorization);
         return ResponseEntity.ok(new ApiResponse(service().moveMember(owner, kind, memberId, request.getGroupId())));
@@ -134,8 +134,8 @@ public class AccessController {
     // FR-078
     @GetMapping("/history")
     public ResponseEntity<?> getAccessHistory(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestParam(required = false) String viewerEmail, @RequestParam(defaultValue = "false") boolean hideRoutine,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(name = "viewerEmail", required = false) String viewerEmail, @RequestParam(name = "hideRoutine", defaultValue = "false") boolean hideRoutine,
+            @RequestParam(name = "page", defaultValue = "0") int page, @RequestParam(name = "size", defaultValue = "20") int size) {
         String owner = members.requireAuthenticatedEmail(authorization);
         return ResponseEntity.ok(new ApiResponse(accessHistory.getAccessHistory(owner, viewerEmail, hideRoutine, page, size)));
     }
@@ -144,7 +144,7 @@ public class AccessController {
     // FR-078
     @GetMapping("/history/viewers")
     public ResponseEntity<?> getAccessViewers(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(name = "page", defaultValue = "0") int page, @RequestParam(name = "size", defaultValue = "20") int size) {
         String owner = members.requireAuthenticatedEmail(authorization);
         return ResponseEntity.ok(new ApiResponse(accessHistory.getAccessViewers(owner, page, size)));
     }
