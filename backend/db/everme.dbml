@@ -137,11 +137,11 @@ Table public.auth_sessions {
 
 Table public.everme_settings {
     member_email varchar(254) [pk, not null, note: '설정의 소유자 이메일이자 기본키. 회원당 한 행']
-    voice_code varchar(80) [not null, default: `'marin'::character varying`, note: '기본 음성은 marin. 기존 선택 코드와 제공자 음성 코드를 CHECK 허용 목록으로 관리']
+    voice_code varchar(80) [not null, default: `'marin'::character varying`, note: '기본 음성은 marin. Realtime 목소리 코드만 CHECK 허용 목록으로 관리']
     updated_at timestamptz [not null, default: `now()`, note: '음성 설정을 마지막으로 변경한 시각']
 
     checks {
-        `((voice_code)::text = ANY ((ARRAY['male-calm'::character varying, 'male-warm'::character varying, 'male-bright'::character varying, 'male-clear'::character varying, 'female-calm'::character varying, 'female-warm'::character varying, 'female-bright'::character varying, 'alloy'::character varying, 'ash'::character varying, 'ballad'::character varying, 'coral'::character varying, 'echo'::character varying, 'sage'::character varying, 'shimmer'::character varying, 'verse'::character varying, 'marin'::character varying, 'cedar'::character varying])::text[]))` [name: 'everme_settings_voice_code']
+        `((voice_code)::text = ANY ((ARRAY['alloy'::character varying, 'ash'::character varying, 'ballad'::character varying, 'coral'::character varying, 'echo'::character varying, 'sage'::character varying, 'shimmer'::character varying, 'verse'::character varying, 'marin'::character varying, 'cedar'::character varying])::text[]))` [name: 'everme_settings_voice_code']
     }
 
     Note: '''

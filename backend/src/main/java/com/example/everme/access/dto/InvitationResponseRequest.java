@@ -1,10 +1,11 @@
 package com.example.everme.access.dto;
 
 import lombok.Data;
+import jakarta.validation.constraints.NotBlank;
 
 @Data
 public class InvitationResponseRequest {
     // ACCEPT(수락) 또는 REJECT(거절)
-    @jakarta.validation.constraints.NotBlank
+    @NotBlank
     private String decision;
 }

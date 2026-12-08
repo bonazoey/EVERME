@@ -8,6 +8,7 @@ import lombok.AllArgsConstructor;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 
 /**
  * 서비스가 의존하는 LLM 기능 인터페이스. 구현은 OpenAiClient, 테스트는 가짜 구현을 쓴다.
@@ -83,7 +84,7 @@ public interface Ai {
   // 도구와 최종 구조화 답변을 같은 Responses 흐름에서 스트리밍한다.
   default Map<String, Object> streamRespond(String instructions, List<Object> input,
       Map<String, Object> schema, List<Map<String, Object>> tools, Consumer<String> onChunk,
-      java.util.function.BooleanSupplier cancelled) {
+      BooleanSupplier cancelled) {
     throw new UnsupportedOperationException("Responses streaming is unavailable");
   }
 

@@ -16,6 +16,7 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import com.example.everme.member.controller.GoogleOAuthController;
 import com.example.everme.member.controller.MemberController;
 import com.example.everme.member.dto.ProfileRequest;
 import com.example.everme.member.dto.SettingsRequest;
@@ -30,7 +31,8 @@ public class ApiErrorHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException exception,
             HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         Class<?> requestType = exception.getParameter().getParameterType();
-        if (exception.getParameter().getContainingClass() == MemberController.class
+        Class<?> controller = exception.getParameter().getContainingClass();
+        if ((controller == MemberController.class || controller == GoogleOAuthController.class)
                 && requestType != ProfileRequest.class && requestType != SettingsRequest.class) {
             return error(422, "입력한 정보를 확인해 주세요.", headers);
         }

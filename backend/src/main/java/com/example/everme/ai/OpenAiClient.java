@@ -8,11 +8,14 @@ import java.util.List;
 import java.util.Map.Entry;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.SimpleLoggerAdvisor;
 import org.springframework.ai.chat.metadata.Usage;
+import org.springframework.ai.chat.metadata.DefaultUsage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -231,7 +234,7 @@ public class OpenAiClient implements Ai {
       final ChatResponse[] last = {null};
       final Usage[] observedUsage = {null};
       final String[] observedFinish = {null};
-      Consumer<String> contextualChunk = com.example.everme.common.Log.wrapConsumer(onChunk);
+      Consumer<String> contextualChunk = Log.wrapConsumer(onChunk);
       timing.mark("prepared");
       timing.input(instructions, variable, schema, List.of(), effort);
       chatClient.prompt().system(instructions).user(variable).options(options)
@@ -323,7 +326,7 @@ public class OpenAiClient implements Ai {
   @Override
   public Map<String, Object> streamRespond(String instructions, List<Object> input,
       Map<String, Object> schema, List<Map<String, Object>> tools, Consumer<String> onChunk,
-      java.util.function.BooleanSupplier cancelled) {
+      BooleanSupplier cancelled) {
     transport.beginRequestTracking();
     try (Log.LlmTiming timing = formatter.llmTiming("answer", models.get("answer"), "tools_stream")) {
       Map<String, Object> body = JsonUtils.object();
@@ -344,11 +347,11 @@ public class OpenAiClient implements Ai {
       }, cancelled);
       timing.mark("complete");
       Map<String, Object> usage = JsonUtils.map(result.get("usage"));
-      timing.usage(usage.isEmpty() ? null : new org.springframework.ai.chat.metadata.DefaultUsage(
+      timing.usage(usage.isEmpty() ? null : new DefaultUsage(
           JsonUtils.integer(usage.get("input_tokens")), JsonUtils.integer(usage.get("output_tokens")), null, usage));
       timing.success();
       return result;
-    } catch (java.util.concurrent.CancellationException failure) {
+    } catch (CancellationException failure) {
       throw failure;
     } catch (ApiException failure) {
       throw failure;

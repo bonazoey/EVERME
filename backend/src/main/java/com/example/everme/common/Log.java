@@ -1,12 +1,15 @@
 package com.example.everme.common;
 
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.UUID;
 import org.slf4j.MDC;
 import java.util.List;
+import java.util.Set;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.messages.Message;
@@ -198,17 +201,17 @@ public final class Log {
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> copy = JsonUtils.object();
             String type = JsonUtils.text(map.get("type"));
-            boolean protocolItem = java.util.Set.of("function", "function_call", "function_call_output", "reasoning", "message").contains(type);
+            boolean protocolItem = Set.of("function", "function_call", "function_call_output", "reasoning", "message").contains(type);
             for (Map.Entry<?, ?> entry : map.entrySet()) {
                 String key = entry.getKey().toString();
-                if (java.util.Set.of("call_id", "item_id", "response_id", "requestId", "callId").contains(key)) continue;
+                if (Set.of("call_id", "item_id", "response_id", "requestId", "callId").contains(key)) continue;
                 if (protocolItem && "id".equals(key)) continue;
                 copy.put(key, protocolView(entry.getValue()));
             }
             return copy;
         }
         if (value instanceof List<?> list) {
-            List<Object> copy = new java.util.ArrayList<>();
+            List<Object> copy = new ArrayList<>();
             for (Object item : list) copy.add(protocolView(item));
             return copy;
         }
@@ -290,7 +293,7 @@ public final class Log {
         };
     }
 
-    public static <T> java.util.function.Consumer<T> wrapConsumer(java.util.function.Consumer<T> action) {
+    public static <T> Consumer<T> wrapConsumer(Consumer<T> action) {
         State captured = CURRENT.get();
         Map<String, String> context = MDC.getCopyOfContextMap();
         return value -> {

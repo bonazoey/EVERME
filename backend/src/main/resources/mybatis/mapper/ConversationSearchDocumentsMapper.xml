@@ -41,6 +41,7 @@
   ]]></select>
   <select id="selectAllIndexPairs" resultType="map">
     SELECT m.id,m.session_id,m.pair_no,m.sequence_no,m.user_text,m.assistant_text,m.access_level,
+      m.metadata->'response'->>'openingQuestion' AS opening_question,
       m.metadata->>'knowledge_raw_version' AS raw_version,<include refid="fingerprint"/> AS fingerprint
     FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
     WHERE m.session_id=#{sessionId} AND s.is_active AND m.metadata->>'deleted_at' IS NULL

@@ -751,6 +751,12 @@ export default function ChatContent({
       }
     }
   }
+  // 음성 세션은 시작할 때 받은 콜백을 끝까지 쓰므로, 매 턴 최신 send(선택 질문·대화 상태)를 호출하도록 ref로 넘긴다.
+  const sendRef = useRef(send);
+  useEffect(() => {
+    sendRef.current = send;
+  });
+
   function stopResponse() {
     const activeStream = streamRef.current;
     if (!activeStream) return;
@@ -842,28 +848,53 @@ export default function ChatContent({
       setEditing(false);
     }
   }
+  // 정정·재생성 답변을 기존 답변 자리에 스트리밍한다. 실패하거나 중단되면 원래 발언·답변으로 되돌린다.
+  async function rewriteTurn(turn, userText, request) {
+    const controller = new AbortController();
+    const requestId = createUuid();
+    const replaceTurn = (update) => setSentTurns((previous) =>
+      previous.map((item) => item.id === turn.id ? update(item) : item));
+    streamRef.current = { controller, requestId };
+    setEditing(true);
+    setRegeneratingTurn(turn.id);
+    setError("");
+    stopAudio();
+    replaceTurn((item) => ({ ...item, user: userText, assistant: "" }));
+    try {
+      const data = await request(requestId, controller.signal, (delta) => {
+        if (controller.signal.aborted) return;
+        replaceTurn((item) => ({ ...item, assistant: item.assistant + delta }));
+      });
+      if (!data) {
+        replaceTurn(() => turn);
+        return null;
+      }
+      setSentTurns(data.turns.map((item) => ({
+        id: item.id, user: item.user_text, assistant: item.assistant_text,
+      })));
+      return data;
+    } catch (failure) {
+      replaceTurn(() => turn);
+      throw failure;
+    } finally {
+      if (streamRef.current?.requestId === requestId) streamRef.current = null;
+      setRegeneratingTurn(null);
+      setEditing(false);
+    }
+  }
   async function regenerateTurn(index) {
     const turn = sentTurns[index];
     const id = sessionIdRef.current ?? conversationId;
     if (viewer || !jwt || !id || !turn?.id || editing || sending) return;
-    setEditing(true);
-    setRegeneratingTurn(turn.id);
-    setError("");
     setAnswerFeedback((previous) => ({ ...previous, [index]: "답변을 다시 작성하고 있어요…" }));
     try {
-      stopAudio();
-      const { data } = await regenerateOwnerMessage(jwt, id, turn.id);
-      setSentTurns(data.turns.map((item) => ({
-        id: item.id, user: item.user_text, assistant: item.assistant_text,
-      })));
-      setAnswerFeedback((previous) => ({ ...previous, [index]: "답변을 다시 작성했어요." }));
+      const data = await rewriteTurn(turn, turn.user, (requestId, signal, onDelta) =>
+        regenerateOwnerMessage(jwt, id, turn.id, requestId, signal, onDelta));
+      setAnswerFeedback((previous) => ({ ...previous, [index]: data ? "답변을 다시 작성했어요." : undefined }));
     } catch (failure) {
       setAnswerFeedback((previous) => ({ ...previous,
-        [index]: failure.response?.data?.message ?? "답변을 다시 작성하지 못했습니다. 다시 시도해 주세요.",
+        [index]: failure.message ?? "답변을 다시 작성하지 못했습니다. 다시 시도해 주세요.",
       }));
-    } finally {
-      setRegeneratingTurn(null);
-      setEditing(false);
     }
   }
   async function saveCorrection(event) {
@@ -872,20 +903,14 @@ export default function ChatContent({
     const turn = sentTurns[correctingTurn];
     const id = sessionIdRef.current ?? conversationId;
     if (!text || !jwt || !id || !turn?.id || editing || sending) return;
-    setEditing(true);
-    setError("");
+    // 정정한 발언 아래에 새 답변이 나오는 모습을 보이도록 모달을 먼저 닫는다.
+    closeModal();
+    setAnswerFeedback({});
     try {
-      stopAudio();
-      const { data } = await correctOwnerMessage(jwt, id, turn.id, text);
-      setSentTurns(data.turns.map((item) => ({
-        id: item.id, user: item.user_text, assistant: item.assistant_text,
-      })));
-      setAnswerFeedback({});
-      closeModal();
+      await rewriteTurn(turn, text, (requestId, signal, onDelta) =>
+        correctOwnerMessage(jwt, id, turn.id, text, requestId, signal, onDelta));
     } catch (failure) {
-      setError(failure.response?.data?.message ?? "발언을 정정하지 못했습니다.");
-    } finally {
-      setEditing(false);
+      setError(failure.message ?? "발언을 정정하지 못했습니다.");
     }
   }
   const questionSets = defaultQuestionSets;
@@ -1174,7 +1199,7 @@ export default function ChatContent({
                           </>
                         )
                       ) : (
-                        !turn.assistant && sending && index === turns.length - 1 ? (
+                        !turn.assistant && ((sending && index === turns.length - 1) || (turn.id && regeneratingTurn === turn.id)) ? (
                           <p role="status" className="text-muted">답변을 준비하고 있어요</p>
                         ) : (
                         <>
@@ -1277,7 +1302,7 @@ export default function ChatContent({
             </div>
           ) : (
             !viewerBlocked && <ChatInput key={`${authRevision}:${authenticated}:${viewer}:${conversationId ?? "new"}`} jwt={jwt} onSend={send} onStop={viewer ? stopViewerResponse : stopResponse}
-              onVoiceTurn={viewer && !clone ? undefined : (text) => send(text, { voice: true })}
+              onVoiceTurn={viewer && !clone ? undefined : (text) => sendRef.current(text, { voice: true })}
               voiceApi={viewer ? viewerVoiceApi : undefined}
               onVoiceStart={() => { stopAudio(); setVoiceActive(true); }}
               onVoiceEnd={() => { setVoiceActive(false); }}

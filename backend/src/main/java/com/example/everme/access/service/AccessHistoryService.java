@@ -21,7 +21,6 @@ public class AccessHistoryService {
   public static final String MESSAGE_AUDIO = "message.audio";
   public static final String MESSAGE_READ = "message.read";
   public static final String SUMMARY_READ = "summary.read";
-  public static final String VOICE_RECOGNIZE = "voice.recognize";
 
   // 결과 상세 코드(reason_code)
   // 활성 권한이 없어 거부(초대 전·철회 후)

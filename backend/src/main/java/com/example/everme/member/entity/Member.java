@@ -1,15 +1,17 @@
 package com.example.everme.member.entity;
 
 import lombok.ToString;
+import lombok.AllArgsConstructor;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 import lombok.Data;
+import lombok.NoArgsConstructor;
 
 @Data
-@lombok.NoArgsConstructor
-@lombok.AllArgsConstructor
+@NoArgsConstructor
+@AllArgsConstructor
 public class Member {
     // 회원 기본 정보와 주요 기록을 담는 JSON 문자열. 인증 응답에는 노출하지 않는다.
     private String information;

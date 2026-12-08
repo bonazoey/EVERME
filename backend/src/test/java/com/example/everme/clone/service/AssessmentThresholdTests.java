@@ -43,15 +43,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.http.HttpStatus;
-import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.server.ResponseStatusException;
 
 class AssessmentThresholdTests {
   @Test
@@ -275,24 +272,6 @@ class AssessmentThresholdTests {
           .header("Authorization", "Bearer viewer"))
           .andExpect(MockMvcResultMatchers.status().isForbidden());
       verify(history).recordDeniedAccess("owner", "viewer", 1L, AccessHistoryService.MESSAGE_READ, AccessHistoryService.LEVEL_EXCEEDED, 2);
-    }
-
-    @Test
-    void speechUploadsReuseAudioServiceAndCheckCurrentGrant() throws Exception {
-      var file = new MockMultipartFile("file", "voice.wav", "audio/wav", new byte[] {1});
-      when(audio.transcribeAudio(any())).thenReturn("transcript");
-      mvc.perform(MockMvcRequestBuilders.multipart("/api/viewer/1/speech")
-          .file(file).header("Authorization", "Bearer viewer"))
-          .andExpect(MockMvcResultMatchers.jsonPath("$.text").value("transcript"));
-      mvc.perform(MockMvcRequestBuilders.multipart("/api/viewer/1/speech")
-          .header("Authorization", "Bearer viewer"))
-          .andExpect(MockMvcResultMatchers.status().isBadRequest());
-      when(access.requireCloneAccess("owner", "viewer")).thenThrow(new ResponseStatusException(
-          HttpStatus.FORBIDDEN, "revoked"));
-      mvc.perform(MockMvcRequestBuilders.multipart("/api/viewer/1/speech")
-          .file(file).header("Authorization", "Bearer viewer"))
-          .andExpect(MockMvcResultMatchers.status().isForbidden());
-      verify(audio, times(1)).transcribeAudio(any());
     }
   }
   private final AnalysisService analysis = mock(AnalysisService.class);

@@ -29,6 +29,12 @@ public class MessageWriter {
     return "USER: " + user + "\nASSISTANT: " + assistant;
   }
 
+  // 첫 발언 전에 AI가 던진 추천 질문이 있으면 ASSISTANT → USER → ASSISTANT 순서로 원문을 구성한다.
+  public static String formatConversationContent(String openingQuestion, String user, String assistant) {
+    if (openingQuestion == null || openingQuestion.isBlank()) return formatConversationContent(user, assistant);
+    return "ASSISTANT: " + openingQuestion + "\n" + formatConversationContent(user, assistant);
+  }
+
   public Map<String, Object> buildMessageMetadata(String owner, String actor, Long session, String type) {
     Map<String, Object> meta = JsonUtils.object();
     meta.put("owner_email", owner.toString());
@@ -91,7 +97,7 @@ public class MessageWriter {
     }
     messageDao.insertSessionMessage(
             id,
-            formatConversationContent(user, assistant),
+            formatConversationContent(JsonUtils.text(JsonUtils.path(response, "openingQuestion")), user, assistant),
             vector == null ? null : Vectors.format(vector),
             JsonUtils.write(json, meta),
             "owner".equals(type) ? "pending" : "saved");

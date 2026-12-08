@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.example.everme.clone.support.Catalog;
+import com.example.everme.common.JsonUtils;
 
 // 구조화 응답과 도구 호출의 JSON 스키마를 정의하고 근거 부족은 NULL로 구분한다.
 public class AiSchemas {
@@ -73,8 +74,8 @@ public class AiSchemas {
   // 근거 선택은 내부 검증용이며 기존 owner 응답에는 노출하지 않는다.
   public Map<String, Object> ownerKnowledgeReply() {
     Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
-    for (Map.Entry<String, Object> entry : com.example.everme.common.JsonUtils.map(ownerReplyWithClassification().get("properties")).entrySet())
-      properties.put(entry.getKey(), com.example.everme.common.JsonUtils.map(entry.getValue()));
+    for (Map.Entry<String, Object> entry : JsonUtils.map(ownerReplyWithClassification().get("properties")).entrySet())
+      properties.put(entry.getKey(), JsonUtils.map(entry.getValue()));
     properties.put("selectedMessageIds", array(string()));
     return object(properties);
   }

@@ -6,6 +6,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import com.example.everme.member.entity.AuthSessions;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -34,7 +35,7 @@ import jakarta.servlet.http.HttpServletResponse;
 public class JwtService {
     private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^\\s@]+@[^\\s@]+$");
     private static final String DEVICE_COOKIE = "everme_device";
-    private static final long ACCESS_SECONDS = 15 * 60 * 4 * 24;
+    private static final long ACCESS_SECONDS = 15 * 60;
     private static final long REFRESH_SECONDS = 14 * 24 * 60 * 60;
     private static final String DEVICE_ATTRIBUTE = JwtService.class.getName() + ".deviceId";
     private final SecretKey secretKey;
@@ -60,8 +61,8 @@ public class JwtService {
         String agent = "", ip = "";
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
             HttpServletRequest request = attributes.getRequest();
-            agent = request.getHeader("User-Agent") == null ? "" : request.getHeader("User-Agent");
-            ip = request.getRemoteAddr() == null ? "" : request.getRemoteAddr();
+            agent = Objects.requireNonNullElse(request.getHeader("User-Agent"), "");
+            ip = Objects.requireNonNullElse(request.getRemoteAddr(), "");
             deviceId = browserDeviceId(request, attributes.getResponse());
         }
         if (authSessionDao.selectMemberEmailForUpdate(email) == null) {
@@ -150,17 +151,19 @@ public class JwtService {
 
     // Authorization 헤더에서 토큰을 꺼내 서명·만료와 이메일을 검증한다.
     public String requireAccessTokenEmail(String authorization) {
+        return accessClaims(authorization).getSubject();
+    }
+
+    // 액세스 토큰을 한 번만 파싱해 서명·만료·이메일·활성 세션을 검증한다. 빈 토큰은 parseToken에서 거절한다.
+    private Claims accessClaims(String authorization) {
         if (authorization == null || !authorization.startsWith("Bearer ")) {
             throw new JwtException("유효하지 않은 인증 정보입니다.");
         }
-        String token = authorization.substring(7);
-        if (token.isBlank())
-            throw new JwtException("유효하지 않은 토큰입니다.");
-        Claims claims = parseToken(token, "access");
-        String email = claims.getSubject();
-        UUID id = UUID.fromString(claims.getId());
-        if (!authSessionDao.selectSessionActive(id, email)) throw new JwtException("종료된 로그인 세션입니다.");
-        return email;
+        Claims claims = parseToken(authorization.substring(7), "access");
+        if (!authSessionDao.selectSessionActive(UUID.fromString(claims.getId()), claims.getSubject())) {
+            throw new JwtException("종료된 로그인 세션입니다.");
+        }
+        return claims;
     }
 
     private Claims parseToken(String token, String type) {
@@ -178,17 +181,16 @@ public class JwtService {
             throw new JwtException("유효하지 않은 토큰입니다.");
         }
 
-        UUID id;
-        try { id = UUID.fromString(claims.getId()); }
-        catch (RuntimeException exception) { throw new JwtException("유효하지 않은 로그인 세션입니다."); }
+        try {
+            UUID.fromString(claims.getId());
+        } catch (RuntimeException exception) {
+            throw new JwtException("유효하지 않은 로그인 세션입니다.");
+        }
         return claims;
     }
 
     public UUID requireSessionId(String authorization) {
-        requireAccessTokenEmail(authorization);
-        String token = authorization.substring(7);
-        String id = Jwts.parser().verifyWith(secretKey).build().parseSignedClaims(token).getPayload().getId();
-        return UUID.fromString(id);
+        return UUID.fromString(accessClaims(authorization).getId());
     }
 
     public List<AuthSessions> getActiveSessions(String email) {

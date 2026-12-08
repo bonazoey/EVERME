@@ -27,14 +27,14 @@
 
 | 컨트롤러 | 메서드 | 경로 | 입력 | 기능 |
 | --- | --- | --- | --- | --- |
-| MemberController | GET | `/api/member/oauth/google` | 세션 | Google 로그인 시작. state·PKCE 생성 후 Google로 리다이렉트. |
-| MemberController | GET | `/api/member/oauth/google/callback` | code, state, error | OAuth 콜백 검증 후 프론트엔드로 리다이렉트. |
-| MemberController | POST | `/api/member/oauth/google/result` | 세션 | 로그인·가입 결과를 한 번 교환. 2단계 인증 대상은 challenge 반환. |
-| MemberController | GET | `/api/member/oauth/google/signup` | 세션 | Google 가입 대기 이메일·이름 조회. |
-| MemberController | POST | `/api/member/oauth/google/signup` | GoogleSignupRequest | Google 인증 신원으로 회원가입 후 JWT 발급. |
-| MemberController | GET | `/api/member/oauth/google/connection` | Authorization | Google 계정 연결 상태 조회. |
-| MemberController | POST | `/api/member/oauth/google/connection` | Authorization, 세션 | 로그인한 회원의 Google 계정 연결 시작. |
-| MemberController | DELETE | `/api/member/oauth/google/connection` | Authorization, password | 비밀번호 확인 후 Google 계정 연결 해제. |
+| GoogleOAuthController | GET | `/api/member/oauth/google` | 세션 | Google 로그인 시작. state·PKCE 생성 후 Google로 리다이렉트. |
+| GoogleOAuthController | GET | `/api/member/oauth/google/callback` | code, state, error | OAuth 콜백 검증 후 프론트엔드로 리다이렉트. |
+| GoogleOAuthController | POST | `/api/member/oauth/google/result` | 세션 | 로그인·가입 결과를 한 번 교환. 2단계 인증 대상은 challenge 반환. |
+| GoogleOAuthController | GET | `/api/member/oauth/google/signup` | 세션 | Google 가입 대기 이메일·이름 조회. |
+| GoogleOAuthController | POST | `/api/member/oauth/google/signup` | GoogleSignupRequest | Google 인증 신원으로 회원가입 후 JWT 발급. |
+| GoogleOAuthController | GET | `/api/member/oauth/google/connection` | Authorization | Google 계정 연결 상태 조회. |
+| GoogleOAuthController | POST | `/api/member/oauth/google/connection` | Authorization, 세션 | 로그인한 회원의 Google 계정 연결 시작. |
+| GoogleOAuthController | DELETE | `/api/member/oauth/google/connection` | Authorization, password | 비밀번호 확인 후 Google 계정 연결 해제. |
 | AccessController | GET | `/api/access/members` | 경로/쿼리 | FR-071,074,075: 정보이용자 목록. |
 | AccessController | PATCH | `/api/access/members/{memberId}/level` | AccessRequest | FR-074,075,077-05: 개별 최대 접근 등급 변경. |
 | AccessController | DELETE | `/api/access/members/{memberId}` | 경로/쿼리 | FR-076: 이용 권한 철회. |
@@ -79,13 +79,10 @@
 | OwnerConversationController | PATCH | `/api/owner/{conversationId}` | TitleRequest | FR-022; 화면: 대화 제목 변경. |
 | OwnerConversationController | DELETE | `/api/owner/{conversationId}` | 경로/쿼리 | FR-027; NFR-013: 세션 논리 비활성화. |
 | OwnerConversationController | POST | `/api/owner/{conversationId}/messages` | MessageRequest | FR-009,014~016,021: 사용자 메시지 저장·AI 대화. 정보 추출·ETL 예약은 후속 서비스 내부 작업. |
-| OwnerConversationController | GET | `/api/owner/{conversationId}/messages/{messageId}/events` | 경로/쿼리 | FR-013: 응답 스트림 구독 (향후 SSE). |
 | OwnerConversationController | POST | `/api/owner/{conversationId}/messages/{messageId}/stop` | 경로/쿼리 | FR-018: 응답 생성·음성 출력 중단. |
-| OwnerConversationController | PATCH | `/api/owner/{conversationId}/messages/{messageId}` | MessageRequest | FR-026: 미분석 발언 정정과 AI 답변 재생성. 성공 시 갱신된 대화 상세 반환(200). |
-| OwnerConversationController | POST | `/api/owner/{conversationId}/messages/{messageId}/regenerate` | 없음 | 본인 미분석 발언을 유지하고 AI 답변만 재생성. 갱신된 대화 상세 반환(200). |
+| OwnerConversationController | PATCH | `/api/owner/{conversationId}/messages/{messageId}` | MessageRequest, 쿼리 `requestId` | FR-026: 미분석 발언 정정과 AI 답변 재생성. 새 답변을 SSE(`ready`·`delta`·`done`·`error`)로 스트리밍하고 `done`에 갱신된 대화 상세를 담는다. `POST /api/owner/stream/{requestId}/stop`으로 중단하면 저장하지 않는다. |
+| OwnerConversationController | POST | `/api/owner/{conversationId}/messages/{messageId}/regenerate` | 쿼리 `requestId` | 본인 미분석 발언을 유지하고 AI 답변만 재생성. 정정과 같은 SSE 형식으로 스트리밍하고 `done`에 갱신된 대화 상세를 담는다. |
 | OwnerConversationController | DELETE | `/api/owner/{conversationId}/messages/{messageId}` | 경로/쿼리 | 메시지 논리 비활성화. 마지막 메시지 삭제 시 대화방도 `sessions.is_active=false`로 변경. 200 응답의 `conversationDeleted`로 대화방 삭제 여부 반환. |
-| OwnerConversationController | POST | `/api/owner/speech` | multipart file | 인증된 사용자의 첫 메시지 작성 전 음성 인식. 대화를 생성하지 않음. |
-| OwnerConversationController | POST | `/api/owner/{conversationId}/speech` | multipart file | FR-010,012,020: 사용자 음성 인식 요청. |
 | OwnerConversationController | GET | `/api/owner/{conversationId}/messages/{messageId}/audio` | 경로/쿼리 | FR-011: 사용자 대화 AI 응답 음성 조회. |
 | OwnerConversationController | GET | `/api/owner/topics` | 없음 | FR-017: 대화 주제 추천. |
 | OwnerConversationController | POST | `/api/owner/realtime` | application/sdp | JWT 인증 후 WebRTC 음성 입력 연결 생성. `{id,sdp}` 반환. 자동 답변은 비활성화하며 기존 메시지 API로 생성·저장한 답변은 별도 음성 API의 전사 일치 검증 후 재생. |
@@ -101,7 +98,6 @@
 | ViewerConversationController | DELETE | `/api/viewer/{conversationId}/messages/{messageId}` | 경로/쿼리 | FR-027; NFR-013: 메시지 논리 비활성화. |
 | ViewerConversationController | GET | `/api/viewer/{conversationId}/context` | 경로/쿼리 | FR-029,070: 본인 대화 요약과 최근 문맥. 기존 요약은 등급 하향 후에도 유지. |
 | ViewerConversationController | GET | `/api/viewer/{conversationId}/messages/{messageId}/evidence` | 경로/쿼리 | FR-064,069; NFR-023: 응답 지식 버전·출처 조회. 원문은 현재 권한 검사와 마스킹 후 제공 예정. |
-| ViewerConversationController | POST | `/api/viewer/{conversationId}/speech` | multipart file | FR-059: 대변인 질문 음성 인식 요청. |
 | ViewerConversationController | GET | `/api/viewer/{conversationId}/messages/{messageId}/audio` | 경로/쿼리 | FR-059: 현재 권한 내 검증된 대변인 답변 음성 조회. |
 
 ## 요청과 정책
@@ -144,10 +140,10 @@
 | [FR-007 회원탈퇴](https://app.notion.com/5fe1a5bdc5208313a8fd01834e6b6b1e) | 확정 | `DELETE /member` |
 | [FR-008 약관 및 동의 관리](https://app.notion.com/8071a5bdc52082ffab00014440d14a09) | 확정 | 프론트에 약관 하드코딩; `POST /api/auth/signup`에서 agreedToTerms 수신; 동의 테이블 없음 |
 | [FR-009 텍스트 대화](https://app.notion.com/a851a5bdc52082c791d8011f1b7dacfe) | 확정 | `POST /api/owner/{conversationId}/messages`<br>`POST /api/viewer/{conversationId}/messages` |
-| [FR-010 실시간 음성 인식](https://app.notion.com/6bb1a5bdc5208282bd050131fda8dcbf) | 확정 | `POST /api/owner/{conversationId}/speech`<br>`POST /api/viewer/{conversationId}/speech` |
+| [FR-010 실시간 음성 인식](https://app.notion.com/6bb1a5bdc5208282bd050131fda8dcbf) | 확정 | `POST /api/owner/realtime`<br>`POST /api/viewer/realtime` |
 | [FR-011 실시간 음성 출력](https://app.notion.com/a391a5bdc520831f9f0b81b533056688) | 확정 | `GET /api/owner/{conversationId}/messages/{messageId}/audio`<br>`GET /api/viewer/{conversationId}/messages/{messageId}/audio` |
 | [FR-012 음성 대화 모드](https://app.notion.com/c4b1a5bdc520828e97ab010de3a5900a) | 확정 | 프론트엔드 모드 전환 및 음성 입출력 API |
-| [FR-013 스트리밍 응답](https://app.notion.com/46b1a5bdc52082deb61681b17873af27) | 확정 | `GET /api/owner/{conversationId}/messages/{messageId}/events`<br>`GET /api/viewer/{conversationId}/messages/{messageId}/events` |
+| [FR-013 스트리밍 응답](https://app.notion.com/46b1a5bdc52082deb61681b17873af27) | 확정 | `POST /api/owner/stream`<br>`POST /api/owner/{conversationId}/messages/stream`<br>`GET /api/viewer/{conversationId}/messages/{messageId}/events` |
 | [FR-014 대화 맥락 유지](https://app.notion.com/dc31a5bdc52082e885e4810a4894b497) | 확정 | 후속 내부/UI/운영; 메시지 응답 생성에 통합 |
 | [FR-015 개인화 대화](https://app.notion.com/1eb1a5bdc52083cbb7640179ff5549ee) | 확정 | 후속 내부/UI/운영; 메시지 응답 생성에 통합 |
 | [FR-016 능동적 질문](https://app.notion.com/2171a5bdc52083c1923781314cd1b6dd) | 확정 | 후속 내부/UI/운영; 메시지 응답 생성에 통합 |

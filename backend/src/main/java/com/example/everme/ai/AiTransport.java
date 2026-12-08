@@ -5,17 +5,29 @@ import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
 
 import java.io.ByteArrayInputStream;
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.InterruptedIOException;
 import java.net.http.HttpClient;
+import java.net.http.HttpResponse;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import javax.net.ssl.SSLException;
 
@@ -32,6 +44,7 @@ import org.springframework.web.client.RestClient;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.exception.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.JsonParser;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -98,17 +111,17 @@ public final class AiTransport {
 
   // 스트림 본문은 버퍼링·자동 재시도하지 않고 완료 이벤트까지 순차 처리한다.
   public Map<String, Object> stream(String route, Map<String, Object> body,
-      java.util.function.Consumer<String> onText, java.util.function.BooleanSupplier cancelled) {
+      Consumer<String> onText, BooleanSupplier cancelled) {
     if (key.isBlank()) throw new ApiException(503, "OPENAI_API_KEY를 설정해 주세요.");
-    java.util.concurrent.atomic.AtomicReference<InputStream> active = new java.util.concurrent.atomic.AtomicReference<>();
-    java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean();
+    AtomicReference<InputStream> active = new AtomicReference<>();
+    AtomicBoolean finished = new AtomicBoolean();
     java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder(
-        java.net.URI.create(base.replaceAll("/+$", "") + route))
+        URI.create(base.replaceAll("/+$", "") + route))
         .timeout(Duration.ofMinutes(5)).header("Authorization", "Bearer " + key)
         .header("Content-Type", "application/json").header("Accept", "text/event-stream")
         .POST(java.net.http.HttpRequest.BodyPublishers.ofString(JsonUtils.write(json, body))).build();
-    java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<InputStream>> pending =
-        streamClient.sendAsync(request, java.net.http.HttpResponse.BodyHandlers.ofInputStream());
+    CompletableFuture<HttpResponse<InputStream>> pending =
+        streamClient.sendAsync(request, HttpResponse.BodyHandlers.ofInputStream());
     long deadline = System.nanoTime() + Duration.ofMinutes(5).toNanos();
     Thread worker = Thread.currentThread();
     Thread watcher = Thread.ofVirtual().name("responses-cancel").start(() -> {
@@ -126,10 +139,10 @@ public final class AiTransport {
       catch (IOException ignored) { /* 닫힌 연결은 호출 스레드에서 처리한다. */ }
     });
     try (Log.Timing timing = Log.timing("http" + route + ".stream")) {
-      java.net.http.HttpResponse<InputStream> response = pending.get();
+      HttpResponse<InputStream> response = pending.get();
       try (InputStream stream = response.body()) {
         active.set(stream);
-        if (cancelled.getAsBoolean()) throw new java.util.concurrent.CancellationException();
+        if (cancelled.getAsBoolean()) throw new CancellationException();
         log.info("ai_http req={} route={} status={} retries=0 mode=stream", Log.requestNumber(), route, response.statusCode());
         if (response.statusCode() < 200 || response.statusCode() >= 300)
           throw new ApiException(response.statusCode() == 429 ? 429 : 502, "OpenAI 스트리밍 요청 실패 (HTTP " + response.statusCode() + ").");
@@ -139,9 +152,9 @@ public final class AiTransport {
       }
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();
-      throw new java.util.concurrent.CancellationException();
-    } catch (IOException | java.util.concurrent.ExecutionException failure) {
-      if (cancelled.getAsBoolean() || worker.isInterrupted()) throw new java.util.concurrent.CancellationException();
+      throw new CancellationException();
+    } catch (IOException | ExecutionException failure) {
+      if (cancelled.getAsBoolean() || worker.isInterrupted()) throw new CancellationException();
       throw new ApiException(502, "OpenAI 스트리밍 연결이 완료되지 않았습니다.");
     } finally {
       finished.set(true);
@@ -151,34 +164,55 @@ public final class AiTransport {
   }
 
   // SSE data 행을 이벤트 단위로 합쳐 UTF-8 분할·여러 줄·usage 전용 완료를 처리한다.
-  Map<String, Object> readEvents(InputStream stream, java.util.function.Consumer<String> onText,
-      java.util.function.BooleanSupplier cancelled) throws IOException {
-    java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8));
+  Map<String, Object> readEvents(InputStream stream, Consumer<String> onText,
+      BooleanSupplier cancelled) throws IOException {
+    BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
     StringBuilder data = new StringBuilder();
     Map<String, Object> completed = null;
     String line;
     while ((line = reader.readLine()) != null) {
-      if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+      if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new CancellationException();
       if (line.isEmpty()) {
         if (data.isEmpty()) continue;
         Map<String, Object> event = JsonUtils.map(json.readerFor(Object.class)
-            .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION).readValue(data.toString()));
+            .with(JsonParser.Feature.STRICT_DUPLICATE_DETECTION).readValue(data.toString()));
         data.setLength(0);
         String type = JsonUtils.text(event.get("type"));
         if ("response.output_text.delta".equals(type)) onText.accept(JsonUtils.text(event.get("delta")));
         else if ("response.completed".equals(type)) {
           completed = JsonUtils.map(event.get("response"));
           break;
-        } else if (java.util.Set.of("error", "response.failed", "response.incomplete").contains(type))
+        } else if (Set.of("error", "response.failed", "response.incomplete").contains(type)) {
+          logStreamError(type, event);
           throw ApiException.badGateway("모델 스트리밍 응답이 완료되지 않았습니다.");
+        }
       } else if (line.startsWith("data:")) {
         if (!data.isEmpty()) data.append('\n');
         data.append(line.substring(5).stripLeading());
       }
     }
-    if (completed == null || !"completed".equals(completed.get("status")))
+    if (completed == null || !"completed".equals(completed.get("status"))) {
+      log.warn("ai_stream_error req={} type=missing_completed status={}", Log.requestNumber(),
+          completed == null ? "none" : logValue(JsonUtils.text(completed.get("status"), "unavailable")));
       throw ApiException.badGateway("모델 스트리밍 완료 응답이 없습니다.");
+    }
     return completed;
+  }
+
+  // 스트림 중 받은 error·response.failed·response.incomplete 이벤트의 원인을 기록하는 메소드
+  private void logStreamError(String type, Map<String, Object> event) {
+    Object response = event.get("response");
+    Object error = "error".equals(type)
+        ? (event.get("error") != null ? event.get("error") : event)
+        : JsonUtils.path(response, "error");
+    log.warn("ai_stream_error req={} type={} errorCode={} errorType={} errorMessage={} incompleteReason={}",
+        Log.requestNumber(),
+        type,
+        logValue(JsonUtils.text(JsonUtils.path(error, "code"), "unavailable")),
+        logValue(JsonUtils.text(JsonUtils.path(error, "type"), "unavailable")),
+        logValue(JsonUtils.text(JsonUtils.path(error, "message"), "unavailable")),
+        logValue(JsonUtils.text(JsonUtils.path(JsonUtils.path(response, "incomplete_details"), "reason"),
+            "unavailable")));
   }
 
   public String baseUrl() {

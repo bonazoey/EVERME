@@ -1,20 +1,26 @@
 package com.example.everme.access.dto;
 
 import java.util.UUID;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 
 import lombok.Data;
 
 @Data
 public class InvitationRequest {
-    @jakarta.validation.constraints.NotBlank
-    @jakarta.validation.constraints.Email
-    @jakarta.validation.constraints.Size(max = 254)
+    @NotBlank
+    @Email
+    @Size(max = 254)
     private String email;
 
     // 최대 접근 등급 L1~L4
-    @jakarta.validation.constraints.NotNull
-    @jakarta.validation.constraints.Min(1)
-    @jakarta.validation.constraints.Max(4)
+    @NotNull
+    @Min(1)
+    @Max(4)
     private Integer maxAccessLevel;
 
 

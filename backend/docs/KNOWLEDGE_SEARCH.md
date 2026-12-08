@@ -31,7 +31,7 @@ owner는 Responses 도구 탐색에서 바로 최종 구조화 답변을 생성�
 
 검색 결과는 사용자 발언 600자·assistant 발언 300자·문맥 문서 1,200자까지 발췌한다. 잘린 결과와 문맥 문서는 `requiresRead=true`이며 원문 조회 전에는 사실 근거가 아니다. `readConversation`은 전체 문답을 유지한다. 같은 메시지의 본문은 다음 모델 입력에 한 번만 제공하고, 나머지는 `referenceOnly=true`로 표시한다. owner 최종 내부 응답의 `selectedMessageIds`는 이번 요청에서 확인한 원문인지 검사한 뒤 클라이언트 응답에서 제거한다.
 
-`knowledge.owner-unified-enabled=false` 또는 `KNOWLEDGE_OWNER_UNIFIED_ENABLED=false`는 owner의 기존 검색·답변 분리 흐름으로 복귀한다. 기본값은 true이며 중복 제거·발췌·정수 로그는 두 경로 모두 적용한다. 데이터 마이그레이션이나 재임베딩은 필요하지 않다.
+지식 검색을 사용할 수 없으면 owner는 관련 과거 발언을 미리 찾아 `pastUserStatements`로 넣고 도구 없이 답한다. 별도의 검색 계획 호출 후 답하는 분리 흐름과 `knowledge.owner-unified-enabled` 설정은 제거했다.
 
 ## 로그와 측정
 

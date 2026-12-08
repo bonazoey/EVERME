@@ -1,18 +1,27 @@
 package com.example.everme.conversation.service;
 
-import com.example.everme.member.service.EvermeSettingsService;
+import com.example.everme.conversation.support.AudioJob;
+import com.example.everme.conversation.support.AudioListener;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.http.WebSocket;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 
 class OwnerAudioConnectionTest {
-    private final OwnerAudioService service = new OwnerAudioService(new ObjectMapper(),
-        mock(EvermeSettingsService.class), "https://example.test/v1", "test", "test", "test");
+    private final ObjectMapper json = new ObjectMapper();
 
     private WebSocket socket() {
         WebSocket socket = mock(WebSocket.class);
@@ -20,7 +29,7 @@ class OwnerAudioConnectionTest {
         return socket;
     }
 
-    private void complete(OwnerAudioService.AudioListener listener, WebSocket socket, String text) {
+    private void complete(AudioListener listener, WebSocket socket, String text) {
         listener.onText(socket, "{\"type\":\"response.output_audio.delta\",\"delta\":\"AAA=\"}", true);
         listener.onText(socket, "{\"type\":\"response.done\",\"response\":{\"status\":\"completed\",\"output\":[{\"content\":[{\"transcript\":\""
             + text + "\"}]}]}}", true);
@@ -29,17 +38,17 @@ class OwnerAudioConnectionTest {
     @Test
     void reusesSocketWithoutMixingSegmentAudioOrTranscripts() {
         WebSocket socket = socket();
-        OwnerAudioService.AudioListener listener = service.new AudioListener("marin");
+        AudioListener listener = new AudioListener(json, "marin");
         listener.onOpen(socket);
-        OwnerAudioService.AudioJob first = new OwnerAudioService.AudioJob();
+        AudioJob first = new AudioJob();
         listener.start(first, "첫 문장.");
         complete(listener, socket, "첫 문장!");
-        byte[] firstWav = first.completed.join();
+        byte[] firstWav = first.getCompleted().join();
         listener.clearJob();
-        OwnerAudioService.AudioJob second = new OwnerAudioService.AudioJob();
+        AudioJob second = new AudioJob();
         listener.start(second, "AI 두 번째.");
         complete(listener, socket, "ai 두 번째!");
-        assertArrayEquals(firstWav, second.completed.join());
+        assertArrayEquals(firstWav, second.getCompleted().join());
         assertEquals(46, firstWav.length);
         verify(socket, times(3)).sendText(any(), eq(true));
         verify(socket, never()).abort();
@@ -48,23 +57,23 @@ class OwnerAudioConnectionTest {
     @Test
     void rejectsChangedTextAndDoesNotReuseClosedConnection() {
         WebSocket socket = socket();
-        OwnerAudioService.AudioListener listener = service.new AudioListener("marin");
+        AudioListener listener = new AudioListener(json, "marin");
         listener.onOpen(socket);
-        OwnerAudioService.AudioJob job = new OwnerAudioService.AudioJob();
+        AudioJob job = new AudioJob();
         listener.start(job, "원문");
         complete(listener, socket, "다른 문장");
-        assertTrue(job.completed.isCompletedExceptionally());
+        assertTrue(job.getCompleted().isCompletedExceptionally());
         listener.close();
         assertFalse(listener.usable());
-        OwnerAudioService.AudioJob next = new OwnerAudioService.AudioJob();
+        AudioJob next = new AudioJob();
         listener.start(next, "다음 문장");
-        assertTrue(next.completed.isCompletedExceptionally());
+        assertTrue(next.getCompleted().isCompletedExceptionally());
         verify(socket, times(2)).sendText(any(), eq(true));
     }
 
     @Test
     void idleErrorsDoNotThrowAndInvalidateConnection() {
-        OwnerAudioService.AudioListener listener = service.new AudioListener("marin");
+        AudioListener listener = new AudioListener(json, "marin");
         WebSocket socket = socket();
         listener.onOpen(socket);
         listener.onText(socket, "{\"type\":\"error\"}", true);

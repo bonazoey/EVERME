@@ -195,6 +195,11 @@ public class ContextService {
       for (Map<String, Object> pair : selected) {
         turns.add(Map.of("user", pair.get("user_text"), "assistant", pair.get("assistant_text")));
       }
+      // 첫 구간이면 첫 발언 전에 AI가 던진 추천 질문을 함께 넘겨 첫 답의 맥락을 요약에 남긴다.
+      String openingQuestion = JsonUtils.text(selected.getFirst().get("opening_question"));
+      if (segment == 1 && !openingQuestion.isBlank()) {
+        request.put("openingQuestion", openingQuestion);
+      }
       Ai.Result result =
           ai.structured(
               "summary",

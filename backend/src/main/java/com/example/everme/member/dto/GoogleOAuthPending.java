@@ -1,6 +1,5 @@
 package com.example.everme.member.dto;
 
-import com.example.everme.member.service.GoogleOAuthService.Identity;
 import java.time.Instant;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -9,6 +8,6 @@ import lombok.Getter;
 @Getter
 @AllArgsConstructor
 public final class GoogleOAuthPending {
-    private final Identity identity;
+    private final GoogleOAuthIdentity identity;
     private final Instant expiresAt;
 }

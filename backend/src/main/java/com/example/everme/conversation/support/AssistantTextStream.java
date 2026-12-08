@@ -2,6 +2,7 @@ package com.example.everme.conversation.support;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.function.Consumer;
+import java.util.concurrent.CancellationException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -49,7 +50,7 @@ public class AssistantTextStream {
                 output.accept(decoded.substring(emitted));
                 emitted = decoded.length();
             }
-        } catch (java.util.concurrent.CancellationException failure) {
+        } catch (CancellationException failure) {
             throw failure;
         } catch (Exception failure) {
             throw new IllegalArgumentException("스트리밍 응답을 해석할 수 없습니다.", failure);
