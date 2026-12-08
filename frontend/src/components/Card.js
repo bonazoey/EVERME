@@ -1,7 +1,8 @@
-export default function Card({ children, className = "" }) {
+export default function Card({ children, className = "", ...props }) {
   return (
     <section
-      className={`ui-card [border:1px_solid_var(--line)] rounded-xl p-6 bg-white m-[24px_0] [&_:where(h2)]:mb-6 [@media(max-width:_760px)]:p-5 ${className}`}
+      {...props}
+      className={`ui-card border-t border-line pt-5 m-[28px_0] [&_:where(h2)]:mb-4 [@media(max-width:_760px)]:pt-4 ${className}`}
     >
       {children}
     </section>

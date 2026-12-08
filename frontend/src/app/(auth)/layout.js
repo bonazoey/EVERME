@@ -3,7 +3,7 @@ import Link from "next/link";
 export default function AuthLayout({ children }) {
   return (
     <main className="grid [grid-template-columns:58%_42%] min-h-screen has-[.signup-page]:[grid-template-columns:48%_52%] has-[.signup-page]:[&>section:first-child]:min-h-screen has-[.signup-page]:[&>section:first-child]:p-[28px_40px] has-[.signup-page]:[&>section:last-child]:max-w-170 has-[.signup-page]:[&>section:last-child]:p-[24px_36px] [@media(max-width:_760px)]:[grid-template-columns:1fr] [@media(max-width:_760px)]:has-[.signup-page]:[grid-template-columns:1fr] [@media(max-width:_760px)]:has-[.signup-page]:[&>section:first-child]:min-h-0 [@media(max-width:_760px)]:has-[.signup-page]:[&>section:first-child]:p-7 [@media(max-width:_760px)]:has-[.signup-page]:[&>section:last-child]:p-[28px_24px]">
-      <section className="relative isolate flex min-h-225 flex-col justify-between overflow-hidden bg-[#f0f8f3] p-[44px_56px] [&_>_.ui-brand]:self-start [&_.ui-auth-layout-eyebrow]:rounded-[20px] [&_.ui-auth-layout-eyebrow]:bg-[#e3f1e8] [&_.ui-auth-layout-eyebrow]:p-[8px_16px] [&_.ui-auth-layout-eyebrow]:text-[13px] [&_.ui-auth-layout-eyebrow]:text-green [&_h1]:m-[38px_0_26px] [&_h1]:text-[40px] [&_h1]:leading-[1.55] [&_h1]:tracking-[-1.3px] [&_p]:text-[18px] [&_p]:leading-[1.9] [&_p]:text-muted [&_footer]:mt-11 [&_footer]:text-[14px] [&_footer]:text-green [@media(max-width:_1100px)]:p-[40px_32px] [@media(max-width:_1100px)]:[&_h1]:text-[34px] [@media(max-width:_1100px)]:[&_p]:text-[16px] [@media(max-width:_760px)]:min-h-auto [@media(max-width:_760px)]:p-7 [@media(max-width:_760px)]:[&_>_div]:m-[36px_0_0] [@media(max-width:_760px)]:[&_h1]:m-[24px_0_16px] [@media(max-width:_760px)]:[&_h1]:text-[30px] [@media(max-width:_760px)]:[&_p]:text-[14px] [@media(max-width:_760px)]:[&_footer]:hidden">
+      <section className="relative isolate flex min-h-225 flex-col justify-between overflow-hidden bg-surface p-[44px_56px] [&_>_.ui-brand]:self-start [&_.ui-auth-layout-eyebrow]:rounded-[20px] [&_.ui-auth-layout-eyebrow]:bg-[#e3f1e8] [&_.ui-auth-layout-eyebrow]:p-[8px_16px] [&_.ui-auth-layout-eyebrow]:text-[13px] [&_.ui-auth-layout-eyebrow]:text-green [&_h1]:m-[0_0_26px] [&_h1]:text-[40px] [&_h1]:leading-[1.35] [&_p]:text-[18px] [&_p]:leading-[1.9] [&_p]:text-muted [&_footer]:mt-11 [&_footer]:text-[14px] [&_footer]:text-green [@media(max-width:_1100px)]:p-[40px_32px] [@media(max-width:_1100px)]:[&_h1]:text-[34px] [@media(max-width:_1100px)]:[&_p]:text-[16px] [@media(max-width:_760px)]:min-h-auto [@media(max-width:_760px)]:p-7 [@media(max-width:_760px)]:[&_>_div]:m-[36px_0_0] [@media(max-width:_760px)]:[&_h1]:m-[24px_0_16px] [@media(max-width:_760px)]:[&_h1]:text-[30px] [@media(max-width:_760px)]:[&_p]:text-[14px] [@media(max-width:_760px)]:[&_footer]:hidden">
         <Link
           href="/"
           className="ui-brand relative z-20 text-[32px] [font-weight:750] tracking-[-0.5px] text-green leading-[1.2]"
@@ -11,9 +11,6 @@ export default function AuthLayout({ children }) {
           EVERME
         </Link>
         <div className="relative z-20">
-          <span className="ui-auth-layout-eyebrow">
-            일상의 대화로 이어지는 나
-          </span>
           <h1>
             오늘의 이야기가,
             <br />
@@ -25,7 +22,7 @@ export default function AuthLayout({ children }) {
             내가 허용한 사람에게만, 나의 이야기가 전해집니다.
           </p>
         </div>
-        <div className="max-w-155 p-7 bg-white [border:1px_solid_#dcebe1] rounded-2xl mt-12 [&_blockquote]:text-[24px] [&_blockquote]:leading-[1.65] [&_blockquote]:m-[28px_0_0] [@media(max-width:_760px)]:hidden">
+        <div className="max-w-155 border-t border-line pt-7 mt-12 [&_blockquote]:text-[24px] [&_blockquote]:leading-[1.65] [&_blockquote]:m-[28px_0_0] [@media(max-width:_760px)]:hidden">
           <div className="flex items-center gap-5 [&_small]:block [&_small]:text-muted [&_small]:mt-2 [&_h2]:m-0 [&_.ui-badge]:ml-auto">
             <span className="ui-avatar w-10 h-10 bg-green-light text-green rounded-full inline-flex items-center justify-center shrink-0 font-semibold [&.ui-common-large]:w-16 [&.ui-common-large]:h-16 [&.ui-common-large]:text-[22px]">
               영

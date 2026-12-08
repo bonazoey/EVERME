@@ -6,9 +6,6 @@ export default function ClonePage() {
     <main className="p-[34px_40px_48px] max-w-400 mx-auto [@media(max-width:_1100px)]:p-[28px_24px] [@media(max-width:_760px)]:p-[24px_20px]">
       <header className="flex items-center justify-between gap-6 mb-8 [@media(max-width:_760px)]:flex-col [@media(max-width:_760px)]:items-start">
         <div>
-          <p className="text-[12px] font-bold tracking-[0.12em] text-green mb-3">
-            MY AI CLONE
-          </p>
           <h1 className="mb-3 [@media(max-width:_760px)]:text-[24px]">
             대화 속 나를 이해하는 AI 클론
           </h1>

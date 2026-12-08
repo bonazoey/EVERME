@@ -9,6 +9,7 @@ const paths = {
   robot:
     "M12 3v3M8 6h8a4 4 0 0 1 4 4v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-6a4 4 0 0 1 4-4ZM9 12v2M15 12v2",
   "chevron-up": "m6 15 6-6 6 6",
+  info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v5M12 8h.01",
   home: "m3 10 9-7 9 7M5 9v12h14V9M9 21v-8h6v8",
   logout: "M9 4H4v16h5M13 8l4 4-4 4M8 12h13",
   chat: "M4 4h16v12H9l-5 4V4Z",

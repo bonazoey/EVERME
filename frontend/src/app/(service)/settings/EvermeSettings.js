@@ -74,7 +74,7 @@ export default function EvermeSettings({ voice, onVoiceChange, onSave, onSetting
   };
   return (
     <section aria-labelledby="everme-settings" className="mt-12">
-      <h2 id="everme-settings" className="mb-5 text-[22px] font-bold">
+      <h2 id="everme-settings" className="mb-2 scroll-mt-20">
         EVERME 설정
       </h2>
       <Card>

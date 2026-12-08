@@ -377,7 +377,8 @@ export default function ChatContent({
   const [clone, setClone] = useState(null);
   const [cloneError, setCloneError] = useState("");
   const ownerName = viewer ? (clone?.ownerName ?? "…") : owner;
-  const level = viewer ? (clone?.accessLabel ?? "") : ownerLevel;
+  // 접근 등급은 정보이용자에게 보여 주지 않는다(대화 헤더·응답 근거 배지 모두). 등급 적용은 서버가 한다.
+  const level = viewer ? "" : ownerLevel;
   const viewerBlocked = !viewer
     ? ""
     : !ownerEmail && !backendConversation
@@ -954,7 +955,7 @@ export default function ChatContent({
           aria-label={empty ? undefined : "대화 내용"}
           tabIndex={empty ? undefined : 0}
           onScroll={empty ? undefined : (event) => updateScrollPosition(event.currentTarget)}
-          className={`px-7 pt-6 [@media(max-width:_760px)]:px-5 [@media(max-width:_760px)]:pt-5 ${empty ? "mt-auto shrink-0 pb-1" : "min-h-0 flex-1 overflow-y-auto overscroll-contain pb-6 focus-visible:-outline-offset-2 [@media(max-width:_760px)]:pb-5 [@media(min-width:_1600px)]:pt-8"}`}
+          className={`px-7 pt-6 [@media(max-width:_760px)]:px-5 [@media(max-width:_760px)]:pt-5 ${empty ? "mt-auto shrink-0 pb-1" : `min-h-0 flex-1 overflow-y-auto overscroll-contain pb-6 focus-visible:-outline-offset-2 ${viewer ? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""} [@media(max-width:_760px)]:pb-5 [@media(min-width:_1600px)]:pt-8`}`}
         >
           {empty ? (
             !viewer ? (
@@ -989,7 +990,7 @@ export default function ChatContent({
                                         setQuestionSkipped(true);
                                     }}><Icon name="chat" size={14} />자유롭게 이야기하기</Button>
                                     <Button variant="secondary" onClick={() => moveQuestion(1)}>
-                                        다음 질문<Icon name="arrow-right" size={14} />
+                                        다음 질문
                                     </Button>
                                 </div>
                             </>}
@@ -1193,7 +1194,6 @@ export default function ChatContent({
                               }}
                             >
                               응답 근거 보기
-                              <Icon name="arrow-right" size={14} />
                             </button>
                             </div>
                           </>
@@ -1272,7 +1272,7 @@ export default function ChatContent({
             </div>
           )}
         </div>
-        <div className={`relative shrink-0 bg-white p-[8px_28px_16px] [&_>_small]:block [&_>_small]:text-center [@media(max-width:_760px)]:p-[8px_20px_20px] ${viewer ? "[@media(max-width:_760px)]:[&_>_small]:text-xs" : "[@media(max-width:_760px)]:[&_>_small]:text-[10px]"} ${empty ? "mb-auto" : ""}`}>
+        <div className={`relative shrink-0 bg-page p-[8px_28px_16px] [&_>_small]:block [&_>_small]:text-center [@media(max-width:_760px)]:p-[8px_20px_20px] ${viewer ? "[@media(max-width:_760px)]:[&_>_small]:text-xs" : "[@media(max-width:_760px)]:[&_>_small]:text-[10px]"} ${empty ? "mb-auto" : ""}`}>
           {!empty && showJump && (
             <button
               type="button"
@@ -1373,7 +1373,7 @@ const claimVerdicts = {
   WEAK: { label: "약한 추론", tone: "amber" },
 };
 
-// 종합 신뢰성 점수를 정보이용자에게는 세 단계 말로 보여 준다(확률로 읽히지 않게). 정확한 점수는 "자세히"에서 본다.
+// 종합 신뢰성 점수를 정보이용자에게는 세 단계 말로 보여 주고, 정확한 판정 점수는 그 아래에 함께 적는다.
 const matchLevels = [
   { min: 70, label: "높음", filled: 3 },
   { min: 40, label: "보통", filled: 2 },
@@ -1564,9 +1564,6 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
   );
   const hiddenCount = sources.filter((source) => source.hidden).length;
   const reliability = reliabilityOf(response);
-  // "자세히"를 열면 정확한 판정 점수와 출처별 질문과의 유사도를 보여 준다.
-  const [showDetail, setShowDetail] = useState(false);
-  const hasDetail = reliability != null || sources.some((source) => typeof source.similarity === "number");
   const claims = Array.isArray(response.claims) ? response.claims : [];
   const claimCounts = claims.reduce((counts, claim) => {
     counts[claim.type] = (counts[claim.type] ?? 0) + 1;
@@ -1598,7 +1595,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
   // 출처 번호는 답변 본문의 [1,2]와 같은 순서(저장된 출처 목록 순서, 1부터)다.
   const sourceNumber = (id) => sources.findIndex((source) => source.id === id) + 1;
   // 문장·판단 후보가 인용한 출처 원문을 카드 안에 보여 준다(따로 있던 출처 목록은 중복이라 없앴다).
-  // 등급 밖으로 다시 확인된 출처는 가린다. 유사도는 질문과 출처가 얼마나 비슷한지로, "자세히"를 열 때만 보인다.
+  // 등급 밖으로 다시 확인된 출처는 가린다. 유사도는 질문과 출처가 얼마나 비슷한지로, 출처마다 항상 보인다.
   const sourceList = (ids) => {
     const cited = (ids ?? []).map((id) => sources.find((source) => source.id === id)).filter(Boolean);
     if (!cited.length) return null;
@@ -1613,7 +1610,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
             <li key={source.id} className="list-none rounded-md border border-line bg-white px-3 py-2 text-sm leading-[1.6]">
               <div className="flex items-center justify-between gap-2 text-muted">
                 <span className="font-semibold tabular-nums">출처 {sourceNumber(source.id)}</span>
-                {showDetail && match != null && <span className="tabular-nums">질문과의 유사도 {match}%</span>}
+                {match != null && <span className="tabular-nums">질문과의 유사도 {match}%</span>}
               </div>
               {source.hidden ? (
                 <p className="m-0 text-muted">현재 접근 등급으로는 볼 수 없는 출처예요.</p>
@@ -1661,7 +1658,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
         onDoubleClick={() => setWidth(EVIDENCE_WIDTH.initial)}
         className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none hover:bg-green-light focus-visible:bg-green-light focus-visible:outline-none"
       />}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {/* 높이는 왼쪽 대변인 대화 헤더(제목+설명 두 줄 ≈ 109px)와 같은 min-h-[110px]로 맞춘다. 대화상자에서는 낮춘다. */}
       <header className="flex shrink-0 items-center justify-between gap-3 p-[22px_24px] [border-bottom:1px_solid_var(--line)] min-h-[110px] [@media(max-width:_1100px)]:min-h-0 [@media(max-width:_1100px)]:py-4">
         <h2 id="evidence-title" ref={headingRef} tabIndex={-1} className="m-0 text-[18px] outline-none">응답 근거</h2>
@@ -1691,23 +1688,8 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
           <p className="m-0 mt-3 text-[15px] leading-[1.7] text-ink">
             {response.reliability?.summary || "이 답변에는 판정 결과가 없어요."}
           </p>
-          {hasDetail && (
-            <>
-              <button
-                type="button"
-                className="mt-2 -ml-1 inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-1 text-sm text-muted hover:text-green"
-                aria-expanded={showDetail}
-                onClick={() => setShowDetail((open) => !open)}
-              >
-                {showDetail ? "접기" : "자세히"}
-                <span className={showDetail ? "" : "rotate-180"}>
-                  <Icon name="chevron-up" size={16} />
-                </span>
-              </button>
-              {showDetail && reliability != null && (
-                <p className="m-0 text-sm text-muted tabular-nums">AI 판정 점수 {reliability}%</p>
-              )}
-            </>
+          {reliability != null && (
+            <p className="m-0 mt-2 text-sm text-muted tabular-nums">AI 판정 점수 {reliability}%</p>
           )}
           <div className="mt-4 flex flex-wrap gap-2">
             {claims.length ? (
