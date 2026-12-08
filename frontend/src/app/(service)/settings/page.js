@@ -9,6 +9,7 @@ import Button from "@/components/Button";
 import Modal from "@/components/Modal";
 import BasicSettings from "./BasicSettings";
 import EvermeSettings from "./EvermeSettings";
+import SectionNav from "@/components/SectionNav";
 import PrivacySettings from "./PrivacySettings";
 
 export default function Page() {
@@ -117,6 +118,13 @@ export default function Page() {
         <p className="ui-muted text-muted">
           내 정보와 개인정보 활용, 음성 환경을 관리하세요.
         </p>
+        <SectionNav
+          items={[
+            { id: "basic-settings", label: "기본 설정" },
+            { id: "everme-settings", label: "EVERME 설정" },
+            { id: "privacy-settings", label: "개인 정보 및 동의" },
+          ]}
+        />
         <BasicSettings onOpenModal={(id) => { setWithdrawError(""); setModal(id); }} onSaved={() => setSaved(true)} onChange={() => setSaved(false)} />
         <EvermeSettings
           voice={voice}

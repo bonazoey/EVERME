@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Card from "@/components/Card";
 import Badge from "@/components/Badge";
 import Button from "@/components/Button";
 import Modal from "@/components/Modal";
+import Pagination, { usePagedItems } from "@/components/Pagination";
 import {
   accessLabel,
   accessLevelDescriptions,
@@ -12,6 +13,10 @@ import {
   invitationErrorMessage,
   respondInvitation,
 } from "@/app/apis/invitationApi";
+
+// 응답 대기 초대는 카드가 커서 5개, 이전 초대 표는 10개씩 보여 준다.
+const PENDING_PAGE_SIZE = 5;
+const PREVIOUS_PAGE_SIZE = 10;
 
 const statusLabels = {
   pending: "응답 대기",
@@ -36,6 +41,8 @@ export default function InvitationsPage() {
   const [busyId, setBusyId] = useState(null);
   const [actionMessage, setActionMessage] = useState("");
   const closeModal = useCallback(() => setDeclining(null), []);
+  const pendingRef = useRef(null);
+  const previousRef = useRef(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -77,6 +84,8 @@ export default function InvitationsPage() {
 
   const pending = invitations.filter((item) => item.status === "pending");
   const previous = invitations.filter((item) => item.status !== "pending");
+  const pendingPaged = usePagedItems(pending, PENDING_PAGE_SIZE);
+  const previousPaged = usePagedItems(previous, PREVIOUS_PAGE_SIZE);
 
   return (
     <>
@@ -111,7 +120,8 @@ export default function InvitationsPage() {
                 </p>
               </Card>
             ) : (
-              pending.map((invitation) => (
+              <section aria-label="응답을 기다리는 초대" ref={pendingRef} className="scroll-mt-6">
+              {pendingPaged.items.map((invitation) => (
                 <Card key={invitation.id}>
                   <div className="flex items-center gap-5 [&_small]:block [&_small]:text-muted [&_small]:mt-2 [&_h2]:m-0 [&_.ui-badge]:ml-auto">
                     <span className="ui-avatar w-10 h-10 bg-green-light text-green rounded-full inline-flex items-center justify-center shrink-0 font-semibold [&.ui-common-large]:w-16 [&.ui-common-large]:h-16 [&.ui-common-large]:text-[22px] ui-common-large">
@@ -149,9 +159,16 @@ export default function InvitationsPage() {
                     </Button>
                   </div>
                 </Card>
-              ))
+              ))}
+              <Pagination
+                paged={pendingPaged}
+                pageSize={PENDING_PAGE_SIZE}
+                label="응답을 기다리는 초대 페이지"
+                onPageChange={() => pendingRef.current?.scrollIntoView({ block: "start" })}
+              />
+              </section>
             )}
-            <Card>
+            <Card ref={previousRef} className="scroll-mt-6">
               <h2>이전 초대</h2>
               {previous.length === 0 ? (
                 <p className="m-0 text-muted">이전 초대가 없어요.</p>
@@ -165,7 +182,7 @@ export default function InvitationsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {previous.map((invitation) => (
+                    {previousPaged.items.map((invitation) => (
                       <tr key={invitation.id}>
                         <td>{invitation.ownerName}</td>
                         <td>{formatDate(invitation.createdAt)}</td>
@@ -182,6 +199,12 @@ export default function InvitationsPage() {
                   </tbody>
                 </table>
               )}
+              <Pagination
+                paged={previousPaged}
+                pageSize={PREVIOUS_PAGE_SIZE}
+                label="이전 초대 페이지"
+                onPageChange={() => previousRef.current?.scrollIntoView({ block: "start" })}
+              />
             </Card>
           </>
         )}

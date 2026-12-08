@@ -218,7 +218,7 @@ export default function AccessHistory() {
     }
   }
   return (
-    <div id="access-history" className="mt-5 scroll-mt-6 [&_>_.ui-card]:m-0">
+    <div id="access-history" className="mt-5 scroll-mt-16 [&_>_.ui-card]:m-0">
       <Card>
         <div className="flex items-center justify-between gap-4 mb-5 [@media(max-width:_760px)]:flex-col [@media(max-width:_760px)]:items-start [&_h2]:m-0">
           <div>

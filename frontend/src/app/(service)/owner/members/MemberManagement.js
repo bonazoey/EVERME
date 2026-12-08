@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Button from "@/components/Button";
 import Badge from "@/components/Badge";
 import Card from "@/components/Card";
+import SectionNav from "@/components/SectionNav";
 import Notice from "@/components/Notice";
 import Modal from "@/components/Modal";
 import Field from "@/components/Field";
@@ -581,7 +582,13 @@ export default function MemberManagement() {
             </button>
           </div>
         )}
-        <Card>
+        <SectionNav
+          items={[
+            { id: "member-list", label: "정보이용자·그룹" },
+            { id: "access-history", label: "접근 이력" },
+          ]}
+        />
+        <Card id="member-list" className="scroll-mt-16 border-t-0! pt-2!">
           <div className="flex justify-between items-center gap-5 [&_h2]:m-0 [&_p]:m-[8px_0_20px]">
             <div>
               <h2>
@@ -624,7 +631,7 @@ export default function MemberManagement() {
           )}
           <div className="overflow-auto">
             <table className="min-w-190 [&_td]:py-2 [&_th]:py-3">
-              <thead className="[&_th]:bg-green [&_th]:text-green-light">
+              <thead>
                 <tr>
                   {["이름", "이메일", "접근 범위", "상태"].map((title) => (
                     <th key={title}>{title}</th>
@@ -642,7 +649,7 @@ export default function MemberManagement() {
                   <Fragment key={group?.key ?? "ungrouped"}>
                     {group && (
                       <tbody>
-                        <tr className="bg-[color-mix(in_srgb,var(--green)_20%,white)] font-semibold">
+                        <tr className="bg-surface font-semibold">
                           <td colSpan={2}>
                             <button
                               type="button"

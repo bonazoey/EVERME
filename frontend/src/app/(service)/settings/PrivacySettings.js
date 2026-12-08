@@ -94,7 +94,7 @@ const consentDetails = [
 export default function PrivacySettings() {
   return (
     <section aria-labelledby="privacy-settings" className="mt-12">
-      <h2 id="privacy-settings" className="mb-5 text-[22px] font-bold">
+      <h2 id="privacy-settings" className="mb-2 scroll-mt-20">
         개인 정보 및 동의
       </h2>
       <p className="text-[14px] text-muted">

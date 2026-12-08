@@ -9,7 +9,6 @@ import { AuthContext } from "@/app/context/AuthContext";
 import Card from "@/components/Card";
 import Button from "@/components/Button";
 import Field from "@/components/Field";
-import Icon from "@/components/Icon";
 import { countries } from "@/constants/countries";
 import { formatPhone, formatPhoneInput } from "@/utils/phone";
 
@@ -113,10 +112,10 @@ const BasicSettings = ({ onOpenModal, onSaved, onChange }) => {
   const { user, setUser, profileStatus } = useContext(AuthContext);
   return (
     <section aria-labelledby="basic-settings" className="mt-10">
-      <h2 id="basic-settings" className="mb-5 text-[22px] font-bold">
+      <h2 id="basic-settings" className="mb-2 scroll-mt-20">
         기본 설정
       </h2>
-      <div className="grid grid-cols-2 items-stretch gap-6 [&_>_.ui-card]:m-0 [&_>_.ui-card]:min-w-0 [@media(max-width:_1100px)]:grid-cols-1">
+      <div className="grid grid-cols-2 items-start gap-x-12 gap-y-2 [&_>_.ui-card]:m-0 [&_>_.ui-card]:min-w-0 [@media(max-width:_1100px)]:grid-cols-1">
         <Card>
           <h3>내 정보</h3>
           {user ? <ProfileForm key={user.email} user={user} setUser={setUser} onSaved={onSaved} onChange={onChange} /> : <p role="status">{profileStatus === "error" ? "정보를 불러오지 못했습니다." : profileStatus === "unauthorized" ? "다시 로그인해 주세요." : "정보를 불러오는 중입니다."}</p>}
@@ -129,9 +128,6 @@ const BasicSettings = ({ onOpenModal, onSaved, onChange }) => {
               href="/reset-password"
             >
               비밀번호 재설정
-              <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-green text-white">
-                <Icon name="arrow-right" size={18} />
-              </span>
             </Link>
           </p>
           <div className="my-6 divide-y divide-line">
@@ -173,9 +169,6 @@ const BasicSettings = ({ onOpenModal, onSaved, onChange }) => {
                   <span className="mt-1 block text-[13px] text-muted">
                     {description}
                   </span>
-                </span>
-                <span aria-hidden="true" className="shrink-0">
-                  →
                 </span>
               </button>
             ))}
