@@ -50,7 +50,7 @@
 | MemberController | POST | `/api/member/image` | multipart file | FR-006: 프로필 이미지 업로드. |
 | MemberController | DELETE | `/api/member` | 없음 | FR-007; NFR-013: 회원탈퇴 및 논리 비활성화.  |
 | MemberController | GET | `/api/member/settings` | 없음 | FR-019: 대화 설정. |
-| MemberController | PATCH | `/api/member/settings` | SettingsRequest: 필수 voice | FR-019: 음성 종류 변경. 성격 설정 필드는 제거됨. |
+| MemberController | PATCH | `/api/member/settings` | 쿼리 파라미터: 필수 voice | FR-019: 음성 종류 변경. 성격 설정 필드는 제거됨. |
 | MemberController | GET | `/api/member/image` | Authorization | 본인 프로필 이미지 조회. |
 | MemberController | GET | `/api/member/export` | Authorization | 회원 데이터 JSON 다운로드. |
 | MemberController | GET | `/api/member/sessions` | Authorization | 본인 로그인 세션 목록. |
@@ -58,7 +58,7 @@
 | MemberController | DELETE | `/api/member/sessions/{id}` | Authorization, UUID | 지정한 본인 로그인 세션 종료. |
 | MemberController | DELETE | `/api/member/sessions` | Authorization | 본인 로그인 세션 전체 종료. |
 | MemberController | GET | `/api/member/two-factor` | Authorization | 2단계 인증 설정 조회. |
-| MemberController | PATCH | `/api/member/two-factor` | Authorization, enabled | 2단계 인증 설정 변경. |
+| MemberController | PATCH | `/api/member/two-factor` | Authorization, 쿼리 파라미터: 필수 enabled | 2단계 인증 설정 변경. |
 | AuthController | POST | `/api/auth/signup` | SignupRequest | FR-001,008: 회원가입. |
 | AuthController | POST | `/api/auth/login` | LoginRequest | FR-002: 로그인. |
 | AuthController | POST | `/api/auth/logout` | 없음 | FR-003: 로그아웃. |

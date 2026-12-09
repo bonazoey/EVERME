@@ -1,4 +1,4 @@
-package com.example.everme.member.dto;
+package com.example.everme.member.support;
 
 import java.time.Instant;
 import lombok.AllArgsConstructor;

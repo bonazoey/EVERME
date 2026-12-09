@@ -47,7 +47,7 @@ public class OwnerAudioService {
   // 상수
   private static final Logger log = LoggerFactory.getLogger(OwnerAudioService.class);
   // 지원하는 Realtime 목소리 코드
-  // 목소리를 추가하면 SettingsRequest의 @Pattern과 everme_settings의 CHECK 제약(everme-settings-defaults.sql)도 함께 바꾼다.
+  // 목소리를 추가하면 MemberController.updateSettings의 @Pattern과 everme_settings의 CHECK 제약(everme-settings-defaults.sql)도 함께 바꾼다.
   private static final List<String> VOICES = List.of(
       "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse", "marin", "cedar");
   // 모든 목소리에 같은 미리듣기 인사말을 써서 이름 발음 차이로 전사 검증이 실패하지 않게 한다.
