@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef } from "react";
 
-export default function EvermeMascot({ animated = true, thinking = false }) {
+export default function EvermeMascot({ animated = true, thinking = false, fullBody = false }) {
   const clipId = useId();
   const eyesRef = useRef(null);
   const faceRef = useRef(null);
@@ -134,7 +134,7 @@ export default function EvermeMascot({ animated = true, thinking = false }) {
     <svg
       width="36"
       height="36"
-      viewBox={thinking ? "0 -16 88 82" : "0 0 64 64"}
+      viewBox={fullBody ? "8 10 48 76" : thinking ? "0 -16 88 82" : "0 0 64 64"}
       className="h-auto w-full text-green"
       aria-hidden="true"
     >
@@ -143,8 +143,8 @@ export default function EvermeMascot({ animated = true, thinking = false }) {
           <circle cx="32" cy="32" r="30" />
         </clipPath>
       </defs>
-      <circle cx="32" cy="32" r="30" className="fill-green-light" />
-      <g clipPath={`url(#${clipId})`}>
+      {!fullBody && <circle cx="32" cy="32" r="30" className="fill-green-light" />}
+      <g clipPath={fullBody ? undefined : `url(#${clipId})`}>
         <g ref={robotRef}>
           <rect
             x="19"
@@ -155,7 +155,7 @@ export default function EvermeMascot({ animated = true, thinking = false }) {
             fill="currentColor"
           />
           <path
-            d="M18 57 13 69 M46 57 51 69"
+            d="M19.5 57 15.5 69 M44.5 57 48.5 69"
             stroke="currentColor"
             strokeWidth="6"
             strokeLinecap="round"
