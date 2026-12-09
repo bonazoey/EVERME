@@ -19,21 +19,20 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import com.example.everme.member.controller.GoogleOAuthController;
 import com.example.everme.member.controller.MemberController;
 import com.example.everme.member.dto.ProfileRequest;
-import com.example.everme.member.dto.SettingsRequest;
 
 // 컨트롤러 요청 처리 중 전파된 예외를 공통 JSON 응답으로 변환한다.
 @RestControllerAdvice
 public class ApiErrorHandler extends ResponseEntityExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(ApiErrorHandler.class);
 
-    // 회원 인증 화면은 입력 검증 실패를 422로 구분한다. 프로필·설정은 기존 400 계약을 유지한다.
+    // 회원 인증 화면은 입력 검증 실패를 422로 구분한다. 프로필은 기존 400 계약을 유지한다.
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException exception,
             HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         Class<?> requestType = exception.getParameter().getParameterType();
         Class<?> controller = exception.getParameter().getContainingClass();
         if ((controller == MemberController.class || controller == GoogleOAuthController.class)
-                && requestType != ProfileRequest.class && requestType != SettingsRequest.class) {
+                && requestType != ProfileRequest.class) {
             return error(422, "입력한 정보를 확인해 주세요.", headers);
         }
         return handleExceptionInternal(exception, null, headers, status, request);

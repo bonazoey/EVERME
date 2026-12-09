@@ -41,7 +41,7 @@ import com.example.everme.member.dao.AuthSessionDao;
 import com.example.everme.conversation.dao.MemoryDao;
 import com.example.everme.conversation.dao.MessageDao;
 import com.example.everme.conversation.dao.SessionDao;
-import com.example.everme.member.dto.MailLinkToken;
+import com.example.everme.member.support.MailLinkToken;
 import com.example.everme.member.entity.Member;
 
 import lombok.extern.slf4j.Slf4j;

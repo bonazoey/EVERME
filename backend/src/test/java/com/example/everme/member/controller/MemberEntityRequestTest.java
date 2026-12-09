@@ -42,14 +42,16 @@ class MemberEntityRequestTest {
     }
 
     @Test
-    void settingsUsesAuthenticatedOwnerAndEntityWithoutChangingJsonContract() throws Exception {
-        mvc.perform(patch("/api/member/settings").contentType("application/json")
-            .content("{\"voice\":\"marin\",\"memberEmail\":\"another@example.test\"}"))
+    void settingsUsesAuthenticatedOwnerAndEntity() throws Exception {
+        mvc.perform(patch("/api/member/settings").param("voice", "marin")
+            .param("memberEmail", "another@example.test"))
             .andExpect(status().isNoContent());
         ArgumentCaptor<EvermeSettings> captured = ArgumentCaptor.forClass(EvermeSettings.class);
         verify(settingsService).saveSettings(captured.capture());
         assertEquals("owner@example.test", captured.getValue().getMemberEmail());
         assertEquals("marin", captured.getValue().getVoiceCode());
+        mvc.perform(patch("/api/member/settings").param("voice", "unknown")).andExpect(status().isBadRequest());
+        mvc.perform(patch("/api/member/settings")).andExpect(status().isBadRequest());
     }
 
     @Test
@@ -61,7 +63,7 @@ class MemberEntityRequestTest {
         verify(members).resetPassword(eq("reset-token"), captured.capture());
         assertEquals("Secret1234", captured.getValue().getPassword());
         when(members.updateTwoFactor(any(Member.class))).thenReturn(true);
-        mvc.perform(patch("/api/member/two-factor").contentType("application/json").content("{\"enabled\":true}"))
+        mvc.perform(patch("/api/member/two-factor").param("enabled", "true"))
             .andExpect(status().isNoContent());
         verify(members).updateTwoFactor(captured.capture());
         assertEquals("owner@example.test", captured.getValue().getEmail());

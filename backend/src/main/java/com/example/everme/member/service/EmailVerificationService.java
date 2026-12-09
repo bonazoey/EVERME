@@ -1,6 +1,6 @@
 package com.example.everme.member.service;
 
-import com.example.everme.member.dto.EmailVerificationEntry;
+import com.example.everme.member.support.EmailVerificationEntry;
 import com.example.everme.member.entity.Member;
 
 import java.security.GeneralSecurityException;

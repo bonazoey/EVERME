@@ -73,7 +73,7 @@ export const revokeAllLoginSessions = () => api.delete("/api/member/sessions");
 export const revokeCurrentLoginSession = (token) => api.delete("/api/member/sessions/current",
     { headers: { Authorization: `Bearer ${token}` } });
 export const getTwoFactor = () => api.get("/api/member/two-factor");
-export const updateTwoFactor = (enabled) => api.patch("/api/member/two-factor", { enabled });
+export const updateTwoFactor = (enabled) => api.patch("/api/member/two-factor", null, { params: { enabled } });
 
 export const getGoogleConnection = () => api.get("/api/member/oauth/google/connection");
 export const startGoogleConnection = () => api.post("/api/member/oauth/google/connection", {}, { withCredentials: true });
@@ -81,7 +81,7 @@ export const disconnectGoogle = (password) => api.delete("/api/member/oauth/goog
 
 export const getConversationSettings = () => api.get("/api/member/settings");
 export const getMyDataExport = () => api.get("/api/member/export", { responseType: "blob", timeout: 120000 });
-export const updateConversationSettings = (settings) => api.patch("/api/member/settings", settings);
+export const updateConversationSettings = (settings) => api.patch("/api/member/settings", null, { params: { voice: settings.voice } });
 
 export function getMyMember(jwt) {
  return api.get("/api/member", { headers: { Authorization: `Bearer ${jwt}` } });

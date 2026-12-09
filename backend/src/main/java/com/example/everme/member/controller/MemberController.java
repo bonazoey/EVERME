@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import io.jsonwebtoken.JwtException;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Pattern;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -35,9 +36,7 @@ import com.example.everme.member.dto.LoginRequest;
 import com.example.everme.member.dto.PasswordChangeRequest;
 import com.example.everme.member.dto.PasswordResetRequest;
 import com.example.everme.member.dto.ProfileRequest;
-import com.example.everme.member.dto.SettingsRequest;
 import com.example.everme.member.dto.SignupRequest;
-import com.example.everme.member.dto.TwoFactorSettingsRequest;
 import com.example.everme.member.entity.AuthSessions;
 import com.example.everme.member.entity.EvermeSettings;
 import com.example.everme.member.entity.Member;
@@ -293,11 +292,12 @@ public class MemberController {
     @PatchMapping(value = "/settings")
     public ResponseEntity<Void> updateSettings(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @Valid @RequestBody SettingsRequest request) {
+            @RequestParam("voice")
+            @Pattern(regexp = "alloy|ash|ballad|coral|echo|sage|shimmer|verse|marin|cedar") String voice) {
         String email = apiMemberContext.email(authorization);
         EvermeSettings settings = new EvermeSettings();
         settings.setMemberEmail(email);
-        settings.setVoiceCode(request.getVoice());
+        settings.setVoiceCode(voice);
         evermeSettingsService.saveSettings(settings);
         return ResponseEntity.noContent().build();
     }
@@ -372,12 +372,11 @@ public class MemberController {
     @PatchMapping(value = "/two-factor")
     public ResponseEntity<Void> updateTwoFactor(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @Valid @RequestBody TwoFactorSettingsRequest request) {
-        // enabled의 null은 TwoFactorSettingsRequest(@NotNull)에서 거절한다.
+            @RequestParam("enabled") boolean enabled) {
         String email = apiMemberContext.email(authorization);
         Member member = new Member();
         member.setEmail(email);
-        member.setTwoFactorEnabled(request.getEnabled());
+        member.setTwoFactorEnabled(enabled);
         if (!memberService.updateTwoFactor(member)) {
             return ResponseEntity.status(401).build();
         }

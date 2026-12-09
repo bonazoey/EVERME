@@ -25,10 +25,10 @@ import lombok.extern.slf4j.Slf4j;
 
 import com.example.everme.member.support.ApiMemberContext;
 import com.example.everme.member.dto.GoogleConnectionDeleteRequest;
-import com.example.everme.member.dto.GoogleOAuthAttempt;
+import com.example.everme.member.support.GoogleOAuthAttempt;
 import com.example.everme.member.dto.GoogleOAuthCallbackRequest;
-import com.example.everme.member.dto.GoogleOAuthIdentity;
-import com.example.everme.member.dto.GoogleOAuthPending;
+import com.example.everme.member.support.GoogleOAuthIdentity;
+import com.example.everme.member.support.GoogleOAuthPending;
 import com.example.everme.member.dto.GoogleSignupRequest;
 import com.example.everme.member.entity.Member;
 import com.example.everme.member.service.GoogleOAuthService;

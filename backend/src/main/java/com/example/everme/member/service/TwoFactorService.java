@@ -1,7 +1,7 @@
 package com.example.everme.member.service;
 
-import com.example.everme.member.dto.TwoFactorChallenge;
-import com.example.everme.member.dto.TwoFactorDelivery;
+import com.example.everme.member.support.TwoFactorChallenge;
+import com.example.everme.member.support.TwoFactorDelivery;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
