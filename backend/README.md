@@ -46,7 +46,7 @@ Java 21·Spring Boot 기반 API 서버입니다. 전체 구현 상태는 [루트
 | ai | AI 통신·모델 어댑터·출력 스키마 |
 | conf, common, exception | Spring 설정·기술 공통 처리·공통 예외 |
 
-도메인 안에 필요한 controller·service·dao·dto·entity·support·prompt를 둡니다. owner/viewer/auth/knowledge 하위 디렉터리나 단순 위임 클래스를 추가하지 않습니다. 기존 MemberController와 공유 SessionDao·MessageDao·ContextDao를 유지합니다. 공통 ApiResponse·FileUploadRequest는 common, ApiMemberContext는 member.support, CloneTools는 conversation.support에 있습니다. 테스트도 대상 도메인 패키지를 따릅니다.
+도메인 안에 필요한 controller·service·dao·dto·entity·support·prompt를 둡니다. owner/viewer/auth/knowledge 하위 디렉터리나 단순 위임 클래스를 추가하지 않습니다. 기존 MemberController와 공유 SessionDao·MessageDao·ContextDao를 유지합니다. 공통 ApiResponse는 common, ApiMemberContext는 member.support, CloneTools는 conversation.support에 있습니다. 테스트도 대상 도메인 패키지를 따릅니다.
 
 SQL은 `src/main/resources/mybatis/mapper`에 있고 `mybatis_config.xml`에서 등록합니다. 분석 카탈로그는 `src/main/resources/analysis/catalog.json`입니다. 변경 시 [AGENTS.md](AGENTS.md)를 적용합니다.
 
