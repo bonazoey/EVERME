@@ -11,7 +11,7 @@ import com.example.everme.member.dao.MemberDao;
 import com.example.everme.conversation.dao.SessionDao;
 import com.example.everme.exception.ApiException;
 import com.example.everme.clone.prompt.AnalysisPrompts;
-import com.example.everme.clone.support.Validation;
+import com.example.everme.common.TextValidation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -128,7 +128,7 @@ public class MemberDataService {
                     Map.of("sources", sources, "basicFacts", basicFacts), schemas.requestedMemoryMerge());
             List<Map<String, Object>> merged = RequestedMemories.consolidateMemories(sources, result.data());
             String overview = JsonUtils.text(result.data().get("overview")).strip();
-            Validation.text(overview, 500, "기억 개요");
+            TextValidation.modelText(overview, 500, "기억 개요");
             if (!(result.data().get("overviewSourceMessageIds") instanceof List<?> overviewIds))
                 throw ApiException.badGateway("기억 개요의 출처가 필요합니다.");
             for (Object id : overviewIds) {

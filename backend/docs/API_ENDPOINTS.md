@@ -1,6 +1,6 @@
 # 백엔드 엔드포인트 정의
 
-현재 분석 작업은 `POST /api/analysis/refresh`로 등록하고 `GET /api/analysis/jobs/{jobId}/events`로 구독한다. 작업은 연결 종료와 무관하게 유지된다. `POST /api/analysis/refresh/stream`은 기존 클라이언트용 호환 경로로 유지하지만 신규 호출에서는 사용하지 않는다. 실제 실행·평가 정책은 [분석 작업 문서](ANALYSIS_JOBS.md)를 참고한다.
+현재 분석 작업은 `POST /api/analysis/jobs`로 등록하고 `GET /api/analysis/jobs/{jobId}/events`로 구독한다. 작업은 연결 종료와 무관하게 유지된다. 실제 실행·평가 정책은 [분석 작업 문서](ANALYSIS_JOBS.md)를 참고한다.
 
 2026-12-07 명명 정리에서 조회·검색·생성·저장·검증 메소드명을 구분하고 DAO 이름과 XML statement ID를 함께 변경했다. 경로는 접근 이력 `/api/access/history`, 일괄 변경 `/api/access/changes`, 개인·그룹 등급 `.../level`, 대변인 음성 `.../speech`, 요약·최근 문맥 `.../context`로 정리했다. Google 연동은 `/api/member/oauth/google/connection`에 GET(상태), POST(시작), DELETE(해제)를 사용한다. DELETE 요청 본문의 password 검증은 유지한다. OAuth callback 경로는 변경하지 않았다.
 
@@ -290,8 +290,8 @@ kind는 FACT/MEMORY/VALUE/PREFERENCE/BEHAVIOR 중 하나이며 미지정 전체�
 | GET `/api/viewer/current?ownerEmail=...` | 해당 소유자와 인증 이용자의 현재 대화 |
 | GET `/api/viewer/{conversationId}` | 참여자 확인 후 현재 대화 조회. 이전 대화는 501 |
 | POST `/api/viewer/{conversationId}/messages` | 참여자 확인 후 `{content}`로 질문 |
-| POST `/api/analysis/refresh` | 미처리 대화 분석·프로필 반영·대시보드 평가 |
-| GET `/api/analysis/{domain}/elements` | 인증 회원의 영역별 요소 점수 |
+| POST `/api/analysis/jobs` | 미처리 대화 분석·프로필 반영·대시보드 평가 |
+| GET `/api/analysis/domains/{domain}/elements` | 인증 회원의 영역별 요소 점수 |
 | GET `/api/clone` | 인증 회원의 클론 평가 대시보드 |
 | POST `/api/invitation` | 정보이용자 초대 등록 |
 | GET `/api/invitation/viewer` | 받은 초대 조회 |

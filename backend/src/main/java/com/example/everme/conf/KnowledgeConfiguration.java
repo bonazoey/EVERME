@@ -35,7 +35,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 public class KnowledgeConfiguration {
-    // 별도 웹 API 없이 관리자 CLI로 조사·마이그레이션·전체 이력 전환을 수행한다.
+    // knowledge.command가 있으면 지정한 관리 명령을 실행하고 서버를 종료한다. smoke는 실제 AI를 호출한다.
     @Bean
     @ConditionalOnProperty(name = "knowledge.command")
     CommandLineRunner knowledgeCommand(Environment environment, JdbcTemplate jdbc, TransactionTemplate tx,
@@ -159,7 +159,7 @@ public class KnowledgeConfiguration {
         };
     }
 
-    // 실행 계획의 소유자 필터·원문·벡터 값은 출력하지 않는다.
+    // 실행 계획에서 노드 종류·처리 행 수·반복 횟수를 출력한다. 원문과 필터 값은 출력하지 않는다.
     private static void printPlan(java.util.Map<String, Object> plan) {
         System.out.println("plan node=" + plan.get("Node Type") + " cte=" + plan.getOrDefault("CTE Name", "") + " rows="
                 + plan.get("Actual Rows") + " loops=" + plan.get("Actual Loops"));

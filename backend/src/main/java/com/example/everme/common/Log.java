@@ -8,24 +8,19 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
-import org.springframework.ai.chat.client.ChatClientRequest;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.model.ChatResponse;
-import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.metadata.Usage;
-import org.springframework.ai.chat.prompt.ChatOptions;
+
 import org.springframework.ai.tokenizer.JTokkitTokenCountEstimator;
 import org.springframework.ai.tokenizer.TokenCountEstimator;
 import org.springframework.stereotype.Component;
 
-import com.example.everme.ai.ResponsesOptions;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+
 import com.knuddels.jtokkit.api.EncodingType;
 
 import lombok.extern.slf4j.Slf4j;
 
-// 로그 포맷·요청 문맥·사용량 집계와 처리 시간을 한곳에서 관리한다.
+// 요청 문맥·사용량 집계·처리 시간을 관리한다. 로그 문자열 구성은 LogFormatter가 맡는다.
 @Component
 @Slf4j
 public final class Log {
@@ -34,19 +29,21 @@ public final class Log {
     private static final AtomicLong CALLS = new AtomicLong();
     private static final ThreadLocal<State> CURRENT = new ThreadLocal<>();
     private final ObjectMapper json;
+    private final LogFormatter formatter;
     private final TokenCountEstimator tokenEstimator = new JTokkitTokenCountEstimator(EncodingType.O200K_BASE);
 
-    // 생성자
-    public Log(ObjectMapper json) {
+    // 사용량을 읽을 JSON 도구와 로그 출력 도구를 보관한다.
+    public Log(ObjectMapper json, LogFormatter formatter) {
+        this.formatter = formatter;
         this.json = json;
     }
 
-    // 측정 상태는 호출마다 새로 만들어 싱글턴 포매터에 요청별 상태가 섞이지 않도록 한다.
+    // AI 호출 하나의 단계별 시간과 사용량을 기록할 측정 객체를 만든다.
     public LlmTiming llmTiming(String stage, String model, String mode) {
         return new LlmTiming(stage, model, mode);
     }
 
-    // 일반 업무 구간의 시작·단계·종료 시간을 측정한다.
+    // 일반 작업의 단계별 시간을 기록할 측정 객체를 만든다.
     public static Timing timing(String operation) {
         return new Timing(operation);
     }
@@ -65,6 +62,7 @@ public final class Log {
         private final AtomicBoolean firstChunk = new AtomicBoolean();
         private boolean successful;
 
+        // AI 호출의 식별 번호와 시작 시각을 준비하고 시작 로그를 남긴다.
         private LlmTiming(String stage, String model, String mode) {
             this.stage = stage;
             this.model = model;
@@ -73,12 +71,13 @@ public final class Log {
             write("start", 0, 0);
         }
 
+        // 현재 단계까지 걸린 시간과 전체 경과 시간을 기록한다.
         public void mark(String event) {
             long now = System.nanoTime();
             write(event, now - last.getAndSet(now), now - start);
         }
 
-        // 요청 구성을 토큰으로 추정하며 프로토콜 오버헤드는 합산하지 않는다.
+        // 요청의 지침·입력·응답 형식·도구에 필요한 토큰 수를 추정해 기록한다. 통신 형식의 추가 비용은 제외한다.
         public void input(String system, String input, Map<String, Object> schema,
                 List<Map<String, Object>> tools, String reasoningEffort) {
             if (!log.isInfoEnabled())
@@ -86,8 +85,8 @@ public final class Log {
             try {
                 long systemTokens = tokenEstimator.estimate(system);
                 long inputTokens = tokenEstimator.estimate(input);
-                long schemaTokens = schema == null || schema.isEmpty() ? 0 : tokenEstimator.estimate(pretty(schema));
-                long toolTokens = tools == null || tools.isEmpty() ? 0 : tokenEstimator.estimate(pretty(tools));
+                long schemaTokens = schema == null || schema.isEmpty() ? 0 : tokenEstimator.estimate(formatter.pretty(schema));
+                long toolTokens = tools == null || tools.isEmpty() ? 0 : tokenEstimator.estimate(formatter.pretty(tools));
                 log.info(
                         "llm event=input stage={} model={} mode={} req={} call={} tokenizer=o200k_base estimatedInputTokens={} systemTokens={} inputTextTokens={} schemaTokens={} toolTokens={} includesProtocolOverhead=false reasoningEffort={}",
                         stage, model, mode, requestId, callId, systemTokens + inputTokens + schemaTokens + toolTokens,
@@ -100,7 +99,7 @@ public final class Log {
             }
         }
 
-        // 공급자가 반환한 실제 사용량을 기록하며 누락된 값을 추정치로 대체하지 않는다.
+        // 모델이 알려준 실제 토큰 사용량을 집계한다. 없는 값은 추정해서 채우지 않는다.
         public void usage(Usage usage) {
             if (!usageRecorded) { Log.usage(usage); usageRecorded = true; }
             if (!log.isInfoEnabled())
@@ -125,7 +124,7 @@ public final class Log {
             }
         }
 
-        // 호출부에서 빈 메타데이터 조각은 제외하고, 첫 텍스트 조각의 도착만 기록한다.
+        // 첫 번째 텍스트 조각이 도착한 시간만 한 번 기록한다.
         public void firstChunk() {
             if (firstChunk.compareAndSet(false, true)) {
                 long elapsed = System.nanoTime() - start;
@@ -133,15 +132,18 @@ public final class Log {
             }
         }
 
+        // 작업이 정상 완료됐다고 표시한다.
         public void success() {
             successful = true;
         }
 
+        // AI 호출의 단계 이름과 경과 시간을 같은 호출 번호로 기록한다.
         private void write(String event, long elapsed, long total) {
             log.info("llm event={} stage={} model={} mode={} req={} call={} elapsedMs={} totalMs={}",
                     event, stage, model, mode, requestId, callId, elapsed / 1_000_000, total / 1_000_000);
         }
 
+        // 종료 로그를 남기고 이 구간에서 사용한 요청 추적 상태를 정리하거나 이전 상태로 복구한다.
         @Override
         public void close() {
             if (!usageRecorded && !"embedding".equals(stage)) Log.usage(null);
@@ -152,102 +154,14 @@ public final class Log {
         }
     }
 
-    // 모델 요청을 처리하는 메소드
-    public String request(ChatClientRequest request) {
-        StringBuilder text = new StringBuilder("LLM REQUEST");
-        section(text, "CONTEXT", pretty(request.context()));
-        for (Message message : request.prompt().getInstructions()) {
-            section(text, message.getMessageType().name(), content(message.getText()));
-        }
-        ChatOptions options = request.prompt().getOptions();
-        if (options instanceof ResponsesOptions responses) {
-            section(text, "RESPONSES INPUT", pretty(protocolView(responses.getInput())));
-            Map<String, Object> settings = JsonUtils.object();
-            settings.put("model", responses.getModel());
-            settings.put("reasoningEffort", responses.getEffort());
-            settings.put("schema", responses.getSchema());
-            settings.put("tools", responses.getTools());
-            section(text, "MODEL OPTIONS", pretty(settings));
-        } else {
-            section(text, "MODEL OPTIONS", pretty(options));
-        }
-        return text.toString();
-    }
-
-    // 모델 응답을 처리하는 메소드
-    public String response(ChatResponse response) {
-        StringBuilder text = new StringBuilder("LLM RESPONSE");
-        if (response == null) {
-            return text.append(" | empty=true").toString();
-        }
-        for (Generation result : response.getResults()) {
-            section(text, "ASSISTANT", content(result.getOutput().getText()));
-            if (result.getOutput().hasToolCalls()) {
-                section(text, "TOOL CALLS", pretty(protocolView(JsonUtils.convert(json, result.getOutput().getToolCalls()))));
-            }
-        }
-        Map<String, Object> metadata = JsonUtils.object();
-        metadata.put("model", response.getMetadata().getModel());
-        metadata.put("usage", response.getMetadata().getUsage());
-        section(text, "METADATA", pretty(metadata));
-        return text.toString();
-    }
-
-    // 프로토콜 연결 번호만 로그 사본에서 제거하고 업무 원문·출처 ID는 유지한다.
-    private Object protocolView(Object value) {
-        if (value instanceof Map<?, ?> map) {
-            Map<String, Object> copy = JsonUtils.object();
-            String type = JsonUtils.text(map.get("type"));
-            boolean protocolItem = java.util.Set.of("function", "function_call", "function_call_output", "reasoning", "message").contains(type);
-            for (Map.Entry<?, ?> entry : map.entrySet()) {
-                String key = entry.getKey().toString();
-                if (java.util.Set.of("call_id", "item_id", "response_id", "requestId", "callId").contains(key)) continue;
-                if (protocolItem && "id".equals(key)) continue;
-                copy.put(key, protocolView(entry.getValue()));
-            }
-            return copy;
-        }
-        if (value instanceof List<?> list) {
-            List<Object> copy = new java.util.ArrayList<>();
-            for (Object item : list) copy.add(protocolView(item));
-            return copy;
-        }
-        return value;
-    }
-
-    // 객체를 한 줄 JSON으로 출력한다. 문자열의 줄바꿈은 이스케이프하며 기존 호출명은 유지한다.
-    public String pretty(Object value) {
-        try {
-            return json.writer().without(SerializationFeature.INDENT_OUTPUT).writeValueAsString(value);
-        } catch (Exception ignored) {
-            return "(unable to format log value)";
-        }
-    }
-
-    private void section(StringBuilder text, String title, String value) {
-        text.append(" | ").append(title).append('=').append(value);
-    }
-
-    private String content(String value) {
-        if (value == null) {
-            return pretty("");
-        }
-        try {
-            Object node = json.readValue(value, Object.class);
-            if (JsonUtils.isMap(node) || JsonUtils.isList(node)) {
-                return pretty(node);
-            }
-        } catch (Exception ignored) {
-        }
-        return pretty(value);
-    }
-
-
-    // 요청 문맥과 비동기 전달은 정적 상태로 관리하고 포맷 의존성은 빈에 유지한다.
+    // 현재 요청의 로그 추적 구간을 연다. 중첩 호출은 기존 집계를 함께 쓴다.
     public static Scope open() { return new Scope(); }
-    public static long nextCall() { return CALLS.incrementAndGet(); }
+    // AI 호출을 구분할 새 번호를 만든다.
+    private static long nextCall() { return CALLS.incrementAndGet(); }
+    // 현재 스레드의 로그 문맥에서 요청 번호를 읽는다.
     public static String requestNumber() { return MDC.get("logRequest"); }
 
+    // 모델이 알려준 실제 토큰 사용량을 집계한다. 없는 값은 추정해서 채우지 않는다.
     public static void usage(Usage usage) {
         State state = CURRENT.get();
         if (state == null) return;
@@ -267,53 +181,50 @@ public final class Log {
         }
     }
 
+    // 요청의 첫 답변 텍스트가 나올 때까지 걸린 시간을 한 번 기록한다.
     public static void firstText() {
         State state = CURRENT.get();
         if (state != null && state.first.compareAndSet(false, true))
             log.info("request event=first_text req={} elapsedMs={}", state.number, (System.nanoTime() - state.started) / 1_000_000);
     }
 
+    // 다른 스레드에서도 현재 요청의 로그 문맥을 쓰고 작업 후 기존 문맥으로 복구하도록 감싼다.
     public static Runnable wrap(Runnable task) {
         State captured = CURRENT.get();
         Map<String, String> context = MDC.getCopyOfContextMap();
-        return () -> {
-            State previous = CURRENT.get();
-            Map<String, String> previousContext = MDC.getCopyOfContextMap();
-            try {
-                if (captured == null) CURRENT.remove(); else CURRENT.set(captured);
-                if (context == null) MDC.clear(); else MDC.setContextMap(context);
-                task.run();
-            } finally {
-                if (previous == null) CURRENT.remove(); else CURRENT.set(previous);
-                if (previousContext == null) MDC.clear(); else MDC.setContextMap(previousContext);
-            }
-        };
+        return () -> runWithContext(captured, context, task);
     }
 
+    // 콜백이 현재 요청의 로그 문맥을 쓰고 실행 후 기존 문맥으로 복구하도록 감싼다.
     public static <T> java.util.function.Consumer<T> wrapConsumer(java.util.function.Consumer<T> action) {
         State captured = CURRENT.get();
         Map<String, String> context = MDC.getCopyOfContextMap();
-        return value -> {
-            State previous = CURRENT.get();
-            Map<String, String> previousContext = MDC.getCopyOfContextMap();
-            try {
-                if (captured == null) CURRENT.remove(); else CURRENT.set(captured);
-                if (context == null) MDC.clear(); else MDC.setContextMap(context);
-                action.accept(value);
-            } finally {
-                if (previous == null) CURRENT.remove(); else CURRENT.set(previous);
-                if (previousContext == null) MDC.clear(); else MDC.setContextMap(previousContext);
-            }
-        };
+        return value -> runWithContext(captured, context, () -> action.accept(value));
+    }
+
+    // 전달받은 요청 문맥으로 실행하고, 실패해도 원래 스레드 문맥을 복구한다.
+    private static void runWithContext(State captured, Map<String, String> context, Runnable task) {
+        State previous = CURRENT.get();
+        Map<String, String> previousContext = MDC.getCopyOfContextMap();
+        try {
+            if (captured == null) CURRENT.remove(); else CURRENT.set(captured);
+            if (context == null) MDC.clear(); else MDC.setContextMap(context);
+            task.run();
+        } finally {
+            if (previous == null) CURRENT.remove(); else CURRENT.set(previous);
+            if (previousContext == null) MDC.clear(); else MDC.setContextMap(previousContext);
+        }
     }
 
     public static final class Scope implements AutoCloseable {
         private final boolean root = CURRENT.get() == null;
         private final String previous = MDC.get("logRequest");
+        // 기존 추적 상태가 없으면 요청 집계를 만들고 로그에 요청 번호를 연결한다.
         private Scope() {
             if (root) CURRENT.set(new State());
             MDC.put("logRequest", Long.toString(CURRENT.get().number));
         }
+        // 종료 로그를 남기고 이 구간에서 사용한 요청 추적 상태를 정리하거나 이전 상태로 복구한다.
         public void close() {
             if (root) {
                 State state = CURRENT.get();
@@ -345,7 +256,7 @@ public final class Log {
         private long last = start;
         private boolean successful;
 
-        // 생성자
+        // 작업 시작 시간을 기록하고 기존 요청 ID를 이어받거나 새 ID를 만든다.
         private Timing(String operation) {
             this.operation = operation;
             trace = Log.open();
@@ -358,6 +269,7 @@ public final class Log {
                     Log.requestNumber());
         }
 
+        // 현재 단계까지 걸린 시간과 전체 경과 시간을 기록한다.
         public void mark(String phase) {
             long now = System.nanoTime();
             log.info(
@@ -370,10 +282,12 @@ public final class Log {
             last = now;
         }
 
+        // 작업이 정상 완료됐다고 표시한다.
         public void success() {
             successful = true;
         }
 
+        // 종료 로그를 남기고 이 구간에서 사용한 요청 추적 상태를 정리하거나 이전 상태로 복구한다.
         @Override
         public void close() {
             log.info(

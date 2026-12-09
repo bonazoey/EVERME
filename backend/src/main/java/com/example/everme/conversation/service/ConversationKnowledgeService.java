@@ -1,5 +1,7 @@
 package com.example.everme.conversation.service;
 
+import com.example.everme.common.TextValidation;
+
 import com.example.everme.access.service.ConversationAccessService;
 
 import java.util.ArrayList;
@@ -372,7 +374,7 @@ public class ConversationKnowledgeService {
         level = Math.max(level, ((Number) pair.get("access_level")).intValue());
       }
       String content = JsonUtils.text(result.get("content"));
-      com.example.everme.clone.support.Validation.text(content, 12000, "검색 문장");
+      TextValidation.modelText(content, 12000, "검색 문장");
       ConversationSearchDocuments document = new ConversationSearchDocuments();
       document.setSessionId(sessionId);
       document.setSegmentNo(segment);
@@ -502,7 +504,7 @@ public class ConversationKnowledgeService {
         if (first != 0 || existing == 0)
           segment++;
         String content = JsonUtils.text(JsonUtils.path(value, "content"));
-        com.example.everme.clone.support.Validation.text(content, 12000, "검색 문장");
+        TextValidation.modelText(content, 12000, "검색 문장");
         List<Object> sources = new ArrayList<>();
         int level = 1, globalStart = start + first;
         for (Map<String, Object> pair : pairs.subList(Math.max(0, globalStart - 3), globalStart)) {
@@ -583,7 +585,7 @@ public class ConversationKnowledgeService {
   public List<Map<String, Object>> searchRecords(String owner, String actor, Long viewerSession, int level,
       String query, List<String> keywords, boolean recent, int offset) {
     requireAccess(owner, actor, level);
-    com.example.everme.clone.support.Validation.text(query, 1000, "검색어");
+    TextValidation.text(query, 1000, "검색어");
     if (offset < 0 || offset > 100)
       throw ApiException.badGateway("검색 범위를 확인해 주세요.");
     List<String> escaped = normalizeKeywordPatterns(keywords);

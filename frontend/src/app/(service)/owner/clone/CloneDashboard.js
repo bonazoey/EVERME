@@ -9,6 +9,7 @@ import Card from "@/components/Card";
 import Badge from "@/components/Badge";
 import AnalysisProgressRing from "./AnalysisProgressRing";
 import AnalysisProgressTooltip from "./AnalysisProgressTooltip";
+import ProfileElementTooltip from "./ProfileElementTooltip";
 import { analysisProgress } from "./analysisProgress.mjs";
 
 const profileDomains = [
@@ -24,6 +25,11 @@ const criterionLabels = [
     ["coverage", "요소 범위"], ["evidenceQuality", "근거 충분성"],
     ["contextualDiversity", "상황 다양성"], ["consistency", "일관성 확인"],
 ];
+
+// 데이터를 기다리는 동안 실제 내용이 들어갈 자리를 유지한다.
+function Skeleton({ className = "" }) {
+    return <span aria-hidden="true" className={`block rounded-md bg-line motion-safe:animate-pulse ${className}`} />;
+}
 
 // 평가 결과를 화면의 7개 분류에 연결한다. 결과가 없는 분류는 평가 전으로 표시한다.
 function getInformation(assessment) {
@@ -75,17 +81,23 @@ export default function CloneDashboard() {
     const authenticated = Boolean(jwt);
     const currentToken = useEffectEvent(() => jwt);
     const [profile, setProfile] = useState(null);
+    const [profileError, setProfileError] = useState(null);
     const [localRetryCount, setRetryCount] = useState(0);
     const { refreshing, refreshProgress, refreshVersion, refreshAnalysis } = useAnalysisRefresh();
     const retryCount = `${localRetryCount}:${refreshVersion}`;
     const [selectedDomain, setSelectedDomain] = useState(null);
     const [elementResult, setElementResult] = useState(null);
+    const [elementError, setElementError] = useState(null);
     const [elementRetry, setElementRetry] = useState(0);
-    const activeDomain = selectedDomain?.authRevision === authRevision ? selectedDomain.code : null;
+    const activeDomain = selectedDomain?.authRevision === authRevision ? selectedDomain.code : "emotion";
     const elementKey = `${retryCount}:${elementRetry}`;
-    const currentElements = elementResult?.authRevision === authRevision && elementResult?.domain === activeDomain
-        && elementResult?.key === elementKey ? elementResult : null;
-    const activeDomainLabel = profileDomains.find(([code]) => code === activeDomain)?.[1];
+    const currentElements = authenticated && elementResult?.authRevision === authRevision ? elementResult : null;
+    const elementsFailed = elementError?.authRevision === authRevision && elementError?.domain === activeDomain
+        && elementError?.key === elementKey;
+    const elementsPending = authenticated && !elementsFailed
+        && (!currentElements || currentElements.domain !== activeDomain || currentElements.key !== elementKey);
+    const displayedDomain = currentElements?.domain ?? activeDomain;
+    const activeDomainLabel = profileDomains.find(([code]) => code === displayedDomain)?.[1];
 
     useEffect(() => {
         if (!authenticated || !activeDomain) return;
@@ -98,8 +110,9 @@ export default function CloneDashboard() {
                 throw new Error("성향 요소 응답이 올바르지 않아요.");
             }
             setElementResult({ authRevision, domain: activeDomain, key: elementKey, elements: data.elements });
+            setElementError(null);
         }).catch(() => {
-            if (!controller.signal.aborted) setElementResult({ authRevision, domain: activeDomain, key: elementKey, error: true });
+            if (!controller.signal.aborted) setElementError({ authRevision, domain: activeDomain, key: elementKey });
         });
         return () => controller.abort();
     }, [authenticated, authRevision, activeDomain, elementKey]);
@@ -119,9 +132,10 @@ export default function CloneDashboard() {
                     return;
                 }
                 setProfile({ authRevision, retryCount, information, assessment: data.assessment, statistics });
+                setProfileError(null);
             } catch {
                 if (controller.signal.aborted) return;
-                setProfile({ authRevision, retryCount, error: true });
+                setProfileError({ authRevision, retryCount });
             }
         }
 
@@ -129,7 +143,8 @@ export default function CloneDashboard() {
         return () => controller.abort();
     }, [authenticated, authRevision, isInitialized, retryCount]);
 
-    const currentProfile = profile?.authRevision === authRevision && profile?.retryCount === retryCount ? profile : null;
+    const currentProfile = authenticated && profile?.authRevision === authRevision ? profile : null;
+    const profileFailed = profileError?.authRevision === authRevision && profileError?.retryCount === retryCount;
     const information = currentProfile?.information ?? [];
     const currentMinute = useSyncExternalStore(
         subscribeToClock,
@@ -145,12 +160,14 @@ export default function CloneDashboard() {
     const [selectedKeyword, setSelectedKeyword] = useState("");
     const activeKeyword = keywords.find((keyword) => keyword.label === selectedKeyword) ?? keywords[0];
     const statistics = currentProfile?.statistics;
-    const isLoading = !isInitialized || (jwt && !currentProfile);
+    const isLoading = !isInitialized || (authenticated && !currentProfile && !profileFailed);
     const isReady = Boolean(jwt && currentProfile && !currentProfile.error);
+    const elementsLoading = !isInitialized || (elementsPending && !currentElements);
     const placeholder = isLoading ? "불러오는 중" : "—";
 
     return (
         <>
+            {isLoading && <p role="status" className="sr-only">대시보드를 불러오고 있어요.</p>}
             <div className="grid grid-cols-4 gap-4 mb-5 [&_>_.ui-card]:m-0 [@media(max-width:_1100px)]:grid-cols-2 [@media(max-width:_760px)]:gap-3">
                 {[
                     ["누적 대화 수", isReady ? `${statistics.userMessageCount.toLocaleString("ko-KR")}건` : placeholder],
@@ -190,10 +207,10 @@ export default function CloneDashboard() {
                                         timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
                                         hour: "2-digit", minute: "2-digit", hourCycle: "h23",
                                     }).format(new Date(assessment.completedAt))
-                                    : isReady ? "평가 전" : placeholder}
+                                    : isLoading ? <Skeleton className="h-3 w-24" /> : isReady ? "평가 전" : placeholder}
                             </span>}
                             <strong className="ml-auto block shrink-0 text-right text-[28px] leading-tight tabular-nums [@media(max-width:_760px)]:text-[24px]">
-                                {value}
+                                {isLoading ? <Skeleton className="h-9 w-24 [@media(max-width:_760px)]:h-8" /> : value}
                             </strong>
                         </div>
                     </Card>
@@ -206,6 +223,22 @@ export default function CloneDashboard() {
                         <h2>AI가 이해한 나의 모습</h2>
                         <Badge>요약 프로필</Badge>
                     </div>
+                    {isLoading ? <div aria-hidden="true">
+                        <div className="flex items-center gap-7 [@media(max-width:_760px)]:flex-col [@media(max-width:_760px)]:items-start">
+                            <div className="flex size-40 shrink-0 items-center justify-center rounded-full border-[12px] border-line motion-safe:animate-pulse">
+                                <Skeleton className="h-9 w-16" />
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-3 [@media(max-width:_760px)]:w-full">
+                                <Skeleton className="h-3 w-40 max-w-full" />
+                                <Skeleton className="h-7 w-56 max-w-full" />
+                                <div className="space-y-2"><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-4/5" /></div>
+                                <div className="flex flex-wrap gap-2">{[0, 1, 2].map((index) => <Skeleton key={index} className="h-11 w-20" />)}</div>
+                            </div>
+                        </div>
+                        <div className="mt-6 mb-5 space-y-3 rounded-xl bg-surface p-4">
+                            <Skeleton className="h-5 w-28" /><Skeleton className="h-4 w-full" /><Skeleton className="h-4 w-3/4" />
+                        </div>
+                    </div> : <>
                     <div className="flex items-center gap-7 [@media(max-width:_760px)]:flex-col [@media(max-width:_760px)]:items-start">
                         <div
                             className="relative size-40 shrink-0"
@@ -287,17 +320,15 @@ export default function CloneDashboard() {
                         <strong className="mb-2 block text-green">{activeKeyword?.label ?? "발견한 키워드가 없어요"}</strong>
                         {activeKeyword?.description ?? "대화를 나누며 나의 관심사와 성향을 알아가 봐요."}
                     </p>
+                    </>}
                 </Card>
 
                 <Card>
                     <h2>수집된 정보 현황</h2>
-                    {(!isInitialized || (jwt && !currentProfile)) && (
-                        <p role="status" className="text-muted">수집된 정보를 불러오고 있어요.</p>
-                    )}
                     {isInitialized && !jwt && (
                         <p role="status" className="text-muted">로그인 후 수집된 정보를 확인할 수 있어요.</p>
                     )}
-                    {jwt && currentProfile?.error && (
+                    {jwt && profileFailed && (
                         <div role="alert" className="text-muted">
                             <p>수집된 정보를 불러오지 못했어요.</p>
                             <button type="button" onClick={() => setRetryCount((count) => count + 1)}
@@ -305,11 +336,16 @@ export default function CloneDashboard() {
                         </div>
                     )}
                     <div className="space-y-2">
+                        {isLoading && profileDomains.map(([code, label]) => <div key={code} aria-hidden="true"
+                            className="grid grid-cols-[110px_minmax(0,1fr)_56px] items-center gap-3 rounded-lg p-2 text-[13px] [@media(max-width:_760px)]:grid-cols-[96px_minmax(0,1fr)_48px] [@media(max-width:_760px)]:gap-2">
+                            <span className="font-medium break-keep">{label}</span>
+                            <Skeleton className="h-2 w-full" /><Skeleton className="ml-auto h-4 w-10" />
+                        </div>)}
                         {information.map(([label, value, domain], index) => (
                             <div key={label}>
                                 <button type="button" onClick={() => setSelectedDomain({ authRevision, code: profileDomains[index][0] })}
-                                    aria-pressed={activeDomain === profileDomains[index][0]} aria-controls="profile-elements-card"
-                                    className={`grid w-full grid-cols-[110px_minmax(0,1fr)_56px] items-center gap-3 rounded-lg p-2 text-left text-[13px] cursor-pointer hover:bg-green-light focus-visible:outline-2 focus-visible:outline-green [@media(max-width:_760px)]:grid-cols-[96px_minmax(0,1fr)_48px] [@media(max-width:_760px)]:gap-2 ${activeDomain === profileDomains[index][0] ? "bg-green-light ring-1 ring-green" : ""}`}>
+                                    aria-pressed={displayedDomain === profileDomains[index][0]} aria-controls="profile-elements-card"
+                                    className={`grid w-full grid-cols-[110px_minmax(0,1fr)_56px] items-center gap-3 rounded-lg p-2 text-left text-[13px] cursor-pointer hover:bg-green-light focus-visible:outline-2 focus-visible:outline-green [@media(max-width:_760px)]:grid-cols-[96px_minmax(0,1fr)_48px] [@media(max-width:_760px)]:gap-2 ${displayedDomain === profileDomains[index][0] ? "bg-green-light ring-1 ring-green" : ""}`}>
                                     <span className="font-medium break-keep">{label}</span>
                                     {value !== null ? <progress
                                         value={value}
@@ -353,13 +389,12 @@ export default function CloneDashboard() {
                     <Card>
                         <div className="flex items-center justify-between gap-4 mb-3">
                             <h2 id="profile-elements-title" className="m-0">{activeDomainLabel} · 세부 성향</h2>
-                            <button type="button" onClick={() => setSelectedDomain(null)} aria-label="세부 성향 닫기"
-                                className="flex size-9 items-center justify-center rounded-lg text-muted hover:bg-green-light focus-visible:outline-2 focus-visible:outline-green">×</button>
                         </div>
-                        {!currentElements && <p role="status" className="text-muted">성향 요소를 불러오고 있어요.</p>}
-                        {currentElements?.error && <div role="alert" className="text-muted">성향 요소를 불러오지 못했어요. <button type="button" onClick={() => setElementRetry((value) => value + 1)} className="text-green underline">다시 시도</button></div>}
-                        {currentElements?.elements && (
-                            <div className="flex min-w-0">
+                        {elementsPending && <p role="status" className="sr-only">성향 요소를 불러오고 있어요.</p>}
+                        {isInitialized && !authenticated && <p className="text-muted">로그인 후 세부 성향을 확인할 수 있어요.</p>}
+                        {elementsFailed && <div role="alert" className="text-muted">{profileDomains.find(([code]) => code === activeDomain)?.[1]} 성향 요소를 불러오지 못했어요. <button type="button" onClick={() => setElementRetry((value) => value + 1)} className="text-green underline">다시 시도</button></div>}
+                        {(elementsLoading || currentElements?.elements) && (
+                            <div className="flex min-w-0" aria-busy={elementsPending}>
                                 <div aria-hidden="true" className="relative h-80 w-14 shrink-0 text-right text-[12px] text-muted">
                                     <span className="absolute right-2 top-0 -translate-y-1/2">+100%</span>
                                     <span className="absolute right-2 top-1/4 -translate-y-1/2">+50%</span>
@@ -376,21 +411,25 @@ export default function CloneDashboard() {
                                             <div className="absolute inset-x-0 top-3/4 border-t border-line" />
                                             <div className="absolute inset-x-0 bottom-0 border-t border-line" />
                                         </div>
-                                        {currentElements.elements.map((element) => {
+                                        {elementsLoading ? Array.from({ length: 20 }, (_, index) => <div key={index} aria-hidden="true" className="relative min-w-0 px-2 text-center">
+                                            <div className="relative mx-auto h-80 w-8"><Skeleton className="absolute inset-x-0 top-1/4 h-1/2" /></div>
+                                            <div className="mt-3 flex min-h-[58px] flex-col items-center gap-2"><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-3/4" /><Skeleton className="h-3 w-1/2" /></div>
+                                            <Skeleton className="mx-auto mt-1 h-4 w-9" />
+                                        </div>) : currentElements.elements.map((element) => {
                                             const percentage = element.score === null ? null : Math.round((element.score - 50) * 200) / 100;
                                             const text = percentage === null ? "미확인" : `${percentage > 0 ? "+" : ""}${percentage}%`;
-                                            return <div key={element.code} className="relative min-w-0 px-2 text-center">
+                                            return <ProfileElementTooltip key={element.code} element={element} text={text}>
                                                 <div role={percentage === null ? "img" : "meter"} aria-label={percentage === null ? `${element.label} 미확인` : element.label}
                                                     aria-valuemin={percentage === null ? undefined : -100} aria-valuemax={percentage === null ? undefined : 100}
                                                     aria-valuenow={percentage ?? undefined} aria-valuetext={text}
-                                                    className="relative mx-auto h-80 w-8" title={`${element.label}: ${text}`}>
+                                                    className="relative mx-auto h-80 w-8">
                                                     {percentage !== null && percentage !== 0 && <span className={`absolute inset-x-0 ${percentage < 0 ? "bg-muted" : "bg-green"}`}
                                                         style={{ top: `${percentage > 0 ? 50 - percentage / 2 : 50}%`, height: `${Math.abs(percentage) / 2}%` }} />}
                                                     {percentage === 0 && <span className="absolute left-1/2 top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-green" />}
                                                 </div>
-                                                <span className="mt-3 block break-keep text-[12px] leading-relaxed">{element.label}</span>
+                                                <span className="mt-3 block min-h-[58px] break-keep text-[12px] leading-relaxed">{element.label}</span>
                                                 <span className="mt-1 block text-[11px] tabular-nums text-muted">{text}</span>
-                                            </div>;
+                                            </ProfileElementTooltip>;
                                         })}
                                     </div>
                                 </div>

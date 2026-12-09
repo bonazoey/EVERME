@@ -58,7 +58,7 @@ import com.example.everme.conversation.prompt.OwnerPrompts;
 import com.example.everme.conversation.support.AssistantTextStream;
 import com.example.everme.conversation.support.MessageWriter;
 import com.example.everme.conversation.support.ConversationTitles;
-import com.example.everme.clone.support.Validation;
+import com.example.everme.common.TextValidation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 사용자 대화·원문 저장과 스트리밍 실행·취소·음성 전달·후속 분석을 관리한다.
@@ -141,7 +141,7 @@ public class OwnerConversationService {
   }
 
   public Map<String, Object> correctMessage(String email, SessionMessages message) {
-    Validation.text(message.getUserText(), 8000, "메시지");
+    TextValidation.text(message.getUserText(), 8000, "메시지");
     return rewriteMessage(email, message.getSessionId(), message.getId(), message.getUserText(), false);
   }
 
@@ -158,7 +158,7 @@ public class OwnerConversationService {
     if (!mutableMessage(session, message))
       throw ApiException.conflict("이미 분석된 발언은 수정하거나 답변을 재생성할 수 없습니다.");
     String content = regenerate ? JsonUtils.text(message.get("user_text")) : requestedContent;
-    Validation.text(content, 8000, "메시지");
+    TextValidation.text(content, 8000, "메시지");
     Map<String, Object> input = new LinkedHashMap<>(contexts.prepareContextBeforeMessage(sessionId, messageId));
     input.put("memberInformation", JsonUtils.parseMap(json, member.get("information")));
     input.put("content", content);
@@ -172,7 +172,7 @@ public class OwnerConversationService {
     }
     Result result = ownerReply(email, sessionId, input, instructions, null, () -> false, true);
     String reply = JsonUtils.text(result.data().get("assistant"));
-    Validation.text(reply, 20000, "AI 응답");
+    TextValidation.modelText(reply, 20000, "AI 응답");
     Map<String, Object> classification = replyClassification(result);
     Map<String, Object> metadata = new LinkedHashMap<>();
     metadata.put("user_text", content);
@@ -218,7 +218,7 @@ public class OwnerConversationService {
     if (!List.of("L1", "L2", "L3", "L4").contains(level))
       throw ApiException.badGateway("사용자 메시지의 공개 등급 판정이 올바르지 않습니다.");
     String reason = JsonUtils.text(classification.get("reason"));
-    Validation.text(reason, 1000, "공개 등급 판정 이유");
+    TextValidation.modelText(reason, 1000, "공개 등급 판정 이유");
     return Map.of("level", level, "reason", reason, "source", "model");
   }
 
@@ -279,7 +279,7 @@ public class OwnerConversationService {
       Consumer<String> onDelta, BooleanSupplier cancelled) {
     try (Log.Timing timing = Log.timing("dialogue.message")) {
       Instant receivedAt = Instant.now();
-      Validation.text(content, 8000, "메시지");
+      TextValidation.text(content, 8000, "메시지");
       Map<String, Object> member = records.requireMember(user);
       Map<String, Object> target = existing == null ? null : records.requireOwnerSession(user, existing);
       String topic = target == null ? "" : JsonUtils.text(target.get("topic"));
@@ -303,7 +303,7 @@ public class OwnerConversationService {
       timing.mark("answer_llm");
       if (cancelled.getAsBoolean()) throw new CancellationException();
       String reply = JsonUtils.text(result.data().get("assistant"));
-      Validation.text(reply, 20000, "AI 응답");
+      TextValidation.modelText(reply, 20000, "AI 응답");
       List<Object> turns = JsonUtils.array();
       Map<String, Object> turn = pair(content, reply);
       turn.put("classification", replyClassification(result));
@@ -363,7 +363,7 @@ public class OwnerConversationService {
       }
       if (needsTopic && original.size() + turns.size() >= 3) {
         resolvedTopic = titles.generateTitle(OwnerPrompts.OWNER_CHAT_TITLE, original, turns);
-        Validation.text(resolvedTopic, 20, "자동 확정 주제");
+        TextValidation.modelText(resolvedTopic, 20, "자동 확정 주제");
         if (resolvedTopic.codePointCount(0, resolvedTopic.length()) < 5)
           throw ApiException.badGateway("자동 확정 주제는 5~20자로 작성해야 합니다.");
         topicSource = "auto";

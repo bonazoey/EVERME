@@ -10,237 +10,255 @@ import com.example.everme.clone.support.Catalog;
 
 // 구조화 응답과 도구 호출의 JSON 스키마를 정의하고 근거 부족은 NULL로 구분한다.
 public class AiSchemas {
-  // 스키마는 순수 Map·List로 만든다. 직렬화는 LLM 호출 시 ObjectMapper가 맡는다.
-  public AiSchemas() {}
-
-  public Map<String, Object> string() {
-    return Map.of("type", "string");
-  }
-
-  public Map<String, Object> number() {
-    return Map.of("type", "number", "minimum", 0, "maximum", 100);
-  }
-
-  public Map<String, Object> integer(int min, int max) {
-    return Map.of("type", "integer", "minimum", min, "maximum", max);
-  }
-
-  public Map<String, Object> nullable(Map<String, Object> node) {
-    return Map.of("anyOf", List.of(node, Map.of("type", "null")));
-  }
-
-  public Map<String, Object> array(Map<String, Object> node) {
-    return Map.of("type", "array", "items", node);
-  }
-
-  public Map<String, Object> array(Map<String, Object> node, int minItems, int maxItems) {
-    return Map.of("type", "array", "items", node, "minItems", minItems, "maxItems", maxItems);
-  }
-
-  public Map<String, Object> object(Map<String, Map<String, Object>> props) {
-    return Map.of(
-        "type",
-        "object",
-        "properties",
-        props,
-        "required",
-        new ArrayList<>(props.keySet()),
-        "additionalProperties",
-        false);
-  }
-
-  public Map<String, Object> enumeration(Collection<String> values) {
-    return Map.of("type", "string", "enum", List.copyOf(values));
-  }
-
-  public Map<String, Object> ownerReplyWithClassification() {
-    // 사용자에게 보여줄 답변을 먼저 생성해 분류·메모 처리보다 먼저 스트리밍한다.
-    Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
-    properties.put("assistant", string());
-    properties.put("requestedMemory", string());
-    properties.put("userMessageClassification",
-        object(Map.of("level", enumeration(List.of("L1", "L2", "L3", "L4")), "reason", string())));
-    return object(properties);
-  }
-
-  public Map<String, Object> requestedMemoryMerge() {
-    return object(Map.of("overview", string(), "overviewSourceMessageIds", array(string(), 0, 100),
-        "groups", array(object(Map.of(
-        "kind", enumeration(List.of("SAME", "COMPLEMENTARY", "NEW", "CONFLICT")),
-        "text", string(), "sourceMessageIds", array(string(), 1, 100))), 1, 100)));
-  }
-
-  // 근거 선택은 내부 검증용이며 기존 owner 응답에는 노출하지 않는다.
-  public Map<String, Object> ownerKnowledgeReply() {
-    Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
-    for (Map.Entry<String, Object> entry : com.example.everme.common.JsonUtils.map(ownerReplyWithClassification().get("properties")).entrySet())
-      properties.put(entry.getKey(), com.example.everme.common.JsonUtils.map(entry.getValue()));
-    properties.put("selectedMessageIds", array(string()));
-    return object(properties);
-  }
-
-  public Map<String, Object> dashboardAssessment(Catalog catalog, Map<String, List<String>> allowedEvidence) {
-    Map<String, Map<String, Object>> domains = new LinkedHashMap<>();
-    for (String domain : catalog.getElementCodesByDomain().keySet()) {
-      List<Map<String, Object>> alternatives = new ArrayList<>();
-      for (String code : catalog.getElementCodesByDomain().get(domain)) {
-        List<String> ids = allowedEvidence.getOrDefault(code, List.of());
-        if (!ids.isEmpty()) {
-          alternatives.add(object(Map.of("code", enumeration(List.of(code)),
-              "sourceIds", array(enumeration(ids), 1, ids.size()))));
-        }
-      }
-      Map<String, Object> evidence;
-      if (alternatives.isEmpty()) {
-        evidence = array(object(Map.of("code", string(), "sourceIds", array(string()))), 0, 0);
-      } else {
-        Map<String, Object> item = alternatives.size() == 1 ? alternatives.getFirst() : Map.of("anyOf", alternatives);
-        evidence = array(item, 0, alternatives.size());
-      }
-      Map<String, Object> level = integer(0, alternatives.isEmpty() ? 0 : 4);
-      domains.put(domain, object(Map.of(
-          "evidenceQuality", object(Map.of("level", level, "explanation", string())),
-          "contextualDiversity", object(Map.of("level", level, "explanation", string())),
-          "consistency", object(Map.of("level", level, "explanation", string())),
-          "explanation", string(), "missingInformation", array(string()),
-          "suggestedQuestions", array(string(), 0, 3),
-          "evidence", evidence)));
+    // AI가 돌려줄 JSON 형식을 만드는 객체를 준비한다.
+    public AiSchemas() {
     }
-    return object(Map.of("summaryProfile", object(Map.of("title", string(), "description", string(),
-        "keywords", array(object(Map.of("label", string(), "description", string())), 0, 5))),
-        "domains", object(domains)));
-  }
 
-  public Map<String, Object> analysis(Catalog catalog) {
-    Map<String, Object> element =
-        object(
-            Map.of(
-                "code",
-                enumeration(catalog.getElementCodes()),
-                "score",
-                number(),
-                "strength",
-                integer(1, 3),
-                "sourceIds",
-                array(string()),
-                "reason",
-                string()));
-    Map<String, Object> memory =
-        object(
-            Map.of(
-                "kind",
-                enumeration(
-                    List.of(
-                        "FACT",
-                        "EXPERIENCE",
-                        "PREFERENCE",
-                        "CONDITIONAL_PREFERENCE",
-                        "VALUE",
-                        "HABIT",
-                        "GOAL",
-                        "RELATIONSHIP")),
-                "content",
-                string(),
-                "sourceIds",
-                array(string()),
-                "occurredAt",
-                nullable(string())));
-    return object(Map.of("observations", array(element), "memories", array(memory)));
-  }
+    // 문자열을 받는 형식을 만든다.
+    public Map<String, Object> string() {
+        return Map.of("type", "string");
+    }
 
-  // 대변인 답변의 종합 신뢰성 판정 결과 형식(ViewerPrompts.ANSWER_RELIABILITY). 문장별 verdict와 0~100 점수, 한 줄 설명이다.
-  public Map<String, Object> reliability() {
-    Map<String, Map<String, Object>> claim = new LinkedHashMap<>();
-    claim.put("index", integer(1, 12));
-    claim.put(
-        "verdict",
-        enumeration(List.of("SUPPORTED", "PARTIAL", "UNSUPPORTED", "REASONABLE", "WEAK", "NOT_APPLICABLE")));
-    claim.put("note", string());
-    Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
-    properties.put("claims", array(object(claim), 1, 12));
-    properties.put("score", integer(0, 100));
-    properties.put("summary", string());
-    return object(properties);
-  }
+    // 0~100 사이 숫자를 받는 형식을 만든다.
+    public Map<String, Object> number() {
+        return Map.of("type", "number", "minimum", 0, "maximum", 100);
+    }
 
-  // 정보이용자 질문에 답변하는 메소드
-  // 답변은 문장(claim)별로 사실·추론·안내를 나누고 근거 ID를 붙인다. answer·evidenceIds·inferred는 서버가 claims로 계산한다.
-  public Map<String, Object> answer() {
-    Map<String, Object> claim =
-        object(
-            Map.of(
-                "text",
-                string(),
+    // 지정한 범위의 정수를 받는 형식을 만든다.
+    public Map<String, Object> integer(int min, int max) {
+        return Map.of("type", "integer", "minimum", min, "maximum", max);
+    }
+
+    // 값 대신 null도 받을 수 있게 한다.
+    public Map<String, Object> nullable(Map<String, Object> node) {
+        return Map.of("anyOf", List.of(node, Map.of("type", "null")));
+    }
+
+    // 같은 형식의 값을 담는 목록을 만든다. 필요하면 개수도 제한한다.
+    public Map<String, Object> array(Map<String, Object> node) {
+        return Map.of("type", "array", "items", node);
+    }
+
+    // 같은 형식의 값을 담는 목록을 만든다. 필요하면 개수도 제한한다.
+    public Map<String, Object> array(Map<String, Object> node, int minItems, int maxItems) {
+        return Map.of("type", "array", "items", node, "minItems", minItems, "maxItems", maxItems);
+    }
+
+    // 정해진 필드를 모두 포함하고 다른 필드는 받지 않는 객체 형식을 만든다.
+    public Map<String, Object> object(Map<String, Map<String, Object>> props) {
+        return Map.of(
                 "type",
-                enumeration(List.of("FACT", "INFERENCE", "NOTE")),
-                "evidenceIds",
-                array(string())));
-    Map<String, Object> conflict = object(Map.of("evidenceIds", array(string()), "note", string()));
-    Map<String, Object> uncertainty =
-        object(
-            Map.of(
-                "level",
-                enumeration(List.of("CERTAIN", "MODERATE", "UNCERTAIN")),
-                "reasons",
-                array(
-                    enumeration(
-                        List.of(
-                            "INSUFFICIENT_EVIDENCE",
-                            "CONFLICTING_RECORDS",
-                            "INFERENCE_ONLY",
-                            "PARTIAL_INFERENCE",
-                            "OUTDATED_RECORD"))),
-                "conflicts",
-                array(conflict),
-                "note",
-                string()));
-    // 예측·가능성 질문의 판단 후보(최대 3개). 답할 판단이 하나뿐이거나 기록으로 직접 답하면 빈 배열이다.
-    Map<String, Object> candidate =
-        object(
-            Map.of(
-                "answer",
-                string(),
-                "probability",
-                integer(0, 100),
-                "reasoning",
-                string(),
-                "evidenceIds",
-                array(string())));
-    return object(
-        Map.of(
-            "claims",
-            array(claim, 1, 12),
-            "candidates",
-            array(candidate, 0, 3),
-            "uncertainty",
-            uncertainty,
-            "stage",
-            enumeration(
-                List.of(
-                    "CHAT_CONTEXT",
-                    "VIEWER_RAG",
-                    "SUMMARY",
-                    "SESSION_RAG",
-                    "CONTEXT",
-                    "MEMORY",
-                    "PROFILE",
-                    "INSUFFICIENT")),
-            "reason",
-            string()));
-  }
+                "object",
+                "properties",
+                props,
+                "required",
+                new ArrayList<>(props.keySet()),
+                "additionalProperties",
+                false);
+    }
 
-  public Map<String, Object> tool(
-      String name, String description, Map<String, Map<String, Object>> props) {
-    return Map.of(
-        "type",
-        "function",
-        "name",
-        name,
-        "description",
-        description,
-        "strict",
-        true,
-        "parameters",
-        object(props));
-  }
+    // 주어진 문자열 중 하나만 고를 수 있게 한다.
+    public Map<String, Object> enumeration(Collection<String> values) {
+        return Map.of("type", "string", "enum", List.copyOf(values));
+    }
+
+    // 소유자에게 할 답변, 기억 요청, 공개 등급을 함께 받는 형식을 만든다.
+    public Map<String, Object> ownerReplyWithClassification() {
+        // 사용자에게 보여줄 답변을 먼저 생성해 분류·메모 처리보다 먼저 스트리밍한다.
+        Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
+        properties.put("assistant", string());
+        properties.put("requestedMemory", string());
+        properties.put("userMessageClassification",
+                object(Map.of("level", enumeration(List.of("L1", "L2", "L3", "L4")), "reason", string())));
+        return object(properties);
+    }
+
+    // 기억을 합친 결과와 각 내용의 원문 ID를 받는 형식을 만든다.
+    public Map<String, Object> requestedMemoryMerge() {
+        return object(Map.of("overview", string(), "overviewSourceMessageIds", array(string(), 0, 100),
+                "groups", array(object(Map.of(
+                        "kind", enumeration(List.of("SAME", "COMPLEMENTARY", "NEW", "CONFLICT")),
+                        "text", string(), "sourceMessageIds", array(string(), 1, 100))), 1, 100)));
+    }
+
+    // 소유자 답변과 내부 검증용 원문 ID를 받는 형식을 만든다. ID는 화면 응답에 노출하지 않는다.
+    public Map<String, Object> ownerKnowledgeReply() {
+        Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : com.example.everme.common.JsonUtils
+                .map(ownerReplyWithClassification().get("properties")).entrySet())
+            properties.put(entry.getKey(), com.example.everme.common.JsonUtils.map(entry.getValue()));
+        properties.put("selectedMessageIds", array(string()));
+        return object(properties);
+    }
+
+    // 요소별로 허용된 근거만 사용하도록 대시보드 평가 형식을 만든다.
+    public Map<String, Object> dashboardAssessment(Catalog catalog, Map<String, List<String>> allowedEvidence) {
+        Map<String, Map<String, Object>> domains = new LinkedHashMap<>();
+        for (String domain : catalog.getElementCodesByDomain().keySet()) {
+            List<Map<String, Object>> alternatives = evidenceAlternatives(catalog.getElementCodesByDomain().get(domain),
+                    allowedEvidence);
+            Map<String, Object> evidence;
+            if (alternatives.isEmpty()) {
+                evidence = array(object(Map.of("code", string(), "sourceIds", array(string()))), 0, 0);
+            } else {
+                Map<String, Object> item = alternatives.size() == 1 ? alternatives.getFirst()
+                        : Map.of("anyOf", alternatives);
+                evidence = array(item, 0, alternatives.size());
+            }
+            Map<String, Object> level = integer(0, alternatives.isEmpty() ? 0 : 4);
+            domains.put(domain, object(Map.of(
+                    "evidenceQuality", object(Map.of("level", level, "explanation", string())),
+                    "contextualDiversity", object(Map.of("level", level, "explanation", string())),
+                    "consistency", object(Map.of("level", level, "explanation", string())),
+                    "explanation", string(), "missingInformation", array(string()),
+                    "suggestedQuestions", array(string(), 0, 3),
+                    "evidence", evidence)));
+        }
+        return object(Map.of("summaryProfile", object(Map.of("title", string(), "description", string(),
+                "keywords", array(object(Map.of("label", string(), "description", string())), 0, 5))),
+                "domains", object(domains)));
+    }
+
+    // 각 요소에서 실제로 사용할 수 있는 근거 ID만 선택지로 만든다.
+    private List<Map<String, Object>> evidenceAlternatives(List<String> codes,
+            Map<String, List<String>> allowedEvidence) {
+        List<Map<String, Object>> alternatives = new ArrayList<>();
+        for (String code : codes) {
+            List<String> ids = allowedEvidence.getOrDefault(code, List.of());
+            if (!ids.isEmpty()) {
+                alternatives.add(object(Map.of("code", enumeration(List.of(code)),
+                        "sourceIds", array(enumeration(ids), 1, ids.size()))));
+            }
+        }
+        return alternatives;
+    }
+
+    // 분석 점수와 기억, 각 결과의 근거 ID를 받는 형식을 만든다.
+    public Map<String, Object> analysis(Catalog catalog) {
+        Map<String, Object> element = object(
+                Map.of(
+                        "code",
+                        enumeration(catalog.getElementCodes()),
+                        "score",
+                        number(),
+                        "strength",
+                        integer(1, 3),
+                        "sourceIds",
+                        array(string()),
+                        "reason",
+                        string()));
+        Map<String, Object> memory = object(
+                Map.of(
+                        "kind",
+                        enumeration(
+                                List.of(
+                                        "FACT",
+                                        "EXPERIENCE",
+                                        "PREFERENCE",
+                                        "CONDITIONAL_PREFERENCE",
+                                        "VALUE",
+                                        "HABIT",
+                                        "GOAL",
+                                        "RELATIONSHIP")),
+                        "content",
+                        string(),
+                        "sourceIds",
+                        array(string()),
+                        "occurredAt",
+                        nullable(string())));
+        return object(Map.of("observations", array(element), "memories", array(memory)));
+    }
+
+    // 답변의 문장별 근거 판정과 전체 신뢰도 점수를 받는 형식을 만든다.
+    public Map<String, Object> reliability() {
+        Map<String, Map<String, Object>> claim = new LinkedHashMap<>();
+        claim.put("index", integer(1, 12));
+        claim.put(
+                "verdict",
+                enumeration(List.of("SUPPORTED", "PARTIAL", "UNSUPPORTED", "REASONABLE", "WEAK", "NOT_APPLICABLE")));
+        claim.put("note", string());
+        Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
+        properties.put("claims", array(object(claim), 1, 12));
+        properties.put("score", integer(0, 100));
+        properties.put("summary", string());
+        return object(properties);
+    }
+
+    // 대변인 답변의 사실·추론·근거와 불확실성을 받는 형식을 만든다.
+    public Map<String, Object> answer() {
+        Map<String, Object> claim = object(
+                Map.of(
+                        "text",
+                        string(),
+                        "type",
+                        enumeration(List.of("FACT", "INFERENCE", "NOTE")),
+                        "evidenceIds",
+                        array(string())));
+        Map<String, Object> conflict = object(Map.of("evidenceIds", array(string()), "note", string()));
+        Map<String, Object> uncertainty = object(
+                Map.of(
+                        "level",
+                        enumeration(List.of("CERTAIN", "MODERATE", "UNCERTAIN")),
+                        "reasons",
+                        array(
+                                enumeration(
+                                        List.of(
+                                                "INSUFFICIENT_EVIDENCE",
+                                                "CONFLICTING_RECORDS",
+                                                "INFERENCE_ONLY",
+                                                "PARTIAL_INFERENCE",
+                                                "OUTDATED_RECORD"))),
+                        "conflicts",
+                        array(conflict),
+                        "note",
+                        string()));
+        // 예측·가능성 질문의 판단 후보(최대 3개). 답할 판단이 하나뿐이거나 기록으로 직접 답하면 빈 배열이다.
+        Map<String, Object> candidate = object(
+                Map.of(
+                        "answer",
+                        string(),
+                        "probability",
+                        integer(0, 100),
+                        "reasoning",
+                        string(),
+                        "evidenceIds",
+                        array(string())));
+        return object(
+                Map.of(
+                        "claims",
+                        array(claim, 1, 12),
+                        "candidates",
+                        array(candidate, 0, 3),
+                        "uncertainty",
+                        uncertainty,
+                        "stage",
+                        enumeration(
+                                List.of(
+                                        "CHAT_CONTEXT",
+                                        "VIEWER_RAG",
+                                        "SUMMARY",
+                                        "SESSION_RAG",
+                                        "CONTEXT",
+                                        "MEMORY",
+                                        "PROFILE",
+                                        "INSUFFICIENT")),
+                        "reason",
+                        string()));
+    }
+
+    // AI가 호출할 도구의 이름, 설명, 입력 형식을 만든다.
+    public Map<String, Object> tool(
+            String name, String description, Map<String, Map<String, Object>> props) {
+        return Map.of(
+                "type",
+                "function",
+                "name",
+                name,
+                "description",
+                description,
+                "strict",
+                true,
+                "parameters",
+                object(props));
+    }
 }

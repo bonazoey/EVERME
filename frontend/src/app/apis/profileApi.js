@@ -1,13 +1,13 @@
 import api, { authenticatedFetch } from "./axios";
 
 export function getMyDomainElementScores(jwt, domain, signal) {
-  return api.get(`/api/analysis/${encodeURIComponent(domain)}/elements`, {
+  return api.get(`/api/analysis/domains/${encodeURIComponent(domain)}/elements`, {
     headers: { Authorization: `Bearer ${jwt}` }, signal,
   });
 }
 
-export function refreshMyAnalysis(jwt) {
-  return api.post("/api/analysis/refresh", null, {
+export function createAnalysisJob(jwt) {
+  return api.post("/api/analysis/jobs", null, {
     headers: { Authorization: `Bearer ${jwt}` },
     timeout: 600000,
   });
@@ -15,15 +15,15 @@ export function refreshMyAnalysis(jwt) {
 
 // 서버가 처리한 세션 수와 최종 평가 상태를 받아 실제 진행률을 표시한다.
 export async function streamMyAnalysis(jwt, signal, onProgress) {
-  const { data } = await refreshMyAnalysis(jwt);
-  return subscribeAnalysisJob(jwt, data.jobId, signal, onProgress);
+  const { data } = await createAnalysisJob(jwt);
+  return subscribeAnalysisJobEvents(jwt, data.jobId, signal, onProgress);
 }
 
-export function getCurrentAnalysisJob(jwt, signal) {
-  return api.get("/api/analysis/jobs/current", { headers: { Authorization: `Bearer ${jwt}` }, signal });
+export function getLatestAnalysisJob(jwt, signal) {
+  return api.get("/api/analysis/jobs/latest", { headers: { Authorization: `Bearer ${jwt}` }, signal });
 }
 
-export async function subscribeAnalysisJob(jwt, jobId, signal, onProgress) {
+export async function subscribeAnalysisJobEvents(jwt, jobId, signal, onProgress) {
   const response = await authenticatedFetch(`${api.defaults.baseURL}/api/analysis/jobs/${encodeURIComponent(jobId)}/events`, {
     method: "GET",
     cache: "no-store",

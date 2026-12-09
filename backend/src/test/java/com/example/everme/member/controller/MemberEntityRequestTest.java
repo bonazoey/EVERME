@@ -31,7 +31,7 @@ class MemberEntityRequestTest {
 
     @BeforeEach
     void setup() {
-        when(authentication.requireAuthenticatedEmail(any())).thenReturn("owner@example.test");
+        when(authentication.email(any())).thenReturn("owner@example.test");
         mvc = MockMvcBuilders.standaloneSetup(new MemberController(members, settingsService, jwt,
             mock(EmailVerificationService.class), mock(TwoFactorService.class), mock(GoogleOAuthService.class),
             authentication, "http://localhost:3000")).build();

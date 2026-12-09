@@ -17,12 +17,13 @@ import com.example.everme.ai.AiTransport;
 import com.example.everme.ai.OpenAiClient;
 import com.example.everme.ai.ResponsesChatModel;
 import com.example.everme.common.Log;
+import com.example.everme.common.LogFormatter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 // AI 통신과 생성·분석·답변 단계별 모델을 구성한다.
 @Configuration(proxyBeanMethods = false)
 public class AiConfiguration {
-  // 일반 패키지의 AI 구현에 단계별 모델과 추론 강도를 전달한다.
+  // 분석·요약·답변에 사용할 모델과 추론 설정을 모아 AI 클라이언트를 등록한다.
   @Bean
   OpenAiClient aiClient(
       ObjectMapper json,
@@ -31,7 +32,7 @@ public class AiConfiguration {
       @Qualifier("chatModel") OpenAiChatModel chatModel,
       @Qualifier("responsesChatModel") ResponsesChatModel responsesChatModel,
       @Qualifier("embeddingModel") OpenAiEmbeddingModel embeddingModel,
-      Log logFormatter) {
+      Log logFormatter, LogFormatter logFormat) {
     return new OpenAiClient(
         json,
         environment.getRequiredProperty("spring.ai.openai.api-key"),
@@ -43,9 +44,9 @@ public class AiConfiguration {
         environment.getRequiredProperty("ai.analysis-reasoning-effort"),
         environment.getRequiredProperty("ai.summary-reasoning-effort"),
         environment.getRequiredProperty("ai.answer-reasoning-effort"),
-        transport, chatModel, responsesChatModel, embeddingModel, logFormatter);
+        transport, chatModel, responsesChatModel, embeddingModel, logFormatter, logFormat);
   }
-  // 재시도와 오류 원인 기록을 담당하는 HTTP 전송기를 등록한다.
+  // 인증 키와 API 주소로 HTTP 통신·오류 기록·재시도 처리 객체를 등록한다.
   @Bean
   AiTransport aiTransport(
       ObjectMapper json,
@@ -54,7 +55,7 @@ public class AiConfiguration {
     return new AiTransport(json, key, base);
   }
 
-  // Chat Completions와 임베딩 API에 공통 전송기를 연결한다.
+  // 채팅과 임베딩 요청이 공통 HTTP 처리 객체를 사용하도록 연결한다.
   @Bean("openAiApi")
   OpenAiApi openAiApi(
       AiTransport transport,
@@ -63,6 +64,7 @@ public class AiConfiguration {
     return api(transport, key, base);
   }
 
+  // API 주소를 정리하고 채팅·임베딩 경로와 인증 정보를 설정한다.
   public static OpenAiApi api(AiTransport transport, String key, String base) {
     return OpenAiApi.builder()
         .apiKey(key.isBlank() ? "api-key-not-configured" : key)
@@ -73,12 +75,13 @@ public class AiConfiguration {
         .build();
   }
 
-  // 분석과 요약에 사용할 채팅 모델을 등록한다.
+  // 분석·요약에 사용할 채팅 모델을 등록한다.
   @Bean("chatModel")
   OpenAiChatModel chatModel(@Qualifier("openAiApi") OpenAiApi api) {
     return createChatModel(api);
   }
 
+  // 채팅 모델을 만든다. 재시도는 HTTP 처리 객체가 맡도록 여기서는 한 번만 요청한다.
   public static OpenAiChatModel createChatModel(OpenAiApi api) {
     return OpenAiChatModel.builder()
         .openAiApi(api)
@@ -87,13 +90,14 @@ public class AiConfiguration {
         .build();
   }
 
-  // 벡터 저장소와 동일한 1536차원 임베딩 모델을 등록한다.
+  // 벡터 저장소에 맞는 임베딩 모델을 등록한다.
   @Bean("embeddingModel")
   OpenAiEmbeddingModel embeddingModel(
       @Qualifier("openAiApi") OpenAiApi api, @Value("${ai.embedding-model}") String model) {
     return createEmbeddingModel(api, model);
   }
 
+  // 1536차원 임베딩 모델을 만든다. 여기서는 별도 재시도를 하지 않는다.
   public static OpenAiEmbeddingModel createEmbeddingModel(OpenAiApi api, String model) {
     return new OpenAiEmbeddingModel(
         api,
@@ -102,9 +106,9 @@ public class AiConfiguration {
         RetryTemplate.builder().maxAttempts(1).build());
   }
 
-  // 대변인의 도구 호출에 사용할 Responses API 어댑터를 등록한다.
+  // 도구 호출과 원본 응답을 보존하는 Responses 모델을 등록한다.
   @Bean("responsesChatModel")
-  ResponsesChatModel responsesChatModel(ObjectMapper json, AiTransport transport) {
-    return new ResponsesChatModel(json, transport);
+  ResponsesChatModel responsesChatModel(AiTransport transport) {
+    return new ResponsesChatModel(transport);
   }
 }

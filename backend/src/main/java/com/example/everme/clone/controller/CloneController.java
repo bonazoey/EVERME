@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.example.everme.member.support.ApiMemberContext;
-import com.example.everme.common.Log;
+import com.example.everme.common.LogFormatter;
 import com.example.everme.clone.entity.CloneAssessmentDomains;
 import com.example.everme.clone.entity.CloneAssessments;
 import com.example.everme.clone.service.AssessmentService;
@@ -30,10 +30,10 @@ public class CloneController {
     private final ApiMemberContext members;
     private final ConversationAccessService access;
     private final AssessmentService assessmentService;
-    private final Log logFormatter;
+    private final LogFormatter logFormatter;
 
     public CloneController(ApiMemberContext members, ConversationAccessService access,
-            AssessmentService assessmentService, Log logFormatter) {
+            AssessmentService assessmentService, LogFormatter logFormatter) {
         this.members = members;
         this.access = access;
         this.assessmentService = assessmentService;
@@ -44,7 +44,7 @@ public class CloneController {
     @GetMapping(value = "/clone", produces = "application/json")
     public ResponseEntity<Map<String, Object>> getCloneDashboard(@RequestHeader(value = "Authorization", required = false) String auth) {
 
-        String email = members.requireAuthenticatedEmail(auth);
+        String email = members.email(auth);
         CloneAssessments assessment = assessmentService.getLatestCloneAssessment(email);
         Map<String, Object> assessmentData = null;
         List<Map<String, Object>> domains = new ArrayList<>();
@@ -101,7 +101,7 @@ public class CloneController {
     // 현재 이용 권한이 있는 클론을 권한 부여일 최신순으로 조회한다.
     @GetMapping("/viewer/clones")
     public ResponseEntity<?> getAvailableClones(@RequestHeader(value = "Authorization", required = false) String auth) {
-        String viewer = members.requireAuthenticatedEmail(auth);
+        String viewer = members.email(auth);
         return ResponseEntity.ok(new ApiResponse(access.getAvailableClones(viewer)));
     }
 }

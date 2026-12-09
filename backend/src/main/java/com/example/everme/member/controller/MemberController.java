@@ -236,7 +236,7 @@ public class MemberController {
     @GetMapping(value = "/oauth/google/connection", produces = MediaType.ALL_VALUE)
     public ResponseEntity<Map<String, Boolean>> getGoogleConnection(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(Map.of("connected", googleOAuthService.isConnected(email)));
     }
@@ -245,7 +245,7 @@ public class MemberController {
     public ResponseEntity<Map<String, String>> startGoogleConnection(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             HttpServletRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         if (googleOAuthService.isConnected(email)) {
             return ResponseEntity.status(409).build();
         }
@@ -261,7 +261,7 @@ public class MemberController {
     public ResponseEntity<Void> disconnectGoogleAccount(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody GoogleConnectionDeleteRequest body) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         Member login = new Member();
         login.setEmail(email);
         login.setPassword(body.getPassword());
@@ -402,7 +402,7 @@ public class MemberController {
     @GetMapping(value = "/export")
     public ResponseEntity<Map<String, Object>> exportData(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "private, no-store")
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=everme-data.json")
                 .body(memberService.exportData(email));
@@ -412,7 +412,7 @@ public class MemberController {
     @GetMapping(value = "")
     public ResponseEntity<Map<String, Object>> profile(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         Member member = memberService.getMember(email);
 
         Map<String, Object> profile = new HashMap<>();
@@ -431,7 +431,7 @@ public class MemberController {
     public ResponseEntity<Map<String, Object>> updateProfile(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody ProfileRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         Member member = new Member();
         member.setEmail(email);
         member.setName(request.getName());
@@ -450,7 +450,7 @@ public class MemberController {
     public ResponseEntity<Map<String, String>> uploadProfileImage(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @ModelAttribute FileUploadRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         memberService.saveProfileImage(email, request.getFile());
         return ResponseEntity.ok(Map.of("profileImageUrl", "/api/member/image"));
     }
@@ -458,7 +458,7 @@ public class MemberController {
     @GetMapping(value = "/image", produces = {"image/png", "image/jpeg"})
     public ResponseEntity<byte[]> getProfileImage(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         Map<String, Object> image = memberService.getProfileImage(email);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType((String) image.get("contentType")))
                 .header("Cache-Control", "private, no-store").body((byte[]) image.get("image"));
@@ -468,7 +468,7 @@ public class MemberController {
     @DeleteMapping(value = "")
     public ResponseEntity<Void> withdraw(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         if (!memberService.withdraw(email)) {
             return ResponseEntity.status(401).build();
         }
@@ -479,7 +479,7 @@ public class MemberController {
     @GetMapping(value = "/settings")
     public ResponseEntity<Map<String, Object>> settings(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         return ResponseEntity.ok(evermeSettingsService.getSettings(email));
     }
 
@@ -487,7 +487,7 @@ public class MemberController {
     public ResponseEntity<Void> updateSettings(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody SettingsRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         EvermeSettings settings = new EvermeSettings();
         settings.setMemberEmail(email);
         settings.setVoiceCode(request.getVoice());
@@ -498,7 +498,7 @@ public class MemberController {
     @GetMapping(value = "/sessions")
     public ResponseEntity<List<Map<String, Object>>> getLoginSessions(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         UUID currentSessionId = jwtService.requireSessionId(authorization);
         List<Map<String, Object>> sessions = new ArrayList<>();
         for (AuthSessions row : jwtService.getActiveSessions(email)) {
@@ -517,7 +517,7 @@ public class MemberController {
     @DeleteMapping(value = "/sessions/current")
     public ResponseEntity<Void> logout(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         AuthSessions session = new AuthSessions();
         session.setMemberEmail(email);
         session.setId(jwtService.requireSessionId(authorization));
@@ -530,7 +530,7 @@ public class MemberController {
     public ResponseEntity<Void> logoutDevice(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable UUID id) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         AuthSessions session = new AuthSessions();
         session.setMemberEmail(email);
         session.setId(id);
@@ -543,7 +543,7 @@ public class MemberController {
     @DeleteMapping(value = "/sessions")
     public ResponseEntity<Void> logoutAll(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         jwtService.revokeAllSessions(email);
         jwtService.clearRefreshCookie();
         return ResponseEntity.noContent().build();
@@ -553,14 +553,14 @@ public class MemberController {
     public ResponseEntity<Map<String, Boolean>> getTwoFactorSettings(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
         return ResponseEntity.ok().header("Cache-Control", "private, no-store")
-                .body(Map.of("enabled", memberService.isTwoFactorEnabled(apiMemberContext.requireAuthenticatedEmail(authorization))));
+                .body(Map.of("enabled", memberService.isTwoFactorEnabled(apiMemberContext.email(authorization))));
     }
 
     @PatchMapping(value = "/two-factor")
     public ResponseEntity<Void> updateTwoFactor(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody TwoFactorSettingsRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         Boolean enabled = request.getEnabled();
         if (enabled == null) {
             return ResponseEntity.badRequest().build();

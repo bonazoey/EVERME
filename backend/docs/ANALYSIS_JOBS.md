@@ -32,13 +32,13 @@
 
 | 메소드·경로 | 동작 |
 | --- | --- |
-| POST `/api/analysis/refresh` | 작업 등록·재사용·실패 작업 재개. 202 반환 |
-| GET `/api/analysis/jobs/current` | 활성 또는 가장 최근 작업. 없으면 `{}` |
-| GET `/api/analysis/jobs/{jobId}` | 작업 상태 |
+| POST `/api/analysis/jobs` | 작업 등록·재사용·실패 작업 재개. 202 반환 |
+| GET `/api/analysis/jobs/latest` | 활성 또는 가장 최근 작업. 없으면 `{}` |
 | GET `/api/analysis/jobs/{jobId}/events` | 현재 상태부터 SSE 구독 |
-| POST `/api/analysis/refresh/stream` | 기존 경로 호환. 작업 등록 후 같은 SSE 구독 |
 
 상태는 `jobId`, `revision`, `status`(`running`/`failed`/`completed`), `analysis`, `assessment`를 포함한다. ID와 revision은 문자열이며 프론트는 오래된 응답을 무시한다. 각 단계는 `total`, `completed`, `failed`, `skipped` 수를 반환한다. SSE의 `progress`와 `done`은 같은 상태 형식이다. 15초마다 keep-alive를 보낸다. 건너뛴 분석으로 생성하지 못한 예정 평가도 분석 종료 후 skipped로 정산한다.
+
+SSE 구독별 상태 폴링은 하지 않는다. `AnalysisJobEvents`가 메모리에서 구독자를 관리하고, 작업 변경 트랜잭션이 커밋되면 현재 상태를 한 번 조회해 연결된 구독자에게 보낸다. 재접속 시에는 소유권 확인 후 구독을 등록하고 현재 상태를 다시 보내며, 완료·실패 시 `done`을 보내고 연결을 정리한다. 연결 종료는 분석 작업에 영향을 주지 않는다. keep-alive는 DB를 조회하지 않는다. 이 알림 방식은 단일 서버 기준이며, 여러 서버에서 실행하려면 서버 간 이벤트 전달이 추가로 필요하다.
 
 ## 화면·로그
 
