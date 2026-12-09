@@ -1660,7 +1660,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
       />}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {/* 높이는 왼쪽 대변인 대화 헤더(제목+설명 두 줄 ≈ 109px)와 같은 min-h-[110px]로 맞춘다. 대화상자에서는 낮춘다. */}
-      <header className="flex shrink-0 items-center justify-between gap-3 p-[22px_24px] [border-bottom:1px_solid_var(--line)] min-h-[110px] [@media(max-width:_1100px)]:min-h-0 [@media(max-width:_1100px)]:py-4">
+      <header className="flex shrink-0 items-center justify-between gap-3 p-[22px_24px] min-h-[110px] [@media(max-width:_1100px)]:min-h-0 [@media(max-width:_1100px)]:py-4">
         <h2 id="evidence-title" ref={headingRef} tabIndex={-1} className="m-0 text-[18px] outline-none">응답 근거</h2>
         <button
           type="button"
@@ -1831,7 +1831,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
       </div>
       {/* 대화상자에서는 엄지가 닿는 아래쪽에 닫기 버튼을 둔다. */}
       {narrow && (
-        <div className="sticky bottom-0 mt-auto border-t border-line bg-white p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
+        <div className="sticky bottom-0 mt-auto bg-white p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
           <Button variant="secondary" className="w-full" onClick={onClose}>
             닫기
           </Button>

@@ -7,8 +7,6 @@ import Button from "@/components/Button";
 import Modal from "@/components/Modal";
 import Pagination, { usePagedItems } from "@/components/Pagination";
 import {
-  accessLabel,
-  accessLevelDescriptions,
   getReceivedInvitations,
   invitationErrorMessage,
   respondInvitation,
@@ -92,7 +90,7 @@ export default function InvitationsPage() {
       <main className="p-[34px_40px_48px] max-w-400 m-[0_auto] [&_>_p.ui-muted]:mb-8 [@media(max-width:_1100px)]:p-[28px_24px] [@media(max-width:_760px)]:p-[24px_20px] [@media(max-width:_760px)]:[&_h1]:text-[23px]">
         <h1>함께 이야기를 이어갈 초대</h1>
         <p className="ui-muted text-muted">
-          초대를 수락하면 허용된 접근 등급의 AI 클론과 대화할 수 있어요.
+          초대를 수락하면 AI 클론과 대화할 수 있어요.
         </p>
         {actionMessage && (
           <p
@@ -133,15 +131,9 @@ export default function InvitationsPage() {
                         {formatDate(invitation.createdAt)} · {invitation.ownerEmail}
                       </p>
                     </div>
-                    <Badge>{accessLabel(invitation.maxAccessLevel)}</Badge>
                   </div>
-                  <p>
-                    최대 {accessLabel(invitation.maxAccessLevel)}(
-                    {accessLevelDescriptions[invitation.maxAccessLevel - 1]}) 등급의
-                    정보까지 접근할 수 있어요.
-                    <span className="block text-[13px] text-muted">
-                      {formatDate(invitation.expiresAt)}까지 응답할 수 있어요.
-                    </span>
+                  <p className="text-[13px] text-muted">
+                    {formatDate(invitation.expiresAt)}까지 응답할 수 있어요.
                   </p>
                   <div className="flex gap-3">
                     <Button
@@ -176,7 +168,7 @@ export default function InvitationsPage() {
                 <table>
                   <thead>
                     <tr>
-                      {["초대한 사람", "초대 일시", "접근 등급", "상태"].map((t) => (
+                      {["초대한 사람", "초대 일시", "상태"].map((t) => (
                         <th key={t}>{t}</th>
                       ))}
                     </tr>
@@ -186,7 +178,6 @@ export default function InvitationsPage() {
                       <tr key={invitation.id}>
                         <td>{invitation.ownerName}</td>
                         <td>{formatDate(invitation.createdAt)}</td>
-                        <td>{accessLabel(invitation.maxAccessLevel)}</td>
                         <td>
                           <Badge
                             tone={invitation.status === "accepted" ? "" : "amber"}

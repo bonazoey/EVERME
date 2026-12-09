@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import Card from "@/components/Card";
-import Badge from "@/components/Badge";
 import Button from "@/components/Button";
 import Notice from "@/components/Notice";
 import Pagination, { usePagedItems } from "@/components/Pagination";
@@ -11,7 +10,6 @@ import {
   cloneErrorMessage,
   getAvailableClones,
 } from "@/app/apis/cloneApi";
-import { accessLevelDescriptions } from "@/app/apis/invitationApi";
 
 const PAGE_SIZE = 10;
 
@@ -91,13 +89,9 @@ export default function ClonesPage() {
                 <p className="m-[2px_0_12px] truncate text-[13px] text-muted" title={clone.ownerEmail}>
                   {clone.ownerEmail}
                 </p>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-muted">
-                  <Badge>
-                    {clone.accessLabel} ·{" "}
-                    {accessLevelDescriptions[clone.maxAccessLevel - 1]}
-                  </Badge>
-                  <span>초대 수락 완료 · 이용 시작 {formatDate(clone.grantedAt)}</span>
-                </div>
+                <p className="m-0 text-[13px] text-muted">
+                  초대 수락 완료 · 이용 시작 {formatDate(clone.grantedAt)}
+                </p>
               </div>
               <Button href={cloneChatPath(clone.ownerEmail)}>
                 AI 대변인과 대화
