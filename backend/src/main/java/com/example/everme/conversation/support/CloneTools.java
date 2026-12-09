@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -314,7 +315,7 @@ public class CloneTools {
         // AI 응답 전체를 검색하되 사실 검증에 제공하는 content는 사용자 발화다.
         item.put("content", row.get("user_text")); session.allow(id, viewer);
       }
-      session.preserve(JsonUtils.text(item.get("id")), new java.util.LinkedHashMap<>(item));
+      session.preserve(JsonUtils.text(item.get("id")), new LinkedHashMap<>(item));
       boolean truncated = false;
       for (String field : List.of("content", "userText", "assistantText")) {
         String text = JsonUtils.text(item.get(field));

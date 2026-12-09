@@ -51,7 +51,7 @@ class BackendApplicationTests {
                 "POST /api/access/changes", "PATCH /api/access/members/{memberId}/level",
                 "PATCH /api/access/groups/{groupId}/level", "GET /api/member/oauth/google/connection",
                 "POST /api/member/oauth/google/connection", "DELETE /api/member/oauth/google/connection",
-                "GET /api/member/oauth/google/callback", "POST /api/viewer/{conversationId}/speech",
+                "GET /api/member/oauth/google/callback", "POST /api/viewer/realtime",
                 "GET /api/viewer/{conversationId}/context")) {
             org.junit.jupiter.api.Assertions.assertTrue(actual.contains(route), route);
         }
@@ -59,6 +59,7 @@ class BackendApplicationTests {
             org.junit.jupiter.api.Assertions.assertFalse(route.contains("/clone/access-history")
                     || route.endsWith("/connection/start") || route.endsWith("/connection/delete")
                     || route.endsWith("/members/changes") || route.endsWith("/speech-recognitions")
+                    || route.endsWith("/speech")
                     || route.endsWith("/viewer/{conversationId}/summary"), route);
         }
     }

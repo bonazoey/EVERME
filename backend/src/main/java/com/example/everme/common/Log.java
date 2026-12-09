@@ -1,5 +1,7 @@
 package com.example.everme.common;
 
+import java.util.function.Consumer;
+
 import java.util.Map;
 import java.util.UUID;
 import org.slf4j.MDC;
@@ -196,7 +198,7 @@ public final class Log {
     }
 
     // 콜백이 현재 요청의 로그 문맥을 쓰고 실행 후 기존 문맥으로 복구하도록 감싼다.
-    public static <T> java.util.function.Consumer<T> wrapConsumer(java.util.function.Consumer<T> action) {
+    public static <T> Consumer<T> wrapConsumer(Consumer<T> action) {
         State captured = CURRENT.get();
         Map<String, String> context = MDC.getCopyOfContextMap();
         return value -> runWithContext(captured, context, () -> action.accept(value));

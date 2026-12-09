@@ -168,7 +168,7 @@ export default function CloneDashboard() {
     return (
         <>
             {isLoading && <p role="status" className="sr-only">대시보드를 불러오고 있어요.</p>}
-            <div className="grid grid-cols-4 gap-4 mb-5 [&_>_.ui-card]:m-0 [@media(max-width:_1100px)]:grid-cols-2 [@media(max-width:_760px)]:gap-3">
+            <div className="grid grid-cols-4 gap-x-8 gap-y-2 mb-8 [&_>_.ui-card]:m-0 [@media(max-width:_1100px)]:grid-cols-2 [@media(max-width:_760px)]:gap-3">
                 {[
                     ["누적 대화 수", isReady ? `${statistics.userMessageCount.toLocaleString("ko-KR")}건` : placeholder],
                     ["누적 평가 수", isReady ? `${statistics.completedAssessmentCount.toLocaleString("ko-KR")}회` : placeholder,],
@@ -179,7 +179,7 @@ export default function CloneDashboard() {
                     ],
                 ].map(([label, value]) => (
                     <Card key={label} className="flex flex-col">
-                        <div className="flex min-h-8 items-center justify-between gap-3 mb-4">
+                        <div className="flex min-h-8 items-center justify-between gap-3 mb-2">
                             <p className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-[13px] text-muted m-0">
                                 <span>{label}</span>
                             </p>
@@ -200,7 +200,7 @@ export default function CloneDashboard() {
                                 </AnalysisProgressTooltip>
                             )}
                         </div>
-                        <div className="flex items-end justify-between gap-3 mb-3">
+                        <div className="flex flex-col-reverse items-start gap-1 mb-1">
                             {label === "최근 업데이트" && <span className="min-w-0 text-[11px] text-muted tabular-nums">
                                 {isReady && assessment?.completedAt && !Number.isNaN(new Date(assessment.completedAt).getTime())
                                     ? new Intl.DateTimeFormat("ko-KR", {
@@ -209,15 +209,15 @@ export default function CloneDashboard() {
                                     }).format(new Date(assessment.completedAt))
                                     : isLoading ? <Skeleton className="h-3 w-24" /> : isReady ? "평가 전" : placeholder}
                             </span>}
-                            <strong className="ml-auto block shrink-0 text-right text-[28px] leading-tight tabular-nums [@media(max-width:_760px)]:text-[24px]">
-                                {isLoading ? <Skeleton className="h-9 w-24 [@media(max-width:_760px)]:h-8" /> : value}
+                            <strong className="block text-[24px] font-semibold leading-tight tabular-nums [@media(max-width:_760px)]:text-[20px]">
+                                {isLoading ? <Skeleton className="h-8 w-24" /> : value}
                             </strong>
                         </div>
                     </Card>
                 ))}
             </div>
 
-            <div className="grid grid-cols-[1.4fr_1fr] items-stretch gap-5 [&_>_.ui-card]:m-0 [@media(max-width:_1100px)]:grid-cols-1">
+            <div className="grid grid-cols-[7fr_5fr] items-start gap-x-12 gap-y-8 [&_>_.ui-card]:m-0 [@media(max-width:_1100px)]:grid-cols-1">
                 <Card>
                     <div className="flex items-center justify-between gap-4 mb-7 [&_h2]:m-0">
                         <h2>AI가 이해한 나의 모습</h2>
@@ -402,8 +402,9 @@ export default function CloneDashboard() {
                                     <span className="absolute right-2 top-3/4 -translate-y-1/2">-50%</span>
                                     <span className="absolute right-2 bottom-0 translate-y-1/2">-100%</span>
                                 </div>
-                                <div className="min-w-0 flex-1 overflow-x-auto pb-3 pt-4 -mt-4" tabIndex={0} role="region" aria-label={`${activeDomainLabel} 20개 요소 세로 막대그래프, 좌우로 스크롤 가능`}>
-                                    <div className="relative grid min-w-[1280px] grid-cols-20">
+                                {/* 넓은 화면에서는 20개 요소를 스크롤 없이 한 번에 보여 준다. 좁은 화면(1100px 이하)에서만 좌우로 넘긴다. */}
+                                <div className="min-w-0 flex-1 overflow-x-auto pb-3 pt-4 -mt-4" tabIndex={0} role="region" aria-label={`${activeDomainLabel} 20개 요소 세로 막대그래프`}>
+                                    <div className="relative grid min-w-0 grid-cols-20 [@media(max-width:_1100px)]:min-w-[900px]">
                                         <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-80 border-l border-line">
                                             <div className="absolute inset-x-0 top-0 border-t border-line" />
                                             <div className="absolute inset-x-0 top-1/4 border-t border-line" />
@@ -422,12 +423,12 @@ export default function CloneDashboard() {
                                                 <div role={percentage === null ? "img" : "meter"} aria-label={percentage === null ? `${element.label} 미확인` : element.label}
                                                     aria-valuemin={percentage === null ? undefined : -100} aria-valuemax={percentage === null ? undefined : 100}
                                                     aria-valuenow={percentage ?? undefined} aria-valuetext={text}
-                                                    className="relative mx-auto h-80 w-8">
+                                                    className="relative mx-auto h-80 w-6">
                                                     {percentage !== null && percentage !== 0 && <span className={`absolute inset-x-0 ${percentage < 0 ? "bg-muted" : "bg-green"}`}
                                                         style={{ top: `${percentage > 0 ? 50 - percentage / 2 : 50}%`, height: `${Math.abs(percentage) / 2}%` }} />}
                                                     {percentage === 0 && <span className="absolute left-1/2 top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-green" />}
                                                 </div>
-                                                <span className="mt-3 block min-h-[58px] break-keep text-[12px] leading-relaxed">{element.label}</span>
+                                                <span className="mt-3 block break-keep text-[12px] leading-snug [overflow-wrap:anywhere]">{element.label}</span>
                                                 <span className="mt-1 block text-[11px] tabular-nums text-muted">{text}</span>
                                             </ProfileElementTooltip>;
                                         })}

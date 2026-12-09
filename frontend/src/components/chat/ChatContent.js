@@ -377,7 +377,8 @@ export default function ChatContent({
   const [clone, setClone] = useState(null);
   const [cloneError, setCloneError] = useState("");
   const ownerName = viewer ? (clone?.ownerName ?? "…") : owner;
-  const level = viewer ? (clone?.accessLabel ?? "") : ownerLevel;
+  // 접근 등급은 정보이용자에게 보여 주지 않는다(대화 헤더·응답 근거 배지 모두). 등급 적용은 서버가 한다.
+  const level = viewer ? "" : ownerLevel;
   const viewerBlocked = !viewer
     ? ""
     : !ownerEmail && !backendConversation
@@ -751,6 +752,12 @@ export default function ChatContent({
       }
     }
   }
+  // 음성 세션은 시작할 때 받은 콜백을 끝까지 쓰므로, 매 턴 최신 send(선택 질문·대화 상태)를 호출하도록 ref로 넘긴다.
+  const sendRef = useRef(send);
+  useEffect(() => {
+    sendRef.current = send;
+  });
+
   function stopResponse() {
     const activeStream = streamRef.current;
     if (!activeStream) return;
@@ -842,28 +849,53 @@ export default function ChatContent({
       setEditing(false);
     }
   }
+  // 정정·재생성 답변을 기존 답변 자리에 스트리밍한다. 실패하거나 중단되면 원래 발언·답변으로 되돌린다.
+  async function rewriteTurn(turn, userText, request) {
+    const controller = new AbortController();
+    const requestId = createUuid();
+    const replaceTurn = (update) => setSentTurns((previous) =>
+      previous.map((item) => item.id === turn.id ? update(item) : item));
+    streamRef.current = { controller, requestId };
+    setEditing(true);
+    setRegeneratingTurn(turn.id);
+    setError("");
+    stopAudio();
+    replaceTurn((item) => ({ ...item, user: userText, assistant: "" }));
+    try {
+      const data = await request(requestId, controller.signal, (delta) => {
+        if (controller.signal.aborted) return;
+        replaceTurn((item) => ({ ...item, assistant: item.assistant + delta }));
+      });
+      if (!data) {
+        replaceTurn(() => turn);
+        return null;
+      }
+      setSentTurns(data.turns.map((item) => ({
+        id: item.id, user: item.user_text, assistant: item.assistant_text,
+      })));
+      return data;
+    } catch (failure) {
+      replaceTurn(() => turn);
+      throw failure;
+    } finally {
+      if (streamRef.current?.requestId === requestId) streamRef.current = null;
+      setRegeneratingTurn(null);
+      setEditing(false);
+    }
+  }
   async function regenerateTurn(index) {
     const turn = sentTurns[index];
     const id = sessionIdRef.current ?? conversationId;
     if (viewer || !jwt || !id || !turn?.id || editing || sending) return;
-    setEditing(true);
-    setRegeneratingTurn(turn.id);
-    setError("");
     setAnswerFeedback((previous) => ({ ...previous, [index]: "답변을 다시 작성하고 있어요…" }));
     try {
-      stopAudio();
-      const { data } = await regenerateOwnerMessage(jwt, id, turn.id);
-      setSentTurns(data.turns.map((item) => ({
-        id: item.id, user: item.user_text, assistant: item.assistant_text,
-      })));
-      setAnswerFeedback((previous) => ({ ...previous, [index]: "답변을 다시 작성했어요." }));
+      const data = await rewriteTurn(turn, turn.user, (requestId, signal, onDelta) =>
+        regenerateOwnerMessage(jwt, id, turn.id, requestId, signal, onDelta));
+      setAnswerFeedback((previous) => ({ ...previous, [index]: data ? "답변을 다시 작성했어요." : undefined }));
     } catch (failure) {
       setAnswerFeedback((previous) => ({ ...previous,
-        [index]: failure.response?.data?.message ?? "답변을 다시 작성하지 못했습니다. 다시 시도해 주세요.",
+        [index]: failure.message ?? "답변을 다시 작성하지 못했습니다. 다시 시도해 주세요.",
       }));
-    } finally {
-      setRegeneratingTurn(null);
-      setEditing(false);
     }
   }
   async function saveCorrection(event) {
@@ -872,20 +904,14 @@ export default function ChatContent({
     const turn = sentTurns[correctingTurn];
     const id = sessionIdRef.current ?? conversationId;
     if (!text || !jwt || !id || !turn?.id || editing || sending) return;
-    setEditing(true);
-    setError("");
+    // 정정한 발언 아래에 새 답변이 나오는 모습을 보이도록 모달을 먼저 닫는다.
+    closeModal();
+    setAnswerFeedback({});
     try {
-      stopAudio();
-      const { data } = await correctOwnerMessage(jwt, id, turn.id, text);
-      setSentTurns(data.turns.map((item) => ({
-        id: item.id, user: item.user_text, assistant: item.assistant_text,
-      })));
-      setAnswerFeedback({});
-      closeModal();
+      await rewriteTurn(turn, text, (requestId, signal, onDelta) =>
+        correctOwnerMessage(jwt, id, turn.id, text, requestId, signal, onDelta));
     } catch (failure) {
-      setError(failure.response?.data?.message ?? "발언을 정정하지 못했습니다.");
-    } finally {
-      setEditing(false);
+      setError(failure.message ?? "발언을 정정하지 못했습니다.");
     }
   }
   const questionSets = defaultQuestionSets;
@@ -929,7 +955,7 @@ export default function ChatContent({
           aria-label={empty ? undefined : "대화 내용"}
           tabIndex={empty ? undefined : 0}
           onScroll={empty ? undefined : (event) => updateScrollPosition(event.currentTarget)}
-          className={`px-7 pt-6 [@media(max-width:_760px)]:px-5 [@media(max-width:_760px)]:pt-5 ${empty ? "mt-auto shrink-0 pb-1" : "min-h-0 flex-1 overflow-y-auto overscroll-contain pb-6 focus-visible:-outline-offset-2 [@media(max-width:_760px)]:pb-5 [@media(min-width:_1600px)]:pt-8"}`}
+          className={`px-7 pt-6 [@media(max-width:_760px)]:px-5 [@media(max-width:_760px)]:pt-5 ${empty ? "mt-auto shrink-0 pb-1" : `min-h-0 flex-1 overflow-y-auto overscroll-contain pb-6 focus-visible:-outline-offset-2 ${viewer ? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""} [@media(max-width:_760px)]:pb-5 [@media(min-width:_1600px)]:pt-8`}`}
         >
           {empty ? (
             !viewer ? (
@@ -964,7 +990,7 @@ export default function ChatContent({
                                         setQuestionSkipped(true);
                                     }}><Icon name="chat" size={14} />자유롭게 이야기하기</Button>
                                     <Button variant="secondary" onClick={() => moveQuestion(1)}>
-                                        다음 질문<Icon name="arrow-right" size={14} />
+                                        다음 질문
                                     </Button>
                                 </div>
                             </>}
@@ -1168,13 +1194,12 @@ export default function ChatContent({
                               }}
                             >
                               응답 근거 보기
-                              <Icon name="arrow-right" size={14} />
                             </button>
                             </div>
                           </>
                         )
                       ) : (
-                        !turn.assistant && sending && index === turns.length - 1 ? (
+                        !turn.assistant && ((sending && index === turns.length - 1) || (turn.id && regeneratingTurn === turn.id)) ? (
                           <p role="status" className="text-muted">답변을 준비하고 있어요</p>
                         ) : (
                         <>
@@ -1247,7 +1272,7 @@ export default function ChatContent({
             </div>
           )}
         </div>
-        <div className={`relative shrink-0 bg-white p-[8px_28px_16px] [&_>_small]:block [&_>_small]:text-center [@media(max-width:_760px)]:p-[8px_20px_20px] ${viewer ? "[@media(max-width:_760px)]:[&_>_small]:text-xs" : "[@media(max-width:_760px)]:[&_>_small]:text-[10px]"} ${empty ? "mb-auto" : ""}`}>
+        <div className={`relative shrink-0 bg-page p-[8px_28px_16px] [&_>_small]:block [&_>_small]:text-center [@media(max-width:_760px)]:p-[8px_20px_20px] ${viewer ? "[@media(max-width:_760px)]:[&_>_small]:text-xs" : "[@media(max-width:_760px)]:[&_>_small]:text-[10px]"} ${empty ? "mb-auto" : ""}`}>
           {!empty && showJump && (
             <button
               type="button"
@@ -1277,7 +1302,7 @@ export default function ChatContent({
             </div>
           ) : (
             !viewerBlocked && <ChatInput key={`${authRevision}:${authenticated}:${viewer}:${conversationId ?? "new"}`} jwt={jwt} onSend={send} onStop={viewer ? stopViewerResponse : stopResponse}
-              onVoiceTurn={viewer && !clone ? undefined : (text) => send(text, { voice: true })}
+              onVoiceTurn={viewer && !clone ? undefined : (text) => sendRef.current(text, { voice: true })}
               voiceApi={viewer ? viewerVoiceApi : undefined}
               onVoiceStart={() => { stopAudio(); setVoiceActive(true); }}
               onVoiceEnd={() => { setVoiceActive(false); }}
@@ -1348,7 +1373,7 @@ const claimVerdicts = {
   WEAK: { label: "약한 추론", tone: "amber" },
 };
 
-// 종합 신뢰성 점수를 정보이용자에게는 세 단계 말로 보여 준다(확률로 읽히지 않게). 정확한 점수는 "자세히"에서 본다.
+// 종합 신뢰성 점수를 정보이용자에게는 세 단계 말로 보여 주고, 정확한 판정 점수는 그 아래에 함께 적는다.
 const matchLevels = [
   { min: 70, label: "높음", filled: 3 },
   { min: 40, label: "보통", filled: 2 },
@@ -1539,9 +1564,6 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
   );
   const hiddenCount = sources.filter((source) => source.hidden).length;
   const reliability = reliabilityOf(response);
-  // "자세히"를 열면 정확한 판정 점수와 출처별 질문과의 유사도를 보여 준다.
-  const [showDetail, setShowDetail] = useState(false);
-  const hasDetail = reliability != null || sources.some((source) => typeof source.similarity === "number");
   const claims = Array.isArray(response.claims) ? response.claims : [];
   const claimCounts = claims.reduce((counts, claim) => {
     counts[claim.type] = (counts[claim.type] ?? 0) + 1;
@@ -1573,7 +1595,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
   // 출처 번호는 답변 본문의 [1,2]와 같은 순서(저장된 출처 목록 순서, 1부터)다.
   const sourceNumber = (id) => sources.findIndex((source) => source.id === id) + 1;
   // 문장·판단 후보가 인용한 출처 원문을 카드 안에 보여 준다(따로 있던 출처 목록은 중복이라 없앴다).
-  // 등급 밖으로 다시 확인된 출처는 가린다. 유사도는 질문과 출처가 얼마나 비슷한지로, "자세히"를 열 때만 보인다.
+  // 등급 밖으로 다시 확인된 출처는 가린다. 유사도는 질문과 출처가 얼마나 비슷한지로, 출처마다 항상 보인다.
   const sourceList = (ids) => {
     const cited = (ids ?? []).map((id) => sources.find((source) => source.id === id)).filter(Boolean);
     if (!cited.length) return null;
@@ -1588,7 +1610,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
             <li key={source.id} className="list-none rounded-md border border-line bg-white px-3 py-2 text-sm leading-[1.6]">
               <div className="flex items-center justify-between gap-2 text-muted">
                 <span className="font-semibold tabular-nums">출처 {sourceNumber(source.id)}</span>
-                {showDetail && match != null && <span className="tabular-nums">질문과의 유사도 {match}%</span>}
+                {match != null && <span className="tabular-nums">질문과의 유사도 {match}%</span>}
               </div>
               {source.hidden ? (
                 <p className="m-0 text-muted">현재 접근 등급으로는 볼 수 없는 출처예요.</p>
@@ -1636,9 +1658,9 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
         onDoubleClick={() => setWidth(EVIDENCE_WIDTH.initial)}
         className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none hover:bg-green-light focus-visible:bg-green-light focus-visible:outline-none"
       />}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {/* 높이는 왼쪽 대변인 대화 헤더(제목+설명 두 줄 ≈ 109px)와 같은 min-h-[110px]로 맞춘다. 대화상자에서는 낮춘다. */}
-      <header className="flex shrink-0 items-center justify-between gap-3 p-[22px_24px] [border-bottom:1px_solid_var(--line)] min-h-[110px] [@media(max-width:_1100px)]:min-h-0 [@media(max-width:_1100px)]:py-4">
+      <header className="flex shrink-0 items-center justify-between gap-3 p-[22px_24px] min-h-[110px] [@media(max-width:_1100px)]:min-h-0 [@media(max-width:_1100px)]:py-4">
         <h2 id="evidence-title" ref={headingRef} tabIndex={-1} className="m-0 text-[18px] outline-none">응답 근거</h2>
         <button
           type="button"
@@ -1666,23 +1688,8 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
           <p className="m-0 mt-3 text-[15px] leading-[1.7] text-ink">
             {response.reliability?.summary || "이 답변에는 판정 결과가 없어요."}
           </p>
-          {hasDetail && (
-            <>
-              <button
-                type="button"
-                className="mt-2 -ml-1 inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-md px-1 text-sm text-muted hover:text-green"
-                aria-expanded={showDetail}
-                onClick={() => setShowDetail((open) => !open)}
-              >
-                {showDetail ? "접기" : "자세히"}
-                <span className={showDetail ? "" : "rotate-180"}>
-                  <Icon name="chevron-up" size={16} />
-                </span>
-              </button>
-              {showDetail && reliability != null && (
-                <p className="m-0 text-sm text-muted tabular-nums">AI 판정 점수 {reliability}%</p>
-              )}
-            </>
+          {reliability != null && (
+            <p className="m-0 mt-2 text-sm text-muted tabular-nums">AI 판정 점수 {reliability}%</p>
           )}
           <div className="mt-4 flex flex-wrap gap-2">
             {claims.length ? (
@@ -1824,7 +1831,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
       </div>
       {/* 대화상자에서는 엄지가 닿는 아래쪽에 닫기 버튼을 둔다. */}
       {narrow && (
-        <div className="sticky bottom-0 mt-auto border-t border-line bg-white p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
+        <div className="sticky bottom-0 mt-auto bg-white p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
           <Button variant="secondary" className="w-full" onClick={onClose}>
             닫기
           </Button>

@@ -1,5 +1,7 @@
 package com.example.everme.ai;
 
+import com.example.everme.common.JsonUtils;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -84,9 +86,9 @@ public class AiSchemas {
     // 소유자 답변과 내부 검증용 원문 ID를 받는 형식을 만든다. ID는 화면 응답에 노출하지 않는다.
     public Map<String, Object> ownerKnowledgeReply() {
         Map<String, Map<String, Object>> properties = new LinkedHashMap<>();
-        for (Map.Entry<String, Object> entry : com.example.everme.common.JsonUtils
+        for (Map.Entry<String, Object> entry : JsonUtils
                 .map(ownerReplyWithClassification().get("properties")).entrySet())
-            properties.put(entry.getKey(), com.example.everme.common.JsonUtils.map(entry.getValue()));
+            properties.put(entry.getKey(), JsonUtils.map(entry.getValue()));
         properties.put("selectedMessageIds", array(string()));
         return object(properties);
     }

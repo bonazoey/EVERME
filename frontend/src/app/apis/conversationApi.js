@@ -13,17 +13,6 @@ export function disconnectOwnerRealtime(jwt, id) {
   });
 }
 
-export function recognizeOwnerSpeech(jwt, conversationId, file, signal) {
-  const form = new FormData();
-  form.append("file", file);
-  const path = conversationId
-    ? `/api/owner/${encodeURIComponent(conversationId)}/speech`
-    : "/api/owner/speech";
-  return api.post(path, form, {
-    headers: { Authorization: `Bearer ${jwt}` }, signal, timeout: 120000,
-  });
-}
-
 export function getOwnerConversations(jwt, signal) {
   return api.get("/api/owner?size=100", {
     headers: { Authorization: `Bearer ${jwt}` }, signal,
@@ -49,14 +38,36 @@ export function refreshOwnerTopics(jwt) {
   return pending;
 }
 
-export async function streamOwnerMessage(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice = false) {
+export function streamOwnerMessage(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice = false) {
+  const path = conversationId
+    ? `/api/owner/${encodeURIComponent(conversationId)}/messages/stream`
+    : "/api/owner/stream";
+  return streamOwnerReply(jwt, "POST", `${path}?requestId=${encodeURIComponent(requestId)}&voice=${voice}`,
+    { content, selectedQuestion }, requestId, signal, onDelta);
+}
+
+// 발언을 정정하고 새 답변을 스트리밍한다. 중단하면 null을 돌려준다.
+export function correctOwnerMessage(jwt, conversationId, messageId, content, requestId, signal, onDelta) {
+  return streamOwnerReply(jwt, "PATCH",
+    `/api/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}?requestId=${encodeURIComponent(requestId)}`,
+    { content }, requestId, signal, onDelta);
+}
+
+// 저장된 발언으로 답변을 다시 스트리밍한다. 중단하면 null을 돌려준다.
+export function regenerateOwnerMessage(jwt, conversationId, messageId, requestId, signal, onDelta) {
+  return streamOwnerReply(jwt, "POST",
+    `/api/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/regenerate?requestId=${encodeURIComponent(requestId)}`,
+    undefined, requestId, signal, onDelta);
+}
+
+async function streamOwnerReply(jwt, method, path, body, requestId, signal, onDelta) {
   if (signal?.aborted) return null;
   let finishCancellation;
   const cancellation = new Promise((resolve) => { finishCancellation = () => resolve(null); });
   signal?.addEventListener("abort", finishCancellation, { once: true });
   try {
     return await Promise.race([
-      readOwnerMessageStream(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice),
+      readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta),
       cancellation,
     ]);
   } catch (failure) {
@@ -67,14 +78,13 @@ export async function streamOwnerMessage(jwt, conversationId, content, selectedQ
   }
 }
 
-async function readOwnerMessageStream(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice) {
-  const path = conversationId
-    ? `/api/owner/${encodeURIComponent(conversationId)}/messages/stream`
-    : "/api/owner/stream";
-  const response = await authenticatedFetch(`${api.defaults.baseURL}${path}?requestId=${encodeURIComponent(requestId)}&voice=${voice}`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify({ content, selectedQuestion }),
+async function readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta) {
+  const headers = { Authorization: `Bearer ${jwt}`, Accept: "text/event-stream" };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const response = await authenticatedFetch(`${api.defaults.baseURL}${path}`, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (signal?.aborted) {
     // 최초 중단 요청이 스트림 등록보다 먼저 도착한 경우 서버에 다시 전달한다.
@@ -83,8 +93,8 @@ async function readOwnerMessageStream(jwt, conversationId, content, selectedQues
     return null;
   }
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.message ?? "메시지를 보내지 못했습니다.");
+    const failure = await response.json().catch(() => ({}));
+    throw new Error(failure.message ?? "메시지를 보내지 못했습니다.");
   }
   if (!response.body) throw new Error("스트리밍 응답을 읽을 수 없습니다.");
   return readOwnerReplyEvents(response.body, signal, onDelta);
@@ -113,16 +123,6 @@ export function getOwnerConversation(jwt, conversationId, signal) {
   return api.get(`/api/owner/${conversationId}`, {
     headers: { Authorization: `Bearer ${jwt}` }, signal,
   });
-}
-
-export function correctOwnerMessage(jwt, conversationId, messageId, content) {
-  return api.patch(`/api/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}`,
-    { content }, { headers: { Authorization: `Bearer ${jwt}` }, timeout: 120000 });
-}
-
-export function regenerateOwnerMessage(jwt, conversationId, messageId) {
-  return api.post(`/api/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/regenerate`,
-    {}, { headers: { Authorization: `Bearer ${jwt}` }, timeout: 120000 });
 }
 
 export function deleteOwnerMessage(jwt, conversationId, messageId) {

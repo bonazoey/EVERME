@@ -1,5 +1,11 @@
 package com.example.everme.ai;
 
+import org.springframework.ai.chat.metadata.DefaultUsage;
+
+import java.util.concurrent.CancellationException;
+
+import java.util.function.BooleanSupplier;
+
 import com.fasterxml.jackson.core.JsonParser;
 
 import java.util.ArrayList;
@@ -305,7 +311,7 @@ public class OpenAiClient implements Ai {
     @Override
     public Map<String, Object> streamRespond(String instructions, List<Object> input,
             Map<String, Object> schema, List<Map<String, Object>> tools, Consumer<String> onChunk,
-            java.util.function.BooleanSupplier cancelled) {
+            BooleanSupplier cancelled) {
         transport.beginRequestTracking();
         try (Log.LlmTiming timing = formatter.llmTiming("answer", models.get("answer"), "tools_stream")) {
             String effort = efforts.getOrDefault("answer", "");
@@ -320,12 +326,12 @@ public class OpenAiClient implements Ai {
             timing.mark("complete");
             Map<String, Object> usage = JsonUtils.map(result.get("usage"));
             timing.usage(usage.isEmpty() ? null
-                    : new org.springframework.ai.chat.metadata.DefaultUsage(
+                    : new DefaultUsage(
                             JsonUtils.integer(usage.get("input_tokens")), JsonUtils.integer(usage.get("output_tokens")),
                             null, usage));
             timing.success();
             return result;
-        } catch (java.util.concurrent.CancellationException failure) {
+        } catch (CancellationException failure) {
             throw failure;
         } catch (ApiException failure) {
             throw failure;

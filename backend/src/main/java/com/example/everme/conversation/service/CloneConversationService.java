@@ -10,6 +10,8 @@ import com.example.everme.common.TextValidation;
 import com.example.everme.conversation.support.AnswerEvidence;
 import com.example.everme.conversation.support.KnowledgeToolSession;
 import com.example.everme.conversation.support.AnswerClaims;
+import com.example.everme.conversation.support.ClaimTextStream;
+import com.example.everme.conversation.support.KnowledgeResults;
 import com.example.everme.conversation.support.ViewerAnswerControl;
 
 import com.example.everme.ai.Ai;
@@ -17,6 +19,7 @@ import com.example.everme.conversation.support.CloneTools;
 import com.example.everme.ai.AiSchemas;
 import com.example.everme.ai.OpenAiClient;
 import com.example.everme.common.JsonUtils;
+import com.example.everme.common.Log;
 import com.example.everme.conversation.dao.SessionDao;
 import com.example.everme.conversation.dao.MessageDao;
 import com.example.everme.conversation.dao.EvidenceDao;
@@ -455,7 +458,7 @@ public class CloneConversationService {
   // control이 알리는 진행 단계: searching(답변 전 검색) → thinking(AI 판단) → viewer_history·memory·profile(도구 검색) → checking(검증·저장).
   // 중지 여부는 AI 호출·도구 실행 사이와 저장 직전에 확인한다. 저장을 시작한 뒤에는 중지되지 않는다.
   public Map<String, Object> generateAndSaveAnswer(String user, String actor, Long sessionId, String question, int maxAccessLevel, ViewerAnswerControl control) {
-    try (com.example.everme.common.Log.Timing timing = com.example.everme.common.Log.timing("viewer.answer")) {
+    try (Log.Timing timing = Log.timing("viewer.answer")) {
       Map<String, Object> result = answerInternal(user, actor, sessionId, question, maxAccessLevel, control);
       timing.success();
       return result;
@@ -559,7 +562,7 @@ public class CloneConversationService {
     HashSet<String> profileIds = new HashSet<String>();
     boolean memoryUsed = false, profileUsed = false, viewerUsed = false;
     long inTokens = 0, outTokens = 0, start = System.nanoTime();
-    com.example.everme.conversation.support.KnowledgeResults knowledgeResults = new com.example.everme.conversation.support.KnowledgeResults();
+    KnowledgeResults knowledgeResults = new KnowledgeResults();
     Map<String, Object> finalAnswer = null;
     for (int step = 0; step < 7; step++) {
       requireNotCancelled(control);
@@ -580,9 +583,9 @@ public class CloneConversationService {
       for (ToolCallback callback : callbacks.values()) tools.add(cloneTools.descriptor(callback));
       // 모델 응답은 스트림으로 받는다. 중지하면 받는 도중에도 연결을 바로 끊는다.
       // 받는 동안 답변 문장을 "검증 전 초안"으로 화면에 흘려보내고, 검증·저장을 마친 답변(done)이 초안을 대신한다.
-      com.example.everme.conversation.support.ClaimTextStream drafts = new com.example.everme.conversation.support.ClaimTextStream(json, control::draft);
+      ClaimTextStream drafts = new ClaimTextStream(json, control::draft);
       Map<String, Object> response =
-          ai.streamRespond(knowledgeEnabled ? ViewerPrompts.KNOWLEDGE_ANSWER : ViewerPrompts.CLONE_ANSWER, knowledgeEnabled ? com.example.everme.conversation.support.KnowledgeResults.compactModelInput(json, input) : input, schemas.answer(), tools,
+          ai.streamRespond(knowledgeEnabled ? ViewerPrompts.KNOWLEDGE_ANSWER : ViewerPrompts.CLONE_ANSWER, knowledgeEnabled ? KnowledgeResults.compactModelInput(json, input) : input, schemas.answer(), tools,
               drafts::accept, control::isCancelled);
       requireNotCancelled(control);
       if (!"completed".equals(JsonUtils.text(response.get("status")))) {

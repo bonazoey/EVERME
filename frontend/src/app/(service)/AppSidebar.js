@@ -226,18 +226,18 @@ export default function AppSidebar({ viewer, active, chat }) {
     ? [
       ["clones", "이용 가능 클론", "user", "/viewer/clones"],
       ["invitations", "받은 초대", "users", "/viewer/invitations"],
-      ["chat", "AI 대변인", "chat", "/viewer/chat"],
+      ["chat", "대화록", "chat", "/viewer/chat"],
     ]
     : [
-      ["chat", "AI 대화", "chat", "/owner/chat"],
       ["clone", "자기 분석 현황", "user", "/owner/clone"],
       ["members", "정보이용자 관리", "users", "/owner/members"],
+      ["chat", "AI 대화", "chat", "/owner/chat"],
     ];
   return (
     <>
       <aside
         data-collapsed={collapsed || undefined}
-        className="[--line:var(--green-light)] w-full min-w-0 h-dvh sticky top-0 self-start [&_svg]:shrink-0 [&_nav]:min-w-0 [&_nav_>_div]:min-w-0 [&_>_*]:shrink-0 p-[24px_16px] flex flex-col bg-green [background-image:var(--sidebar-gradient)] text-green-light [&_button:focus-visible]:outline-green-light [&_a:focus-visible]:outline-green-light [scrollbar-color:var(--green-light)_transparent] z-10 overflow-x-hidden overflow-y-auto [@media(max-width:_760px)]:static [@media(max-width:_760px)]:w-full [@media(max-width:_760px)]:h-auto [@media(max-width:_760px)]:p-5 [@media(max-width:_760px)]:[&_nav]:flex [@media(max-width:_760px)]:[&_nav]:gap-1.5 [@media(max-width:_760px)]:[&_nav]:overflow-visible [@media(max-width:_760px)]:[&_nav]:flex-wrap data-collapsed:px-2 [@media(max-width:_760px)]:data-collapsed:flex-row [@media(max-width:_760px)]:data-collapsed:flex-wrap [@media(max-width:_760px)]:data-collapsed:items-center [@media(max-width:_760px)]:data-collapsed:gap-2 [@media(max-width:_760px)]:data-collapsed:py-2"
+        className="[--line:var(--green-light)] w-full min-w-0 h-dvh sticky top-0 self-start [&_svg]:shrink-0 [&_nav]:min-w-0 [&_nav_>_div]:min-w-0 [&_>_*]:shrink-0 p-[24px_16px] flex flex-col bg-green [background-image:var(--sidebar-gradient)] text-green-light [&_button:focus-visible]:outline-green-light [&_a:focus-visible]:outline-green-light [scrollbar-width:none] [&::-webkit-scrollbar]:hidden z-10 overflow-x-hidden overflow-y-auto [@media(max-width:_760px)]:static [@media(max-width:_760px)]:w-full [@media(max-width:_760px)]:h-auto [@media(max-width:_760px)]:p-5 [@media(max-width:_760px)]:[&_nav]:flex [@media(max-width:_760px)]:[&_nav]:gap-1.5 [@media(max-width:_760px)]:[&_nav]:overflow-visible [@media(max-width:_760px)]:[&_nav]:flex-wrap data-collapsed:px-2 [@media(max-width:_760px)]:data-collapsed:flex-row [@media(max-width:_760px)]:data-collapsed:flex-wrap [@media(max-width:_760px)]:data-collapsed:items-center [@media(max-width:_760px)]:data-collapsed:gap-2 [@media(max-width:_760px)]:data-collapsed:py-2"
       >
         <div className={`flex items-center gap-1 ${collapsed ? "flex-col gap-y-2 [@media(max-width:_760px)]:flex-row" : "justify-between"}`}>
           <Link
@@ -272,7 +272,7 @@ export default function AppSidebar({ viewer, active, chat }) {
             현재 이용 모드 <strong className="ml-2">{viewer ? "정보이용자 모드" : "사용자 모드"}</strong>
           </p>
           <Link
-            className={`flex min-w-0 items-center rounded-lg font-bold text-green-light hover:bg-sidebar-hover active:bg-sidebar-pressed ${collapsed ? "min-h-14 w-16 self-center flex-col justify-center gap-1 px-1 py-1.5 text-center text-[11px] leading-tight" : "m-[0_4px_28px] justify-start gap-2.5 p-[15px] [@media(max-width:_760px)]:m-0 [@media(max-width:_760px)]:w-fit [@media(max-width:_760px)]:p-2.5 [@media(max-width:_760px)]:text-[13px]"}`}
+            className={`flex min-w-0 items-center rounded-lg font-bold text-green-light hover:bg-sidebar-hover active:bg-sidebar-pressed ${collapsed ? "min-h-14 w-16 self-center flex-col justify-center gap-1 px-1 py-1.5 text-center text-[11px] leading-tight" : "m-[0_4px_16px] justify-start gap-2.5 p-[15px] [@media(max-width:_760px)]:m-0 [@media(max-width:_760px)]:w-fit [@media(max-width:_760px)]:p-2.5 [@media(max-width:_760px)]:text-[13px]"}`}
             href={viewer ? "/owner/chat" : "/viewer/clones"}
             aria-label={viewer ? "내 이야기 기록하기로 전환" : "AI 대변인에게 묻기로 전환"}
             title={viewer ? "내 이야기 기록하기로 전환" : "AI 대변인에게 묻기로 전환"}
@@ -289,7 +289,7 @@ export default function AppSidebar({ viewer, active, chat }) {
               <div key={key}>
                 {key === "chat" && !collapsed ? (
                   <div
-                    className={`relative flex items-center rounded-lg min-h-12 mb-2 font-bold text-green-light has-[:active]:bg-sidebar-pressed ${active === key ? "bg-sidebar-selected" : "hover:bg-sidebar-hover"}`}
+                    className={`relative flex items-center rounded-lg min-h-12 mb-2 font-bold text-green-light has-[:active]:bg-sidebar-pressed [@media(max-width:_760px)]:m-0 [@media(max-width:_760px)]:min-h-10 [@media(max-width:_760px)]:text-[12px] ${active === key ? "bg-sidebar-selected" : "hover:bg-sidebar-hover"}`}
                   >
                     {active === key && (
                       <span
@@ -299,7 +299,7 @@ export default function AppSidebar({ viewer, active, chat }) {
                     )}
                     <button
                       type="button"
-                      className="border-0 bg-transparent [color:inherit] cursor-pointer flex items-center gap-3.5 flex-1 min-w-0 p-[12px_0_12px_16px] text-left break-words"
+                      className="border-0 bg-transparent [color:inherit] cursor-pointer flex items-center gap-3.5 flex-1 min-w-0 p-[12px_0_12px_16px] text-left break-words [@media(max-width:_760px)]:gap-1.5 [@media(max-width:_760px)]:p-2 [@media(max-width:_760px)]:[&_svg]:w-4"
                       aria-expanded={historyOpen}
                       aria-controls="recent-conversations"
                       onClick={() => setHistoryOpen((open) => !open)}
@@ -307,15 +307,18 @@ export default function AppSidebar({ viewer, active, chat }) {
                       <Icon name={icon} />
                       {label}
                     </button>
-                    <button
-                      type="button"
-                      className="border border-green-light bg-transparent text-green-light cursor-pointer w-6 h-6 shrink-0 mr-1.5 rounded-full flex items-center justify-center text-[24px] leading-none hover:bg-sidebar-hover active:bg-sidebar-pressed"
-                      aria-label="새 대화 생성"
-                      title="새 대화"
-                      onClick={createConversation}
-                    >
-                      +
-                    </button>
+                    {/* 새 대화 버튼은 사용자 모드에만 둔다. 정보이용자는 이용 가능 클론에서 대화를 시작한다. */}
+                    {!viewer && (
+                      <button
+                        type="button"
+                        className="border border-green-light bg-transparent text-green-light cursor-pointer w-6 h-6 shrink-0 mr-1.5 rounded-full flex items-center justify-center text-[24px] leading-none hover:bg-sidebar-hover active:bg-sidebar-pressed"
+                        aria-label="새 대화 생성"
+                        title="새 대화"
+                        onClick={createConversation}
+                      >
+                        +
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <Link
@@ -339,7 +342,7 @@ export default function AppSidebar({ viewer, active, chat }) {
                     className="pl-6 pr-3 mb-2 [&_>_small]:text-green-light [&_>_small]:block [&_>_small]:p-[0_4px] [&_>_small]:mb-3"
                     id="recent-conversations"
                   >
-                    <div className="max-h-[404px] min-w-0 overflow-x-hidden overflow-y-auto [scrollbar-width:thin]">
+                    <div className="max-h-[404px] min-w-0 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                       {datedConversations.map((conversation, i) => {
                         const conversationPath = conversation.path ?? base + "/chat";
                         const isSelected =

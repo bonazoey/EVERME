@@ -196,18 +196,38 @@ public final class AiTransport {
                 else if ("response.completed".equals(type)) {
                     completed = JsonUtils.map(event.get("response"));
                     break;
-                } else if (java.util.Set.of("error", "response.failed", "response.incomplete").contains(type))
+                } else if (java.util.Set.of("error", "response.failed", "response.incomplete").contains(type)) {
+                    logStreamError(type, event);
                     throw ApiException.badGateway("모델 스트리밍 응답이 완료되지 않았습니다.");
+                }
             } else if (line.startsWith("data:")) {
                 if (!data.isEmpty())
                     data.append('\n');
                 data.append(line.substring(5).stripLeading());
             }
         }
-        if (completed == null || !"completed".equals(completed.get("status")))
+        if (completed == null || !"completed".equals(completed.get("status"))) {
+            log.warn("ai_stream_error req={} type=missing_completed status={}", Log.requestNumber(), completed == null ? "none" : logValue(JsonUtils.text(completed.get("status"), "unavailable")));
             throw ApiException.badGateway("모델 스트리밍 완료 응답이 없습니다.");
+        }
         return completed;
     }
+
+  // 스트림 중 받은 error·response.failed·response.incomplete 이벤트의 원인을 기록하는 메소드
+  private void logStreamError(String type, Map<String, Object> event) {
+    Object response = event.get("response");
+    Object error = "error".equals(type)
+        ? (event.get("error") != null ? event.get("error") : event)
+        : JsonUtils.path(response, "error");
+    log.warn("ai_stream_error req={} type={} errorCode={} errorType={} errorMessage={} incompleteReason={}",
+        Log.requestNumber(),
+        type,
+        logValue(JsonUtils.text(JsonUtils.path(error, "code"), "unavailable")),
+        logValue(JsonUtils.text(JsonUtils.path(error, "type"), "unavailable")),
+        logValue(JsonUtils.text(JsonUtils.path(error, "message"), "unavailable")),
+        logValue(JsonUtils.text(JsonUtils.path(JsonUtils.path(response, "incomplete_details"), "reason"),
+            "unavailable")));
+  }
 
     // 현재 스레드에서 집계한 재시도 횟수를 돌려준다.
     public int retries() {

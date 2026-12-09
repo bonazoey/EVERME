@@ -46,7 +46,7 @@ Java 21·Spring Boot 기반 API 서버입니다. 전체 구현 상태는 [루트
 | ai | AI 통신·모델 어댑터·출력 스키마 |
 | conf, common, exception | Spring 설정·기술 공통 처리·공통 예외 |
 
-도메인 안에 필요한 controller·service·dao·dto·entity·support·prompt를 둡니다. owner/viewer/auth/knowledge 하위 디렉터리나 단순 위임 클래스를 추가하지 않습니다. 기존 MemberController와 공유 SessionDao·MessageDao·ContextDao를 유지합니다. 공통 ApiResponse·FileUploadRequest는 common, ApiMemberContext는 member.support, CloneTools는 conversation.support에 있습니다. 테스트도 대상 도메인 패키지를 따릅니다.
+도메인 안에 필요한 controller·service·dao·dto·entity·support·prompt를 둡니다. owner/viewer/auth/knowledge 하위 디렉터리나 단순 위임 클래스를 추가하지 않습니다. 기존 MemberController와 공유 SessionDao·MessageDao·ContextDao를 유지합니다. 공통 ApiResponse는 common, ApiMemberContext는 member.support, CloneTools는 conversation.support에 있습니다. 테스트도 대상 도메인 패키지를 따릅니다.
 
 SQL은 `src/main/resources/mybatis/mapper`에 있고 `mybatis_config.xml`에서 등록합니다. 분석 카탈로그는 `src/main/resources/analysis/catalog.json`입니다. 변경 시 [AGENTS.md](AGENTS.md)를 적용합니다.
 
@@ -96,4 +96,4 @@ SQL은 `src/main/resources/mybatis/mapper`에 있고 `mybatis_config.xml`에서 
 
 메소드는 조회(get), 검색(search), 생성·등록(create/register), 변경·저장(update/save), 검증(require/validate)을 구분합니다. DAO 메소드와 XML statement ID는 동일하게 유지합니다. 모델에 노출하는 도구 이름과 외부 인터페이스 메소드명은 유지했습니다.
 
-접근 이력은 `/api/access/history`, 변경사항 일괄 저장은 `/api/access/changes`, 개인·그룹 등급 변경은 `.../level`입니다. 대변인 음성 업로드는 `/api/viewer/{conversationId}/speech`, 요약·최근 문맥은 `/api/viewer/{conversationId}/context`입니다. Google 연동은 `/api/member/oauth/google/connection`에서 GET·POST·DELETE로 구분하며, 해제 요청의 비밀번호는 DELETE 본문으로 받습니다. 분석은 `/api/analysis/jobs`로 등록하고 `/api/analysis/jobs/{jobId}/events`로 진행 상태를 구독합니다.
+접근 이력은 `/api/access/history`, 변경사항 일괄 저장은 `/api/access/changes`, 개인·그룹 등급 변경은 `.../level`입니다. 음성 입력은 업로드 없이 `/api/owner/realtime`·`/api/viewer/realtime` 실시간 연결에서 전사하며, 요약·최근 문맥은 `/api/viewer/{conversationId}/context`입니다. Google 연동은 `/api/member/oauth/google/connection`에서 GET·POST·DELETE로 구분하며, 해제 요청의 비밀번호는 DELETE 본문으로 받습니다. 분석은 `/api/analysis/jobs`로 등록하고 `/api/analysis/jobs/{jobId}/events`로 진행 상태를 구독합니다.

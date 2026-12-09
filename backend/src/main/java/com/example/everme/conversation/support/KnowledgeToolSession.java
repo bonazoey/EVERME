@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import com.example.everme.exception.ApiException;
+import com.example.everme.common.Log;
 import org.springframework.ai.tool.ToolCallback;
 
 // 한 질문의 도구 예산·원문 읽기 범위·페이지 커서를 서버에서 관리한다.
@@ -34,7 +35,7 @@ public final class KnowledgeToolSession {
     long start = System.nanoTime();
     String result = action.get(); cache.put(key, result);
     org.slf4j.LoggerFactory.getLogger(KnowledgeToolSession.class).info(
-        "knowledge_tool req={} tool={} calls={} searches={} elapsedMs={}", com.example.everme.common.Log.requestNumber(), name, calls, searches, (System.nanoTime() - start) / 1_000_000);
+        "knowledge_tool req={} tool={} calls={} searches={} elapsedMs={}", Log.requestNumber(), name, calls, searches, (System.nanoTime() - start) / 1_000_000);
     return result;
   }
 

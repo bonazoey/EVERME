@@ -1,12 +1,13 @@
 package com.example.everme.conversation.controller;
 
-import com.example.everme.common.FileUploadRequest;
 import com.example.everme.conversation.dto.MessageRequest;
 import com.example.everme.conversation.dto.TitleRequest;
 import com.example.everme.conversation.dto.ViewerConversationRequest;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -25,7 +26,16 @@ import org.springframework.http.MediaType;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import com.example.everme.conversation.entity.Sessions;
 
 // 대변인 대화·기록 관리·요약·음성 요청을 인증과 접근 통제에 연결한다.
@@ -111,7 +121,7 @@ public class ViewerConversationController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "대화를 찾을 수 없습니다.");
         }
         // 화면이 대화 상대 클론을 표시할 수 있도록 서버가 확인한 소유자 이메일을 함께 반환한다.
-        Map<String, Object> result = new java.util.LinkedHashMap<>(history);
+        Map<String, Object> result = new LinkedHashMap<>(history);
         result.put("ownerEmail", owner);
         return ResponseEntity.ok(new ApiResponse(result));
     }
@@ -232,10 +242,10 @@ public class ViewerConversationController {
             @PathVariable("conversationId") Long conversationId) {
         String viewer = members.email(authorization);
         access.requireParticipantConversationOwner(viewer, conversationId);
-        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        Map<String, Object> result = new LinkedHashMap<>();
         activeAnswers.values().stream()
                 .filter(control -> conversationId.equals(control.getSessionId()) && viewer.equals(control.getViewerEmail()) && !control.isCancelled())
-                .min(java.util.Comparator.comparing(ViewerAnswerControl::getStartedAt))
+                .min(Comparator.comparing(ViewerAnswerControl::getStartedAt))
                 .ifPresentOrElse(control -> {
                     result.put("pending", true);
                     result.put("requestId", control.getRequestId().toString());
@@ -336,18 +346,6 @@ public class ViewerConversationController {
         return ResponseEntity.ok(new ApiResponse(evidence));
     }
 
-    /** FR-059: 대변인 질문 음성 인식 요청. */
-    @PostMapping(value = "/{conversationId}/speech", consumes = "multipart/form-data")
-    public ResponseEntity<Map<String, String>> transcribeConversationAudio(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable("conversationId") Long conversationId, @Valid @ModelAttribute FileUploadRequest request) {
-        String viewer = members.email(authorization);
-        String owner = access.requireParticipantConversationOwner(viewer, conversationId);
-        int level = checkAccess(owner, viewer, conversationId, AccessHistoryService.VOICE_RECOGNIZE);
-        String text = audioService.transcribeAudio(request.getFile());
-        accessHistory.recordAllowedAccess(owner, viewer, conversationId, AccessHistoryService.VOICE_RECOGNIZE, level, null);
-        return ResponseEntity.ok(Map.of("text", text));
-    }
-
     // 대변인 답변 음성: 지금 권한·등급을 다시 확인하고, 서버 규칙으로 만든 문장(추론 앞 "제 추측으로는"·"내 생각엔", 불확실 안내)을 읽는다. FR-059
     // 생성·검증은 소유자 대화와 같은 OwnerAudioService를 쓴다. 읽은 내용의 전사가 문장과 다르면 502로 막는다.
     // 오류 응답은 JSON으로 받을 수 있게 produces에 application/json도 둔다.
@@ -400,7 +398,7 @@ public class ViewerConversationController {
 
     // 선택한 클론과 로그인 이용자 사이의 최신 대화 이력을 조회한다.
     @GetMapping("/current")
-    public ApiResponse getCurrentConversation(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestParam String ownerEmail) {
+    public ApiResponse getCurrentConversation(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestParam("ownerEmail") String ownerEmail) {
         String viewer = members.email(authorization);
         int accessLevel = access.requireCloneAccess(ownerEmail, viewer);
         return new ApiResponse(conversations.getCurrentConversationHistory(ownerEmail, viewer, accessLevel));

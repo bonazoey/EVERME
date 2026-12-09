@@ -1,6 +1,7 @@
 package com.example.everme.conversation.support;
 
 import java.util.concurrent.ExecutionException;
+import com.example.everme.common.Log;
 import java.util.concurrent.FutureTask;
 import java.util.function.Function;
 
@@ -32,7 +33,7 @@ public final class StreamingAnswerAudio implements AutoCloseable {
       try { return generate.apply(first); }
       finally { finishedAt = System.nanoTime(); }
     });
-    Thread.ofVirtual().name("owner-audio-prepare").start(com.example.everme.common.Log.wrap(task));
+    Thread.ofVirtual().name("owner-audio-prepare").start(Log.wrap(task));
   }
 
   public byte[] finish(String savedFirstSegment) throws InterruptedException, ExecutionException {

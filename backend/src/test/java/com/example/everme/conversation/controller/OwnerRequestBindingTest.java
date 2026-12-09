@@ -14,11 +14,24 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 
 class OwnerRequestBindingTest {
     private final ApiMemberContext members = mock(ApiMemberContext.class);
@@ -36,24 +49,17 @@ class OwnerRequestBindingTest {
     void messageIdentifiersComeFromPathAndCannotBeOverriddenByQuery() throws Exception {
         mvc.perform(delete("/api/owner/12/messages/34").param("conversationId", "99").param("messageId", "88"))
             .andExpect(status().isOk());
-        ArgumentCaptor<SessionMessages> captured = ArgumentCaptor.forClass(SessionMessages.class);
-        verify(conversations).deactivateMessage(eq("owner@example.test"), captured.capture());
-        assertEquals(12L, captured.getValue().getSessionId());
-        assertEquals(34L, captured.getValue().getId());
+        verify(conversations).deactivateMessage("owner@example.test", 12L, 34L);
     }
 
     @Test
     void audioDtoCombinesPathAndQueryAndPassesEntity() throws Exception {
-        when(conversations.getAssistantText(anyString(), any(SessionMessages.class))).thenReturn("answer");
+        when(conversations.getAssistantText("owner@example.test", 12L, 34L)).thenReturn("answer");
         when(audio.splitAnswerIntoAudioSegments("answer")).thenReturn(List.of("first", "second"));
-        when(audio.getOrGenerateAnswerAudio(anyString(), any(SessionMessages.class))).thenReturn(new byte[]{1, 2});
+        when(audio.getOrGenerateAnswerAudio("owner@example.test", 12L, 34L, "second")).thenReturn(new byte[]{1, 2});
         mvc.perform(get("/api/owner/12/messages/34/audio").param("segment", "1"))
             .andExpect(status().isOk()).andExpect(header().string("X-Audio-Segments", "2"));
-        ArgumentCaptor<SessionMessages> captured = ArgumentCaptor.forClass(SessionMessages.class);
-        verify(audio).getOrGenerateAnswerAudio(eq("owner@example.test"), captured.capture());
-        assertEquals(12L, captured.getValue().getSessionId());
-        assertEquals(34L, captured.getValue().getId());
-        assertEquals("second", captured.getValue().getAssistantText());
+        verify(audio).getOrGenerateAnswerAudio("owner@example.test", 12L, 34L, "second");
     }
 
     @Test

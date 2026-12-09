@@ -41,7 +41,8 @@
 
     <update id="updateOwnerMessageReply"><![CDATA[
     UPDATE session_messages m SET user_text=#{userText}, assistant_text=#{assistantText},
-      content='USER: ' || #{userText} || E'\nASSISTANT: ' || #{assistantText},
+      content=COALESCE('ASSISTANT: ' || NULLIF(CAST(#{metadata} AS jsonb)->'response'->>'openingQuestion','') || E'\n','')
+        || 'USER: ' || #{userText} || E'\nASSISTANT: ' || #{assistantText},
       metadata=m.metadata || CAST(#{metadata} AS jsonb),
       access_level=(CAST(#{metadata} AS jsonb)->>'access_level')::int,
       assistant_received_at=now(), embedding=CAST(#{embedding,jdbcType=VARCHAR} AS vector)

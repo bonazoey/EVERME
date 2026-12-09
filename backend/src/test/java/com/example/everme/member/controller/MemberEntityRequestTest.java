@@ -6,7 +6,6 @@ import com.example.everme.member.entity.EvermeSettings;
 import com.example.everme.member.entity.Member;
 import com.example.everme.member.service.EmailVerificationService;
 import com.example.everme.member.service.EvermeSettingsService;
-import com.example.everme.member.service.GoogleOAuthService;
 import com.example.everme.member.service.JwtService;
 import com.example.everme.member.service.MemberService;
 import com.example.everme.member.service.TwoFactorService;
@@ -16,11 +15,17 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class MemberEntityRequestTest {
     private final MemberService members = mock(MemberService.class);
@@ -33,8 +38,7 @@ class MemberEntityRequestTest {
     void setup() {
         when(authentication.email(any())).thenReturn("owner@example.test");
         mvc = MockMvcBuilders.standaloneSetup(new MemberController(members, settingsService, jwt,
-            mock(EmailVerificationService.class), mock(TwoFactorService.class), mock(GoogleOAuthService.class),
-            authentication, "http://localhost:3000")).build();
+            mock(EmailVerificationService.class), mock(TwoFactorService.class), authentication)).build();
     }
 
     @Test

@@ -9,8 +9,10 @@ import org.springframework.transaction.annotation.Transactional;
 // 회원별 EVERME 설정(음성 등)의 조회·저장을 담당한다.
 @Service
 public class EvermeSettingsService {
+    // 필드
     private final EvermeSettingsDao evermeSettingsDao;
 
+    // 생성자
     public EvermeSettingsService(EvermeSettingsDao evermeSettingsDao) {
         this.evermeSettingsDao = evermeSettingsDao;
     }
@@ -35,7 +37,7 @@ public class EvermeSettingsService {
         evermeSettingsDao.updateEvermeSettings(settings.getMemberEmail(), settings.getVoiceCode());
     }
 
-    // 음성 응답에 사용할 회원의 음성 코드를 조회한다.
+    // 음성 응답에 사용할 회원의 음성 코드를 조회한다. 설정 행이 없으면 기본 목소리(marin)다.
     public String getVoiceCode(String email) {
         Map<String, Object> settings = evermeSettingsDao.selectEvermeSettings(email);
         return settings == null ? "marin" : (String) settings.getOrDefault("voice", "marin");

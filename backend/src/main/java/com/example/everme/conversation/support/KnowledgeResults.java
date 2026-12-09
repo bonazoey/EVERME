@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import com.example.everme.common.JsonUtils;
+import com.example.everme.common.Log;
 import com.example.everme.exception.ApiException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -38,7 +39,7 @@ public final class KnowledgeResults {
   public void log(int selected) {
     org.slf4j.LoggerFactory.getLogger(KnowledgeResults.class).info(
         "knowledge_results req={} candidates={} uniqueRecords={} duplicatesRemoved={} selectedRecords={}",
-        com.example.everme.common.Log.requestNumber(), candidates, records.size(), duplicates, selected);
+        Log.requestNumber(), candidates, records.size(), duplicates, selected);
   }
 
   // 마지막의 완전한 원문을 우선하며 프로토콜·reasoning 항목은 수정하지 않는다.

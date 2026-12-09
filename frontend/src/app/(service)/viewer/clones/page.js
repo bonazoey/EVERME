@@ -1,16 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Card from "@/components/Card";
-import Badge from "@/components/Badge";
 import Button from "@/components/Button";
 import Notice from "@/components/Notice";
+import Pagination, { usePagedItems } from "@/components/Pagination";
 import {
   cloneChatPath,
   cloneErrorMessage,
   getAvailableClones,
 } from "@/app/apis/cloneApi";
-import { accessLevelDescriptions } from "@/app/apis/invitationApi";
+
+const PAGE_SIZE = 10;
 
 // 서버의 UTC ISO 시각을 11월 23일 형식으로 표시한다.
 function formatDate(value) {
@@ -23,6 +24,8 @@ export default function ClonesPage() {
   const [clones, setClones] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const listRef = useRef(null);
+  const paged = usePagedItems(clones, PAGE_SIZE);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,28 +72,40 @@ export default function ClonesPage() {
           </div>
         </Card>
       ) : (
-        <div className="grid [grid-template-columns:1fr_1fr] gap-6 [&_.ui-card_>_.ui-avatar]:mb-6 [&_.ui-button]:mt-3 [@media(max-width:_760px)]:[grid-template-columns:1fr] [@media(max-width:_760px)]:gap-0">
-          {clones.map((clone) => (
-            <Card key={clone.ownerEmail}>
-              <span className="ui-avatar w-10 h-10 bg-green-light text-green rounded-full inline-flex items-center justify-center shrink-0 font-semibold [&.ui-common-large]:w-16 [&.ui-common-large]:h-16 [&.ui-common-large]:text-[22px] ui-common-large">
+        <section aria-label="이용 가능한 AI 클론 목록" ref={listRef} className="mt-8 scroll-mt-6">
+        <div className="[&_>_.ui-card]:m-0 [&_>_.ui-card]:py-5">
+          {paged.items.map((clone) => (
+            <Card
+              key={clone.ownerEmail}
+              className="flex flex-wrap items-center gap-x-5 gap-y-4"
+            >
+              <span className="inline-flex size-14 shrink-0 items-center justify-center rounded-full bg-green-light text-[20px] font-semibold text-green">
                 {clone.ownerName?.[0] ?? "?"}
               </span>
-              <h2>{clone.ownerName}님의 AI 클론</h2>
-              <p className="ui-muted text-muted">
-                {clone.ownerEmail} · 초대 수락 완료
-              </p>
-              <Badge>
-                {clone.accessLabel} · {accessLevelDescriptions[clone.maxAccessLevel - 1]}
-              </Badge>
-              <p className="ui-muted text-muted">
-                이용 시작 {formatDate(clone.grantedAt)}
-              </p>
+              <div className="min-w-0 flex-1 basis-[200px]">
+                <h2 className="m-0! text-[18px] leading-snug">
+                  {clone.ownerName}님의 AI 클론
+                </h2>
+                <p className="m-[2px_0_12px] truncate text-[13px] text-muted" title={clone.ownerEmail}>
+                  {clone.ownerEmail}
+                </p>
+                <p className="m-0 text-[13px] text-muted">
+                  초대 수락 완료 · 이용 시작 {formatDate(clone.grantedAt)}
+                </p>
+              </div>
               <Button href={cloneChatPath(clone.ownerEmail)}>
                 AI 대변인과 대화
               </Button>
             </Card>
           ))}
         </div>
+        <Pagination
+          paged={paged}
+          pageSize={PAGE_SIZE}
+          label="클론 목록 페이지"
+          onPageChange={() => listRef.current?.scrollIntoView({ block: "start" })}
+        />
+        </section>
       )}
       <Notice title="권한 범위 안에서 안전하게 연결돼요">
         기록된 사실과 AI 추론을 구분해 확인하고, 응답에 연결된 근거를

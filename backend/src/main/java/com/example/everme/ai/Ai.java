@@ -1,5 +1,7 @@
 package com.example.everme.ai;
 
+import java.util.function.BooleanSupplier;
+
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.AllArgsConstructor;
@@ -95,7 +97,7 @@ public interface Ai {
     // 답변 조각을 전달하며 도구 호출이 담긴 원본 응답을 받는다. 취소 요청도 확인한다.
     default Map<String, Object> streamRespond(String instructions, List<Object> input,
             Map<String, Object> schema, List<Map<String, Object>> tools, Consumer<String> onChunk,
-            java.util.function.BooleanSupplier cancelled) {
+            BooleanSupplier cancelled) {
         throw new UnsupportedOperationException("Responses streaming is unavailable");
     }
 

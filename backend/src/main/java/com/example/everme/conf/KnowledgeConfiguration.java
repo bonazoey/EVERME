@@ -1,5 +1,13 @@
 package com.example.everme.conf;
 
+import com.example.everme.common.JsonUtils;
+
+import org.springframework.jdbc.core.ConnectionCallback;
+
+import java.util.HashMap;
+
+import java.util.Map;
+
 import org.apache.ibatis.mapping.BoundSql;
 
 import org.apache.ibatis.mapping.MappedStatement;
@@ -87,15 +95,15 @@ public class KnowledgeConfiguration {
                                 "INSERT INTO session_messages(session_id,content,user_text,assistant_text,user_received_at,assistant_received_at,pair_no,status,access_level) VALUES(?,?,?, ?,now(),now(),2,'saved',1) RETURNING id",
                                 Long.class, session, "USER: 사과\nASSISTANT: 그렇구나", "사과", "그렇구나");
                         knowledge.indexConversation(session);
-                        java.util.Map<String, Object> conversation = clones.createConversation(owner, owner, session);
+                        Map<String, Object> conversation = clones.createConversation(owner, owner, session);
                         Long viewerSession = Long.valueOf(String.valueOf(conversation.get("sessionId")));
-                        java.util.Map<String, Object> result = clones.generateAndSaveAnswer(owner, owner, viewerSession,
+                        Map<String, Object> result = clones.generateAndSaveAnswer(owner, owner, viewerSession,
                                 "검증기록Q7에서 사용자가 좋아한다고 답한 과일은 무엇인가요?", 4, ViewerAnswerControl.none());
                         if (!String.valueOf(result.get("answer")).contains("사과")
                                 || !String.valueOf(result.get("evidenceIds")).contains(answerId.toString()))
                             throw new IllegalStateException("생략된 과일 답변을 실제 원문 근거로 확인하지 못했습니다.");
                         StringBuilder streamed = new StringBuilder();
-                        java.util.Map<String, Object> ownerResult = owners.generateAndSaveReply(owner, null,
+                        Map<String, Object> ownerResult = owners.generateAndSaveReply(owner, null,
                                 "검증기록Q7에서 내가 좋아한다고 답한 과일이 뭐였지?", List.of(), null, streamed::append, () -> false);
                         if (!String.valueOf(ownerResult.get("turns")).contains("사과")
                                 || !streamed.toString().contains("사과"))
@@ -104,10 +112,10 @@ public class KnowledgeConfiguration {
                                 "knowledge smoke: viewer_answer=true raw_evidence=true owner_stream=true fixture_rollback=true");
                     });
                 } else if ("explain".equals(command)) {
-                    java.util.Map<String, Object> sample = jdbc.queryForMap(
+                    Map<String, Object> sample = jdbc.queryForMap(
                             "SELECT s.owner_email,m.embedding::text AS vector FROM session_messages m JOIN sessions s ON s.session_id=m.session_id WHERE s.is_active AND s.conversation_type='owner' AND m.embedding IS NOT NULL AND m.metadata->>'deleted_at' IS NULL ORDER BY m.sequence_no DESC LIMIT 1");
                     for (boolean recent : List.of(true, false)) {
-                        java.util.Map<String, Object> parameters = new java.util.HashMap<>();
+                        Map<String, Object> parameters = new HashMap<>();
                         parameters.put("ownerEmail", sample.get("owner_email"));
                         parameters.put("viewerEmail", null);
                         parameters.put("sessionId", null);
@@ -120,7 +128,7 @@ public class KnowledgeConfiguration {
                                 "com.example.everme.conversation.dao.ConversationSearchDao.selectAllSearchResults");
                         BoundSql bound = statement.getBoundSql(parameters);
                         String plan = jdbc
-                                .execute((org.springframework.jdbc.core.ConnectionCallback<String>) connection -> {
+                                .execute((ConnectionCallback<String>) connection -> {
                                     try (PreparedStatement query = connection.prepareStatement(
                                             "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + bound.getSql())) {
                                         new DefaultParameterHandler(statement, parameters, bound).setParameters(query);
@@ -131,11 +139,11 @@ public class KnowledgeConfiguration {
                                     }
                                 });
                         Object parsed = json.readValue(plan, Object.class);
-                        java.util.Map<String, Object> root = com.example.everme.common.JsonUtils
-                                .map(com.example.everme.common.JsonUtils.list(parsed).getFirst());
+                        Map<String, Object> root = JsonUtils
+                                .map(JsonUtils.list(parsed).getFirst());
                         System.out.println("knowledge explain scope=" + (recent ? "RECENT" : "ALL") + " executionMs="
                                 + root.get("Execution Time"));
-                        printPlan(com.example.everme.common.JsonUtils.map(root.get("Plan")));
+                        printPlan(JsonUtils.map(root.get("Plan")));
                     }
                 } else if ("verify".equals(command)) {
                     System.out.println(jdbc
@@ -160,10 +168,10 @@ public class KnowledgeConfiguration {
     }
 
     // 실행 계획에서 노드 종류·처리 행 수·반복 횟수를 출력한다. 원문과 필터 값은 출력하지 않는다.
-    private static void printPlan(java.util.Map<String, Object> plan) {
+    private static void printPlan(Map<String, Object> plan) {
         System.out.println("plan node=" + plan.get("Node Type") + " cte=" + plan.getOrDefault("CTE Name", "") + " rows="
                 + plan.get("Actual Rows") + " loops=" + plan.get("Actual Loops"));
-        for (Object child : com.example.everme.common.JsonUtils.list(plan.get("Plans")))
-            printPlan(com.example.everme.common.JsonUtils.map(child));
+        for (Object child : JsonUtils.list(plan.get("Plans")))
+            printPlan(JsonUtils.map(child));
     }
 }
