@@ -3,6 +3,7 @@ package com.example.everme.conversation.support;
 import com.example.everme.common.TextValidation;
 
 import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -64,9 +65,9 @@ public final class AnswerEvidence {
               types.contains("SESSION_RAG")
                   && !types.contains("MEMORY")
                   && !types.contains("PROFILE");
-          // 기억 검색 도구는 최근 원문(SESSION_RAG)도 돌려준다. 도구 사용 여부는 CloneConversationService가 따로 확인한다.
+          // 장기기억 단계는 실제 장기기억 인용이 있어야 한다. 해석용 세션 원문은 함께 사용할 수 있다.
           case "MEMORY" ->
-              (types.contains("MEMORY") || types.contains("SESSION_RAG")) && !types.contains("PROFILE");
+              types.contains("MEMORY") && !types.contains("PROFILE");
           case "PROFILE" -> types.contains("PROFILE") && JsonUtils.bool(answer.get("inferred"));
           case "INSUFFICIENT" -> true;
           default -> false;
@@ -85,6 +86,15 @@ public final class AnswerEvidence {
       for (Object idValue : JsonUtils.list(JsonUtils.path(candidate, "evidenceIds"))) {
         String id = JsonUtils.text(idValue);
         if (sources.containsKey(id)) used.add(id);
+      }
+    }
+    // 인용된 짧은 발언을 해석하는 데 실제 읽은 앞뒤 문답도 평가기에 함께 보낸다.
+    List<String> pending = new ArrayList<>(used);
+    for (int i = 0; i < pending.size(); i++) {
+      Map<String, Object> source = sources.get(pending.get(i));
+      for (Object value : JsonUtils.list(source.get("contextIds"))) {
+        String id = JsonUtils.text(value);
+        if (sources.containsKey(id) && used.add(id)) pending.add(id);
       }
     }
     Map<String, Object> result = JsonUtils.object();

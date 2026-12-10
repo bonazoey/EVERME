@@ -9,6 +9,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
+import java.util.concurrent.CancellationException;
 
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.document.Document;
@@ -80,37 +82,37 @@ public class CloneTools {
 
   // 정보이용자 접근 등급 이하의 최근 원문과 장기 기억을 검색하는 도구를 구성하는 메소드
   // knownSourceIds는 답변 전 검색으로 이미 제공한 최근 원문 id이며, 도구 결과에서 다시 싣지 않는다.
-  public ToolCallback createMemorySearchTool(String owner, int maxAccessLevel, Set<String> knownSourceIds) {
+  public ToolCallback createMemorySearchTool(String owner, int maxAccessLevel, Set<String> knownSourceIds, SearchPlan plan) {
     return callback(
         owner,
         schemas.tool(
             "searchLongTermMemory",
             "현재 근거가 부족할 때 소유자의 최근 대화 원문과 장기 기억을 검색. "
-                + "query는 질문 대상의 구체적인 이름·동의어·관련어를 넣어 넓힌 벡터 검색어, "
-                + "keywords는 원문에 글자 그대로 들어 있을 만한 두 글자 이상 명사 1~5개(예: 수채화, 합창단, 고양이)",
-            Map.of("query", schemas.string(), "keywords", schemas.array(schemas.string(), 1, MAX_TOOL_KEYWORDS))),
-        Map.of("ownerEmail", owner, "maxAccessLevel", maxAccessLevel, "knownSourceIds", Set.copyOf(knownSourceIds)),
+                + "query와 keywords는 서버 searchPlan의 값을 그대로 사용한다.",
+            Map.of("query", schemas.string(), "keywords", schemas.array(schemas.string(), 0, MAX_TOOL_KEYWORDS))),
+        Map.of("ownerEmail", owner, "maxAccessLevel", maxAccessLevel, "knownSourceIds", Set.copyOf(knownSourceIds), "searchPlan", plan),
         String.class,
         List.class);
   }
 
   // 현재 정보이용자의 대화방 이력 검색 도구를 구성하는 메소드
-  public ToolCallback createViewerHistorySearchTool(String owner, String viewer, Long session) {
+  public ToolCallback createViewerHistorySearchTool(String owner, String viewer, Long session, SearchPlan plan) {
     return callback(
         owner,
         schemas.tool(
             "searchViewerHistory",
             "현재 대화 문맥과 요약에 없는 정보이용자 본인의 이전 대화를 현재 대화방에서 검색",
             Map.of("query", schemas.string())),
-        Map.of("ownerEmail", owner, "viewerEmail", viewer, "sessionId", session),
+        Map.of("ownerEmail", owner, "viewerEmail", viewer, "sessionId", session, "searchPlan", plan),
         String.class);
   }
 
   @Tool(description = "정보이용자 본인의 현재 대화방 이력을 검색합니다. 소유자 사실 근거가 아닙니다.")
   public List<Object> searchViewerHistory(
       @ToolParam(description = "이전 대화 검색어") String query, ToolContext toolContext) {
-    if (toolContext.getContext().containsKey("knowledgeSession")) return search(toolContext, query, List.of(), "ALL", "", true);
-    TextValidation.text(query, 1000, "검색어");
+    if (Boolean.TRUE.equals(toolContext.getContext().get("knowledgeEnabled")))
+      return search(toolContext, query, List.of(), "ALL", "", true);
+    TextValidation.text(query, 8000, "검색어");
     String owner = owner(toolContext);
     if (!(toolContext.getContext().get("viewerEmail") instanceof String viewer)
         || !(toolContext.getContext().get("sessionId") instanceof Long session)) {
@@ -129,26 +131,30 @@ public class CloneTools {
       if (document.getScore() != null) item.put("similarity", document.getScore());
       items.add(item);
     }
+    if (toolContext.getContext().get("knowledgeSession") instanceof KnowledgeToolSession sessionState) {
+      for (Object item : items) sessionState.allow(JsonUtils.text(JsonUtils.path(item, "messageId")), true);
+      sessionState.read(items);
+    }
     return items;
   }
 
-  // 소유자의 최근 원문과 장기 기억을 모델이 만든 검색어로 검색하는 도구 메소드
-  // 답변 전 검색은 질문 문장 그대로 찾기 때문에, 질문과 표현이 다른 원문(예: "AI" 질문과 "클로드" 기록)을 놓칠 수 있다.
-  // 그래서 최근 원문도 넓힌 검색어로 다시 찾는다. 최근 원문은 route=SESSION_RAG, 장기 기억은 route=MEMORY로 구분한다.
+  // 보존용 혼합 검색이다. 활성 대화 경로는 아래의 단계별 도구만 사용한다.
+  // 최근 원문은 route=SESSION_RAG, 장기 기억은 route=MEMORY로 구분한다.
   // 벡터 검색이 놓친 원문(긴 원문 속 특정 단어)은 keywords로 글자 포함 여부를 검색해 보완한다(하이브리드 검색).
   @Tool(description = "현재 근거가 부족할 때 소유자의 최근 대화 원문과 장기 기억을 검색합니다.")
   public List<Object> searchLongTermMemory(
-      @ToolParam(description = "질문 대상의 구체적인 이름·동의어를 넣어 넓힌 벡터 검색어") String query,
-      @ToolParam(description = "원문에 글자 그대로 들어 있을 만한 두 글자 이상 명사 1~5개") List<String> keywords,
+      @ToolParam(description = "서버 searchPlan의 검색어") String query,
+      @ToolParam(description = "서버 searchPlan의 키워드 최대 5개") List<String> keywords,
       ToolContext toolContext) {
     String owner = owner(toolContext);
-    TextValidation.text(query, 1000, "검색어");
+    TextValidation.text(query, 8000, "검색어");
     int maxAccessLevel = maxAccessLevel(toolContext);
+    boolean recent = toolContext.getContext().get("searchPlan") instanceof SearchPlan plan && "RECENT".equals(plan.scope());
     // 답변 전 검색으로 이미 준 원문과 이번 도구 결과끼리 중복되지 않게 이미 실은 id를 모은다.
     Set<String> seen = knownSourceIds(toolContext);
     List<Object> items = JsonUtils.array();
     int recentCount = 0;
-    for (Document document : retrieval.searchOwnerMessages(owner, null, query, maxAccessLevel)) {
+    for (Document document : retrieval.searchOwnerMessages(owner, null, query, maxAccessLevel, recent)) {
       if (recentCount >= RECENT_TOOL_LIMIT) break;
       if (!seen.add(document.getId())) continue;
       Map<String, Object> item = JsonUtils.object();
@@ -164,7 +170,7 @@ public class CloneTools {
     }
     // 이미 실은 원문을 건너뛰어도 5건을 채울 수 있게 DB에서는 두 배를 받아 온다.
     int keywordCount = 0;
-    for (Map<String, Object> row : retrieval.searchOwnerMessagesByKeywords(owner, query, keywords, maxAccessLevel, KEYWORD_TOOL_LIMIT * 2)) {
+    for (Map<String, Object> row : retrieval.searchOwnerMessagesByKeywords(owner, query, keywords, maxAccessLevel, KEYWORD_TOOL_LIMIT * 2, recent)) {
       if (keywordCount >= KEYWORD_TOOL_LIMIT) break;
       String id = String.valueOf(row.get("id"));
       if (!seen.add(id)) continue;
@@ -188,7 +194,7 @@ public class CloneTools {
       List<Map<String, Object>> context = neighbors.get(JsonUtils.text(JsonUtils.path(item, "id")));
       if (context != null) JsonUtils.map(item).put("context", context);
     }
-    for (Document document : retrieval.searchArchivedMemories(owner, query, maxAccessLevel)) {
+    for (Document document : recent ? List.<Document>of() : retrieval.searchArchivedMemories(owner, query, maxAccessLevel)) {
       Map<String, Object> meta = JsonUtils.map(JsonUtils.convert(TOOL_JSON, document.getMetadata()));
       Map<String, Object> item = JsonUtils.object();
       item.put("id", "memory:" + document.getId());
@@ -252,21 +258,25 @@ public class CloneTools {
   }
 
   // 도구 호출의 권한 범위는 모델 인자가 아니라 서버가 만든 컨텍스트로 고정한다.
-  public KnowledgeToolSession createKnowledgeToolSession(String owner, String actor, Long sessionId, int level, boolean viewer) {
-    KnowledgeToolSession session = new KnowledgeToolSession();
+  public KnowledgeToolSession createKnowledgeToolSession(String owner, String actor, Long sessionId, int level, boolean viewer, Supplier<SearchPlan> planFactory) {
+    KnowledgeToolSession session = new KnowledgeToolSession(planFactory);
     Map<String, Object> scope = JsonUtils.object();
     scope.put("ownerEmail", owner); scope.put("actorEmail", actor); scope.put("maxAccessLevel", level);
+    scope.put("viewerEmail", actor);
     scope.put("sessionId", sessionId); scope.put("knowledgeSession", session); scope.put("viewer", viewer);
-    Map<String, Map<String, Object>> searchArgs = Map.of("query", schemas.string(), "keywords", schemas.array(schemas.string(), 0, 5),
-        "scope", schemas.enumeration(List.of("RECENT", "ALL")), "cursor", schemas.string());
-    session.registerTool(budgeted(callback(owner, schemas.tool("searchOwnerRecords", "소유자의 원문과 문맥 검색. RECENT는 최근 100쌍, ALL은 전체. cursor는 첫 검색에서 빈 문자열.", searchArgs), scope,
-        String.class, List.class, String.class, String.class), session, owner, actor, level));
+    scope.put("knowledgeEnabled", retrieval.isKnowledgeSearchAvailable());
+    session.registerTool(budgeted(callback(owner, schemas.tool("searchOwnerRecords", "소유자 전체 대화방의 최신 100쌍 원문과 연결 문맥을 유사도 검색한다. 검색어는 현재 질문으로 서버가 생성한다. 첫 cursor는 빈 문자열.", Map.of("cursor", schemas.string())), scope,
+        String.class), session, owner, actor, level));
     session.registerTool(budgeted(callback(owner, schemas.tool("readConversation", "검색 결과의 실제 문답 읽기. 처음에는 대상 문답과 필요한 직전 문맥만 읽고 생략·부정·후속 정정이 의심되면 범위를 확장한다. AI 발언은 질문 해석 문맥이며 사용자 사실이 아니다.",
         Map.of("messageId", schemas.string(), "beforePairs", schemas.integer(0, 5), "afterPairs", schemas.integer(0, 5))), scope,
         String.class, int.class, int.class), session, owner, actor, level));
     if (viewer) session.registerTool(budgeted(callback(owner, schemas.tool("searchViewerHistory", "현재 viewer 본인 대화방의 과거 대화 검색. 소유자 사실 근거가 아니다.",
         Map.of("query", schemas.string())), scope, String.class), session, owner, actor, level));
     session.registerTool(budgeted(createProfileElementScoresTool(owner, level), session, owner, actor, level));
+    session.registerTool(budgeted(callback(owner, schemas.tool("requestLongTermMemory", "세션 검색·필요한 원문 확인 후에도 답변 근거가 부족할 때 이유를 적어 장기기억 단계 전환을 요청한다.",
+        Map.of("reason", schemas.string())), scope, String.class), session, owner, actor, level));
+    session.registerTool(budgeted(callback(owner, schemas.tool("searchLongTermMemory", "세션 근거가 부족할 때 기존 장기기억 저장소만 유사도 검색한다. 서버에 확정된 검색어를 사용한다.",
+        Map.of()), scope), session, owner, actor, level));
     return session;
   }
 
@@ -275,14 +285,75 @@ public class CloneTools {
       public ToolDefinition getToolDefinition() { return delegate.getToolDefinition(); }
       public String call(String input) {
         retrieval.requireAccess(owner, actor, level);
-        return session.invoke(getToolDefinition().name(), input, () -> delegate.call(input));
+        String name = getToolDefinition().name();
+        if (name.startsWith("search")) {
+          SearchPlan plan = session.searchPlan();
+          if (plan.needsClarification()) return "{\"unresolvedReference\":true,\"message\":\"검색 대상이 불명확합니다. 현재 문맥으로 답할 수 있으면 답하고, 별도 검색이 꼭 필요할 때만 대상을 되물으세요.\"}";
+        }
+        return session.invoke(name, input, () -> {
+          try {
+            return delegate.call(input);
+          } catch (RuntimeException failure) {
+            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
+            for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+              if (cause instanceof CancellationException cancelled) throw cancelled;
+              if (cause instanceof ApiException denied && denied.status() < 500) throw denied;
+            }
+            log.warn("knowledge_tool_failed tool={} reason={}", name, failure.getClass().getSimpleName());
+            return "{\"failed\":true,\"message\":\"검색을 완료하지 못했습니다. 기록이 없다고 단정하지 말고 확인 범위의 한계를 안내하세요.\"}";
+          }
+        });
       }
     };
   }
 
   @Tool(description = "허용된 소유자 원문과 문맥 검색 문서를 검색합니다.")
-  public List<Object> searchOwnerRecords(String query, List<String> keywords, String scope, String cursor, ToolContext context) {
-    return search(context, query, keywords, scope, cursor, false);
+  public List<Object> searchOwnerRecords(String cursor, ToolContext context) {
+    KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
+    List<Object> items;
+    String query = session.searchPlan().query();
+    if (Boolean.TRUE.equals(context.getContext().get("knowledgeEnabled"))) {
+      items = search(context, query, List.of(), "RECENT", cursor, false);
+    } else {
+      items = new ArrayList<>();
+      if (!cursor.isBlank()) return items;
+      for (Document document : retrieval.searchOwnerMessages(owner(context), null, query, maxAccessLevel(context), true)) {
+        List<Object> window = retrieval.getConversationWindow(owner(context), (String) context.getContext().get("actorEmail"),
+            false, maxAccessLevel(context), Long.valueOf(document.getId()), 1, 0);
+        for (Object item : window) {
+          String id = JsonUtils.text(JsonUtils.path(item, "messageId"));
+          if (!id.isBlank() && !session.seen(id)) items.add(item);
+        }
+        session.read(window);
+      }
+    }
+    List<Object> visible = new ArrayList<>();
+    for (Object item : items) if (!session.excludes(JsonUtils.path(item, "sessionId"))) visible.add(item);
+    items = visible;
+    for (Object item : items) {
+      String id = JsonUtils.text(JsonUtils.path(item, "messageId"));
+      if (!id.isBlank()) session.allow(id, false);
+    }
+    session.searchedOwner(items);
+    List<Object> complete = new ArrayList<>();
+    for (Object item : items) if (!JsonUtils.bool(JsonUtils.path(item, "requiresRead"))) complete.add(item);
+    session.read(complete);
+    return items;
+  }
+
+  @Tool(description = "세션 검색 근거 부족 사유를 확인하고 장기기억 검색을 허용합니다.")
+  public Map<String, Object> requestLongTermMemory(String reason, ToolContext context) {
+    return ((KnowledgeToolSession) context.getContext().get("knowledgeSession")).requestArchive(reason);
+  }
+
+  // 기존 혼합 검색 메소드는 보존하고 활성 도구는 이 저장소 전용 메소드에 연결한다.
+  @Tool(description = "서버가 허용한 단계에서 장기기억 저장소만 검색합니다.")
+  public List<Object> searchLongTermMemory(ToolContext context) {
+    KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
+    List<Object> items = retrieval.searchVerifiedArchivedMemories(owner(context),
+        (String) context.getContext().get("actorEmail"), session.searchPlan().query(), maxAccessLevel(context), session);
+    session.read(items);
+    return items;
   }
 
   private List<Object> search(ToolContext context, String query, List<String> keywords, String scope, String cursor, boolean viewer) {
@@ -315,7 +386,6 @@ public class CloneTools {
         // AI 응답 전체를 검색하되 사실 검증에 제공하는 content는 사용자 발화다.
         item.put("content", row.get("user_text")); session.allow(id, viewer);
       }
-      session.preserve(JsonUtils.text(item.get("id")), new LinkedHashMap<>(item));
       boolean truncated = false;
       for (String field : List.of("content", "userText", "assistantText")) {
         String text = JsonUtils.text(item.get(field));
@@ -326,6 +396,8 @@ public class CloneTools {
         }
       }
       if (truncated) { item.put("truncated", true); item.put("requiresRead", true); }
+      if (!viewer && !"CONTEXTUAL".equals(row.get("kind")) && JsonUtils.text(item.get("userText")).length() <= 30)
+        item.put("requiresRead", true);
       items.add(item);
     }
     if (rows.size() > 8) items.add(Map.of("nextCursor", session.createCursor(key, offset + 8)));
@@ -339,11 +411,12 @@ public class CloneTools {
     String id = messageId.replaceFirst("^viewer:", "");
     if (!session.canRead(id, viewer)) throw ApiException.badGateway("검색 결과로 확인한 원문만 읽을 수 있습니다.");
     List<Object> items = retrieval.getConversationWindow(owner(context), (String) context.getContext().get("actorEmail"), viewer,
-        maxAccessLevel(context), Long.valueOf(id), beforePairs, afterPairs);
+        maxAccessLevel(context), Long.valueOf(id), Math.max(1, beforePairs), afterPairs);
     for (Object item : items) {
       String nextId = JsonUtils.text(JsonUtils.path(item, "messageId"));
       if (!nextId.isEmpty()) session.allow(nextId, viewer);
     }
+    session.read(items);
     return items;
   }
 
@@ -410,10 +483,22 @@ public class CloneTools {
             throw ApiException.badGateway("허용되지 않은 도구 인자입니다.");
           }
         }
+        if (scope.get("searchPlan") instanceof SearchPlan plan) {
+          if (plan.needsClarification()) throw ApiException.badGateway("질문 대상 확인이 필요합니다.");
+          args = plan.bind(definition.name(), JsonUtils.map(args));
+          input = JsonUtils.write(TOOL_JSON, args);
+        }
+        // 본인 이력 검색도 질문만으로 생성한 검색어를 공유하고 키워드는 사용하지 않는다.
+        if ("searchViewerHistory".equals(definition.name()) && scope.get("knowledgeSession") instanceof KnowledgeToolSession session) {
+          Map<String, Object> bound = new LinkedHashMap<>(JsonUtils.map(args));
+          bound.put("query", session.searchPlan().query());
+          input = JsonUtils.write(TOOL_JSON, bound);
+        }
         try {
           return delegate.call(input, toolContext);
         } catch (RuntimeException failure) {
           for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof CancellationException cancelled) throw cancelled;
             if (cause instanceof ApiException labException) {
               throw labException;
             }

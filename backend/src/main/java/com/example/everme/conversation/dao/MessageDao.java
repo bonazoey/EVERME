@@ -74,6 +74,9 @@ public interface MessageDao {
   // 소유자의 전체 사용자 대화에서 최신 100쌍을 선정해 순서대로 조회한다.
   List<Map<String, Object>> selectAllRecentOwnerMessages(@Param("ownerEmail") String ownerEmail);
 
+  // 활성 소유자 대화에서 삭제·가상 기록을 제외한 전체 검색 대상 ID를 조회한다.
+  List<Long> selectAllOwnerSearchMessageIds(@Param("ownerEmail") String ownerEmail);
+
 
 
   // 평가 근거 ID의 원문을 소유자 대화 범위에서만 조회한다.

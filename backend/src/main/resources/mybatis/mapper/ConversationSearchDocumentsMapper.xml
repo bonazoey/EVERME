@@ -70,6 +70,11 @@
       WHERE s.owner_email=#{ownerEmail} AND s.is_active AND d.status='READY' AND d.access_level &lt;= #{maxAccessLevel}
         <choose><when test="viewerEmail != null">AND s.conversation_type='viewer' AND s.viewer_email=#{viewerEmail} AND s.session_id=#{sessionId}</when><otherwise>AND s.conversation_type='owner'</otherwise></choose>
         AND EXISTS(SELECT 1 FROM jsonb_array_elements(d.sources) e JOIN candidates c ON c.id=(e->>'message_id')::bigint WHERE e->>'role'='USER_ASSERTION')
+        <if test="recent">
+          AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(d.sources) e
+            WHERE e->>'role'='USER_ASSERTION' AND NOT EXISTS(
+              SELECT 1 FROM scope c WHERE c.id=(e->>'message_id')::bigint))
+        </if>
         AND NOT EXISTS (
           SELECT 1 FROM jsonb_array_elements(d.sources) e LEFT JOIN session_messages m ON m.id=(e->>'message_id')::bigint
           WHERE m.id IS NULL OR m.session_id&lt;&gt;d.session_id OR m.access_level>#{maxAccessLevel}
@@ -77,7 +82,15 @@
             OR e->>'fingerprint' IS DISTINCT FROM <include refid="fingerprint"/>
         )
     )
-    SELECT * FROM results WHERE similarity>=0.35 OR matched>0 ORDER BY matched DESC,similarity DESC,id LIMIT 9 OFFSET #{offset}
+    <choose>
+      <!-- 키워드 검색 코드는 보존한다. 활성 대화 경로는 빈 목록을 전달해 아래 유사도 전용 분기를 사용한다. -->
+      <when test="keywords != null and keywords.size() > 0">
+        SELECT * FROM results WHERE similarity>=0.35 OR matched>0 ORDER BY matched DESC,similarity DESC,id LIMIT 9 OFFSET #{offset}
+      </when>
+      <otherwise>
+        SELECT * FROM results WHERE similarity>=0.35 ORDER BY similarity DESC,id LIMIT 9 OFFSET #{offset}
+      </otherwise>
+    </choose>
   </select>
   <select id="selectAllConversationWindow" resultType="map">
     WITH anchor AS (

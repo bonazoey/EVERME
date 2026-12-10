@@ -156,6 +156,14 @@
     ORDER BY sequence_no
   ]]></select>
 
+    <select id="selectAllOwnerSearchMessageIds" resultType="long">
+      SELECT m.id FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
+      WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active=true
+        AND m.metadata->>'deleted_at' IS NULL
+        AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
+      ORDER BY m.sequence_no
+    </select>
+
     <select id="selectAllAssessmentSources" resultType="map"> SELECT m.id, m.user_text FROM
         session_messages m JOIN sessions s ON s.session_id = m.session_id WHERE s.owner_email =
         #{ownerEmail} AND s.conversation_type = 'owner' AND s.is_active=true AND

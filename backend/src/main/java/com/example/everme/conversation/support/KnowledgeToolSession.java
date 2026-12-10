@@ -1,51 +1,140 @@
 package com.example.everme.conversation.support;
 
+import com.example.everme.common.JsonUtils;
+import com.example.everme.common.Log;
+import com.example.everme.exception.ApiException;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
-import com.example.everme.exception.ApiException;
-import com.example.everme.common.Log;
 import org.springframework.ai.tool.ToolCallback;
 
-// 한 질문의 도구 예산·원문 읽기 범위·페이지 커서를 서버에서 관리한다.
+// 한 질문의 검색 단계·예산·권한 있는 원문 읽기·검색 조건을 서버에서 관리한다.
 public final class KnowledgeToolSession {
-  private final Map<String, ToolCallback> tools = new HashMap<>();
+  private final Map<String, ToolCallback> tools = new LinkedHashMap<>();
   private final Map<String, String> cache = new HashMap<>();
   private final Map<String, Map<String, Object>> cursors = new HashMap<>();
   private final Set<String> readable = new HashSet<>();
-  private final Map<String, Object> originals = new HashMap<>();
+  private final Map<String, String> seenSources = new HashMap<>();
+  private final Map<String, Set<String>> pendingReads = new LinkedHashMap<>();
+  private final Supplier<SearchPlan> planFactory;
+  private SearchPlan plan;
+  private boolean sessionSearched;
+  private boolean ownerResultsFound;
+  private boolean archiveOpen;
   private int calls;
+  private int sessionCalls;
   private int searches;
+  private Long excludedSession;
   private final long startedAt = System.nanoTime();
 
+  public KnowledgeToolSession(Supplier<SearchPlan> planFactory) { this.planFactory = planFactory; }
+  public SearchPlan existingPlan() { return plan; }
+  public void excludeSession(Long sessionId) { excludedSession = sessionId; }
+  public boolean excludes(Object sessionId) {
+    return excludedSession != null && excludedSession.toString().equals(JsonUtils.text(sessionId));
+  }
+  public SearchPlan searchPlan() {
+    if (plan == null) plan = planFactory.get();
+    return plan;
+  }
   public void registerTool(ToolCallback tool) { tools.put(tool.getToolDefinition().name(), tool); }
-  public Map<String, ToolCallback> tools() { return Map.copyOf(tools); }
-  public boolean isBudgetExhausted() { return calls >= 6 || System.nanoTime() - startedAt > 120_000_000_000L; }
+  public boolean isBudgetExhausted() { return calls >= 8 || System.nanoTime() - startedAt > 120_000_000_000L; }
+
+  // 최초에는 장기기억 도구를 숨긴다. 전환 도구는 세션 검색과 필요한 원문 확인 후에만 노출한다.
+  public Map<String, ToolCallback> tools() {
+    Map<String, ToolCallback> available = new LinkedHashMap<>();
+    if (isBudgetExhausted()) return available;
+    for (Map.Entry<String, ToolCallback> entry : tools.entrySet()) {
+      String name = entry.getKey();
+      if ("searchLongTermMemory".equals(name) && !archiveOpen) continue;
+      if ("requestLongTermMemory".equals(name)) {
+        if (!sessionSearched || archiveOpen || !pendingReads.isEmpty()) continue;
+      } else if (!archiveOpen && sessionCalls >= 5) continue;
+      if (name.startsWith("search") && searches >= 3) continue;
+      if (plan != null && plan.needsClarification() && name.startsWith("search")) continue;
+      available.put(name, entry.getValue());
+    }
+    return available;
+  }
 
   public String invoke(String name, String arguments, Supplier<String> action) {
+    if ("searchLongTermMemory".equals(name) && !archiveOpen)
+      throw ApiException.badGateway("세션 검색을 거친 뒤에만 장기기억을 검색할 수 있습니다.");
     String key = name + ":" + arguments;
     if (cache.containsKey(key)) return cache.get(key);
-    if (isBudgetExhausted() || (name.startsWith("search") && searches >= 3))
-      return "{\"limited\":true,\"message\":\"검색 예산을 사용했습니다. 확인한 근거로 답하거나 정보 부족을 안내하세요.\"}";
-    calls++;
-    if (name.startsWith("search")) searches++;
+    boolean transition = "requestLongTermMemory".equals(name);
+    if (isBudgetExhausted() || (!transition && !archiveOpen && sessionCalls >= 5)
+        || (name.startsWith("search") && searches >= 3))
+      return "{\"limited\":true,\"message\":\"검색 예산을 사용했습니다. 확인한 근거와 한계로 답하세요.\"}";
+    if (!transition) {
+      calls++;
+      if (!archiveOpen) sessionCalls++;
+      if (name.startsWith("search")) searches++;
+    }
     long start = System.nanoTime();
-    String result = action.get(); cache.put(key, result);
+    String result = action.get();
+    cache.put(key, result);
     org.slf4j.LoggerFactory.getLogger(KnowledgeToolSession.class).info(
-        "knowledge_tool req={} tool={} calls={} searches={} elapsedMs={}", Log.requestNumber(), name, calls, searches, (System.nanoTime() - start) / 1_000_000);
+        "knowledge_tool req={} tool={} stage={} calls={} searches={} pendingReads={} elapsedMs={}",
+        Log.requestNumber(), name, archiveOpen ? "ARCHIVE" : "SESSION", calls, searches, pendingReads.size(),
+        (System.nanoTime() - start) / 1_000_000);
     return result;
   }
 
+  public void searchedOwner(List<Object> results) {
+    sessionSearched = true;
+    if (results.isEmpty() && !ownerResultsFound) archiveOpen = true;
+    if (!results.isEmpty()) ownerResultsFound = true;
+    for (Object value : results) {
+      if (!JsonUtils.bool(JsonUtils.path(value, "requiresRead"))) continue;
+      Set<String> ids = new HashSet<>();
+      for (Object id : JsonUtils.list(JsonUtils.path(value, "messageIds"))) ids.add(JsonUtils.text(id));
+      String id = JsonUtils.text(JsonUtils.path(value, "messageId"));
+      if (!id.isBlank()) ids.add(id);
+      if (!ids.isEmpty()) pendingReads.put(JsonUtils.text(JsonUtils.path(value, "id")), ids);
+    }
+  }
+
+  public Map<String, Object> requestArchive(String reason) {
+    if (!sessionSearched || !pendingReads.isEmpty())
+      return Map.of("allowed", false, "message", "세션 검색 결과의 후보 문서와 잘린 원문을 먼저 확인하세요.");
+    if (reason == null || reason.isBlank() || reason.length() > 1000)
+      return Map.of("allowed", false, "message", "세션 검색으로 부족한 이유를 적어 주세요.");
+    archiveOpen = true;
+    return Map.of("allowed", true, "message", "세션 근거 부족으로 장기기억 검색을 허용합니다.");
+  }
+
+  // 문맥 문서는 실제 읽은 원문 위치가 하나 이상 확인돼야 후보 확인을 마친 것으로 본다.
+  public void read(List<Object> items) {
+    Set<String> ids = new HashSet<>();
+    for (Object item : items) {
+      String id = JsonUtils.text(JsonUtils.path(item, "id"));
+      if (id.isBlank()) continue;
+      ids.add(id);
+      String sourceId = JsonUtils.text(JsonUtils.path(item, "messageId"));
+      if (!sourceId.isBlank()) seenSources.putIfAbsent(sourceId, id);
+    }
+    Set<String> completed = new HashSet<>();
+    for (Map.Entry<String, Set<String>> entry : pendingReads.entrySet()) {
+      for (String id : entry.getValue()) if (ids.contains(id)) { completed.add(entry.getKey()); break; }
+    }
+    for (String id : completed) pendingReads.remove(id);
+  }
+
+  public boolean seen(String sourceId) { return seenSources.containsKey(sourceId); }
+  public String canonicalId(String sourceId) { return seenSources.getOrDefault(sourceId, sourceId); }
   public void allow(String id, boolean viewer) { readable.add((viewer ? "viewer:" : "owner:") + id); }
-  public void preserve(String id, Object item) { originals.put(id, item); }
   public boolean canRead(String id, boolean viewer) { return readable.contains((viewer ? "viewer:" : "owner:") + id); }
 
   public String createCursor(String queryKey, int offset) {
     String token = UUID.randomUUID().toString();
-    cursors.put(token, Map.of("query", queryKey, "offset", offset)); return token;
+    cursors.put(token, Map.of("query", queryKey, "offset", offset));
+    return token;
   }
   public int resolveCursorOffset(String cursor, String queryKey) {
     if (cursor == null || cursor.isBlank()) return 0;
