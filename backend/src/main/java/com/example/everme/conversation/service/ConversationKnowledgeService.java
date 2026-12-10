@@ -205,21 +205,11 @@ public class ConversationKnowledgeService {
 
   private FilterExpressionBuilder.Op scope(String owner, String actor, String type) {
     FilterExpressionBuilder builder = new FilterExpressionBuilder();
+    // 소유자 기록에는 viewer_email이 없다. 본인 정보이용자 이력에만 참여자 조건을 적용한다.
+    if ("owner".equals(type))
+      return builder.and(builder.eq("owner_email", owner), builder.eq("conversation_type", type));
     return builder.and(builder.eq("owner_email", owner),
         builder.and(builder.eq("viewer_email", actor), builder.eq("conversation_type", type)));
-  }
-
-  // 저장과 임베딩이 완료된 오래된 소유자 원문을 장기기억으로 보관한다.
-  public void archiveOverflowOwnerMessages(String owner, String actor, String type) {
-    if (!"owner".equals(type))
-      return;
-    for (Map<String, Object> row : memoryDao.selectAllOverflowMessages(owner)) {
-      Long id = ((Number) row.get("id")).longValue();
-      if (!memoryDao.selectArchiveReady(id))
-        continue;
-      memoryDao.insertArchivedMemory(id);
-      messageDao.updateMessageStatus(id, "archived");
-    }
   }
 
   // 정보이용자 이력에서 검색 전에 누락된 임베딩을 보완한다.
@@ -641,7 +631,11 @@ public class ConversationKnowledgeService {
       KnowledgeToolSession session) {
     requireAccess(owner, actor, level);
     List<Object> result = new ArrayList<>();
-    for (Document document : searchArchivedMemories(owner, query, level)) {
+    List<Document> candidates = searchArchivedMemories(owner, query, level);
+    LoggerFactory.getLogger(getClass()).info("memory_search req={} level={} queryHash={} candidates={}",
+        com.example.everme.common.Log.requestNumber(), level, com.example.everme.common.Log.fingerprint(query),
+        candidates.stream().map(document -> Map.of("id", document.getId(), "similarity", String.valueOf(document.getScore()))).toList());
+    for (Document document : candidates) {
       Map<String, Object> stored = evidenceDao.selectOwnerMemory(Long.valueOf(document.getId()), owner);
       if (stored == null || !(stored.get("access_level") instanceof Number accessLevel) || accessLevel.intValue() > level)
         continue;
@@ -671,6 +665,8 @@ public class ConversationKnowledgeService {
       }
       session.read(window);
     }
+    LoggerFactory.getLogger(getClass()).info("memory_search_result req={} ids={}",
+        com.example.everme.common.Log.requestNumber(), result.stream().map(item -> JsonUtils.text(JsonUtils.path(item, "id"))).toList());
     return result;
   }
 

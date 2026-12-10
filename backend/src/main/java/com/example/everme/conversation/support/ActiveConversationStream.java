@@ -13,7 +13,15 @@ public final class ActiveConversationStream {
     private final Thread worker;
 
     public void cancel() {
+        cancel("unspecified");
+    }
+
+    public void cancel(String reason) {
+        org.slf4j.LoggerFactory.getLogger(ActiveConversationStream.class).info(
+                "owner_stream_cancel req={} worker={} reason={} alreadyCancelled={} workerAlive={} callerThread={}",
+                com.example.everme.common.Log.requestNumber(), worker.getName(), reason, cancelled.get(), worker.isAlive(),
+                Thread.currentThread().getName());
         cancelled.set(true);
-        worker.interrupt();
+        // JDBC 저장·롤백 중 소켓을 끊지 않는다. 생성 루프는 취소 플래그로 중단한다.
     }
 }

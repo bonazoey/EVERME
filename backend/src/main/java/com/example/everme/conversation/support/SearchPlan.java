@@ -89,6 +89,8 @@ public final class SearchPlan {
       checkCancelled(cancelled);
       if (failure instanceof CancellationException) throw failure;
       fallback = true;
+      log.warn("search_plan_fallback req={} resolving={} restored={} reason={}",
+          com.example.everme.common.Log.requestNumber(), resolving, restored, failure.getClass().getSimpleName());
       // 지시 대상 확인에 실패한 질문은 추측해서 검색하지 않는다.
       boolean unresolved = !restored && (resolving || question.matches("(?s).*(그 운동|그때|그것|그거|그분|거기|그 사람|that exercise|that time).*"));
       plan = new SearchPlan(restored ? resolved : question, List.of(), "RECENT", unresolved);
@@ -100,8 +102,9 @@ public final class SearchPlan {
       plan.retries += result.retries();
     }
     plan.elapsedMs = (System.nanoTime() - started) / 1_000_000;
-    log.info("search_plan restored={} clarification={} scope={} fallback={} elapsedMs={}",
-        restored, plan.clarification, plan.scope, fallback, plan.elapsedMs);
+    log.info("search_plan req={} questionHash={} queryHash={} restored={} clarification={} scope={} fallback={} elapsedMs={}",
+        com.example.everme.common.Log.requestNumber(), com.example.everme.common.Log.fingerprint(question),
+        com.example.everme.common.Log.fingerprint(plan.query), restored, plan.clarification, plan.scope, fallback, plan.elapsedMs);
     return plan;
   }
 

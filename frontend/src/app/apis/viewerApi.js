@@ -5,6 +5,18 @@ export function createViewerConversation(ownerEmail) {
   return api.post("/api/viewer", { ownerEmail });
 }
 
+export function renameViewerConversation(jwt, conversationId, title) {
+    return api.patch(`/api/viewer/${encodeURIComponent(conversationId)}`, { title }, {
+        headers: { Authorization: `Bearer ${jwt}` },
+    });
+}
+
+export function deleteViewerConversation(jwt, conversationId) {
+    return api.delete(`/api/viewer/${encodeURIComponent(conversationId)}`, {
+        headers: { Authorization: `Bearer ${jwt}` },
+    });
+}
+
 // 로그인 이용자의 대변인 대화 목록을 마지막 질문 순으로 조회한다. 권한이 철회된 클론과의 대화는 포함하지 않는다.
 // 새로고침 직후 공통 인증 헤더가 설정되기 전에도 불릴 수 있어 토큰을 직접 붙인다(소유자 대화 목록과 같은 방식).
 export function getViewerConversations(jwt, signal) {

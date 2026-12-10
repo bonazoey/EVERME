@@ -473,6 +473,7 @@ public class CloneConversationService {
     AnswerEvidence evidence = new AnswerEvidence();
     long start = System.nanoTime();
     Map<String, Object> conversationContext = contexts.prepareConversationContext(sessionId);
+    Log.conversationContext("viewer", sessionId, conversationContext);
     KnowledgeToolSession knowledgeTools = cloneTools.createKnowledgeToolSession(user, actor, sessionId, maxAccessLevel, true,
         () -> SearchPlan.prepare(ai, schemas, question, conversationContext, control::isCancelled));
     Map<String, Object> request = JsonUtils.object();
@@ -619,6 +620,7 @@ public class CloneConversationService {
     // 문장별 사실·추론과 불확실성을 검증하고 answer·evidenceIds·inferred를 계산한 뒤 기존 단계 검증을 적용한다.
     finalAnswer = AnswerClaims.normalize(finalAnswer, evidence);
     knowledgeResults.log(JsonUtils.list(finalAnswer.get("evidenceIds")).size());
+    log.info("answer_evidence req={} mode=viewer sessionId={} ids={}", Log.requestNumber(), sessionId, finalAnswer.get("evidenceIds"));
     String stage = JsonUtils.text(finalAnswer.get("stage"));
     List<Object> evidenceIds = JsonUtils.list(finalAnswer.get("evidenceIds"));
     // 근거 없이 안내(NOTE)만 한 답을 모델이 예전 단계명 CONTEXT로 표시하는 경우가 있다("너 나 알아?" → 이름 안내).
@@ -716,7 +718,6 @@ public class CloneConversationService {
               false,
               result);
           sessionDao.updateSessionAnalysis(sessionId, JsonUtils.write(json, next));
-          memory.archiveOverflowOwnerMessages(user, actor, "viewer");
         });
     contexts.synchronizeConversationContext(sessionId);
     // 대화가 3쌍이 되면 첫 3쌍으로 대화 제목을 만든다(소유자 대화의 OWNER_CHAT_TITLE과 같은 방식). 새로 정한 제목은 화면이 사이드바에 바로 반영한다.

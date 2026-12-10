@@ -275,9 +275,9 @@ public class OwnerConversationController {
 
     // HTTP 연결 종료를 서비스 작업 취소에 연결하고 SSE 응답을 구성한다.
     private ResponseEntity<SseEmitter> sse(SseEmitter emitter, ActiveConversationStream active) {
-        emitter.onTimeout(active::cancel);
-        emitter.onError(failure -> active.cancel());
-        emitter.onCompletion(active::cancel);
+        emitter.onTimeout(() -> active.cancel("sse_timeout"));
+        emitter.onError(failure -> active.cancel("sse_error:" + failure.getClass().getSimpleName()));
+        emitter.onCompletion(() -> active.cancel("sse_completion"));
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM)
                 .header("X-Accel-Buffering", "no")
                 .header("Cache-Control", "no-cache, no-transform")

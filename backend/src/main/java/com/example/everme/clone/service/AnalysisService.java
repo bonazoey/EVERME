@@ -147,7 +147,6 @@ public class AnalysisService {
                     || memberDao.updateProfileVersion(user, version) != 1) {
                 throw ApiException.conflict("대화 구간 분석 결과 저장 충돌입니다.");
             }
-            memory.archiveOverflowOwnerMessages(user, user, "owner");
             return true;
         }));
     }
