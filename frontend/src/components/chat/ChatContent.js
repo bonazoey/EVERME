@@ -2,10 +2,10 @@
 
 import { createUuid } from "@/common/uuid";
 
-import { Fragment, useContext, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Fragment, useContext, useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
 import { correctOwnerMessage, deleteOwnerMessage, getOwnerConversation, getOwnerMessageAudio, refreshOwnerTopics, regenerateOwnerMessage, stopOwnerMessage, stopOwnerMessageAudio, streamOwnerMessage } from "@/app/apis/conversationApi";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
 import {
   cloneErrorMessage,
@@ -28,6 +28,7 @@ import {
 import ChatInput from "./ChatInput";
 import { playVerifiedAudio } from "./verifiedAudioPlayback.mjs";
 import EvermeMascot from "@/components/EvermeMascot";
+import SelfAnalysisPanel from "./SelfAnalysisPanel";
 import Button from "@/components/Button";
 import Badge from "@/components/Badge";
 import Icon from "@/components/Icon";
@@ -308,13 +309,48 @@ function toViewerTurns(history) {
   }));
 }
 
-export default function ChatContent({
+// 사용자 대화에서 화면을 떠난 뒤에도 계속 받는 답변을 대화방 ID별로 공유한다(같은 탭 안에서만 유지).
+// 돌아온 화면은 작성 중인 답변을 보여 주고, 끝나면(versions 증가) 저장된 대화를 다시 불러온다.
+const ownerPendingAnswers = new Map();
+const ownerPendingVersions = new Map();
+const ownerPendingListeners = new Set();
+function subscribeOwnerPending(listener) {
+  ownerPendingListeners.add(listener);
+  return () => ownerPendingListeners.delete(listener);
+}
+function setOwnerPending(id, value) {
+  if (value) ownerPendingAnswers.set(id, value);
+  else {
+    ownerPendingAnswers.delete(id);
+    ownerPendingVersions.set(id, (ownerPendingVersions.get(id) ?? 0) + 1);
+  }
+  for (const listener of ownerPendingListeners) listener();
+}
+
+// 새 대화에서 첫 답변을 받으면 주소만 바꾸고(replaceState) 화면은 그대로 둔다.
+// 그 뒤 주소가 이 대화방이 아닌 곳(예: 로고·AI 대화 메뉴의 /owner/chat)으로 바뀌면 새 화면으로 다시 만든다.
+export default function ChatContent(props) {
+  const urlConversation = useSearchParams().get("conversation");
+  const [created, setCreated] = useState(null);
+  const [generation, setGeneration] = useState(0);
+  // 주소 갱신이 한 박자 늦게 반영될 수 있어, 바뀐 주소를 한 번 확인한 뒤부터 벗어남을 감시한다.
+  if (created && !created.seen && urlConversation === created.id) {
+    setCreated({ ...created, seen: true });
+  } else if (created?.seen && urlConversation !== created.id) {
+    setCreated(null);
+    setGeneration((value) => value + 1);
+  }
+  return <ChatView key={generation} {...props} onConversationCreated={(id) => setCreated({ id, seen: false })} />;
+}
+
+function ChatView({
   viewer = false,
   conversationId,
   initialEmpty = false,
   owner = "김영희",
   ownerEmail: requestedOwnerEmail,
   level: ownerLevel = "L2 개인",
+  onConversationCreated,
 }) {
   const base = viewer ? "/viewer/chat" : "/owner/chat";
   const router = useRouter();
@@ -327,9 +363,17 @@ export default function ChatContent({
   const [error, setError] = useState("");
   const requestRef = useRef(false);
   const streamRef = useRef(null);
+  // 다른 대화방으로 이동해 화면이 사라져도 진행 중인 답변은 서버에서 끝까지 생성·저장한다.
+  // 이 효과를 아래 효과보다 먼저 선언해, 화면 해제 시 mountedRef가 먼저 false가 되게 한다.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  // 로그인 계정이 바뀌면 이전 계정의 답변 생성은 중지한다. 화면 해제(대화방 이동)는 중지하지 않는다.
   useEffect(() => () => {
     const active = streamRef.current;
-    if (!active) return;
+    if (!active || !mountedRef.current) return;
     active.controller.abort();
     void stopOwnerMessage(currentToken(), active.requestId).catch(() => {});
   }, [authenticated, authRevision]);
@@ -347,6 +391,12 @@ export default function ChatContent({
     }
   }, []);
   const serverConversation = !viewer && /^\d+$/.test(conversationId ?? "");
+  // 이 대화방에서 다른 화면이 보낸 답변이 아직 작성 중이면 그 내용을 받는다. 끝나면 version이 올라 대화를 다시 불러온다.
+  const pendingId = serverConversation ? conversationId : null;
+  const pendingAnswer = useSyncExternalStore(subscribeOwnerPending,
+    () => (pendingId ? ownerPendingAnswers.get(pendingId) ?? null : null), () => null);
+  const pendingVersion = useSyncExternalStore(subscribeOwnerPending,
+    () => (pendingId ? ownerPendingVersions.get(pendingId) ?? 0 : 0), () => 0);
   const mode = viewer ? "viewer" : "user";
   const { conversations, completeConversation, deleteConversation } = useChatSessions();
   const conversation = (
@@ -542,7 +592,10 @@ export default function ChatContent({
   const closeCorrectionModal = useCallback(() => {
     if (!editing) closeModal();
   }, [editing, closeModal]);
-  const turns = viewer ? viewerTurns : sentTurns;
+  // 다른 화면이 보낸 답변이 작성 중이면 마지막 턴으로 붙여 보여 주고, 끝날 때까지 새 전송·정정을 막는다.
+  const resumedAnswer = !viewer && !sending ? pendingAnswer : null;
+  const ownerBusy = sending || Boolean(resumedAnswer);
+  const turns = viewer ? viewerTurns : resumedAnswer ? [...sentTurns, resumedAnswer] : sentTurns;
   // 대변인 질문은 스트림으로 보낸다. 음성 세션은 시작할 때 받은 함수를 계속 쓰므로,
   // 대화 ID·진행 중 요청·대화 상대는 렌더링 시점 값이 아니라 ref로 읽고 대화 턴은 요청 ID(key)로 갱신한다.
   const viewerSessionIdRef = useRef(backendConversation);
@@ -661,7 +714,7 @@ export default function ChatContent({
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [serverConversation, conversationId, authenticated, authRevision, completeConversation, mode, base]);
+  }, [serverConversation, conversationId, authenticated, authRevision, completeConversation, mode, base, pendingVersion]);
 
   useEffect(() => {
     if (viewer || serverConversation || !authenticated) return;
@@ -696,7 +749,7 @@ export default function ChatContent({
       return true;
     }
     if (editing) return false;
-    if (requestRef.current || loading) return false;
+    if (requestRef.current || loading || resumedAnswer) return false;
     if (!viewer) {
       if (!jwt) {
         setError("로그인 후 대화를 시작해 주세요.");
@@ -708,17 +761,29 @@ export default function ChatContent({
       streamRef.current = { controller, requestId };
       setSending(true);
       setError("");
+      // 이미 있는 대화방이면 작성 중인 답변을 공유해, 다른 방에 갔다가 돌아온 화면에서도 보이게 한다.
+      // 새 대화는 답변이 끝나야 대화방 ID가 생기므로 공유하지 않는다(끝나면 사이드바에 추가된다).
+      const pendingKey = sessionIdRef.current ?? (serverConversation ? conversationId : null);
+      let streamed = "";
+      if (pendingKey) setOwnerPending(pendingKey, { user: text, assistant: "", requestId });
       try {
         setMessage(text);
         if (sentTurns.length === 0) setOpeningQuestion(selectedQuestion);
         setSentTurns((previous) => [...previous, { user: text, assistant: "" }]);
-        const data = await streamOwnerMessage(jwt, sessionIdRef.current ?? (serverConversation ? conversationId : null), text,
+        const data = await streamOwnerMessage(jwt, pendingKey, text,
           selectedQuestion, requestId, controller.signal,
           (delta) => {
             if (controller.signal.aborted) return;
+            streamed += delta;
+            if (pendingKey) setOwnerPending(pendingKey, { user: text, assistant: streamed, requestId });
             setSentTurns((previous) => previous.map((turn, index) =>
               index === previous.length - 1 ? { ...turn, assistant: turn.assistant + delta } : turn));
           }, voice);
+        // 답변을 기다리는 사이 다른 대화방으로 이동했으면 사이드바 목록만 갱신하고, 지금 보이는 다른 대화방 화면·주소는 건드리지 않는다.
+        if (!mountedRef.current) {
+          if (data) completeConversation(mode, text, String(data.id), base, data.topic);
+          return false;
+        }
         if (!data) {
           setSentTurns((previous) => previous.slice(0, -1));
           setMessage("");
@@ -734,7 +799,9 @@ export default function ChatContent({
         completeConversation(mode, text, String(data.id), base, data.topic);
         if (!serverConversation && !voice) {
           const id = String(data.id);
-          router.replace(base + "?conversation=" + encodeURIComponent(id));
+          // router.replace는 page의 key를 바꿔 화면을 다시 만들고 대화를 다시 불러온다. 주소만 바꾼다.
+          onConversationCreated(id);
+          window.history.replaceState(null, "", base + "?conversation=" + encodeURIComponent(id));
         }
         const lastTurn = data.turns.at(-1);
         return voice ? { text: lastTurn?.assistant_text, conversationId: data.id, messageId: lastTurn?.id,
@@ -746,6 +813,8 @@ export default function ChatContent({
           ? "" : failure.message ?? "메시지를 보내지 못했습니다. 다시 시도해 주세요.");
         return false;
       } finally {
+        // 공유를 먼저 끝내 돌아온 화면이 저장된 대화를 다시 불러오게 한다. sending이 꺼지기 전에 지워야 보낸 화면에 중복 턴이 잠깐 붙지 않는다.
+        if (pendingKey) setOwnerPending(pendingKey, null);
         streamRef.current = null;
         requestRef.current = false;
         setSending(false);
@@ -760,6 +829,11 @@ export default function ChatContent({
 
   function stopResponse() {
     const activeStream = streamRef.current;
+    // 돌아온 화면에서 중지하면 서버에 중지만 요청한다. 보낸 쪽 스트림이 끝나면서 공유가 지워지고 대화를 다시 불러온다.
+    if (!activeStream && resumedAnswer) {
+      void stopOwnerMessage(jwt, resumedAnswer.requestId).catch(() => {});
+      return;
+    }
     if (!activeStream) return;
     streamRef.current = null;
     activeStream.controller.abort();
@@ -828,7 +902,7 @@ export default function ChatContent({
   async function removeTurn(index) {
     const turn = sentTurns[index];
     const id = sessionIdRef.current ?? conversationId;
-    if (!jwt || !id || !turn?.id || editing || sending) return;
+    if (!jwt || !id || !turn?.id || editing || ownerBusy) return;
     setEditing(true);
     setError("");
     try {
@@ -886,7 +960,7 @@ export default function ChatContent({
   async function regenerateTurn(index) {
     const turn = sentTurns[index];
     const id = sessionIdRef.current ?? conversationId;
-    if (viewer || !jwt || !id || !turn?.id || editing || sending) return;
+    if (viewer || !jwt || !id || !turn?.id || editing || ownerBusy) return;
     setAnswerFeedback((previous) => ({ ...previous, [index]: "답변을 다시 작성하고 있어요…" }));
     try {
       const data = await rewriteTurn(turn, turn.user, (requestId, signal, onDelta) =>
@@ -903,7 +977,7 @@ export default function ChatContent({
     const text = correction.trim();
     const turn = sentTurns[correctingTurn];
     const id = sessionIdRef.current ?? conversationId;
-    if (!text || !jwt || !id || !turn?.id || editing || sending) return;
+    if (!text || !jwt || !id || !turn?.id || editing || ownerBusy) return;
     // 정정한 발언 아래에 새 답변이 나오는 모습을 보이도록 모달을 먼저 닫는다.
     closeModal();
     setAnswerFeedback({});
@@ -928,7 +1002,7 @@ export default function ChatContent({
       setSelectedQuestion(question.text);
   }
   return (
-    <div className="flex h-full min-h-0">
+    <div className="relative flex h-full min-h-0">
       <div
         data-chat-scroll={empty ? "" : undefined}
         className={`flex h-full min-h-0 min-w-0 flex-1 flex-col ${empty ? "overflow-y-auto overscroll-contain" : ""}`}
@@ -959,32 +1033,37 @@ export default function ChatContent({
         >
           {empty ? (
             !viewer ? (
-                <article aria-label="AI 추천 질문" className="mx-auto flex w-full max-w-200 flex-col items-start gap-3 py-4 pl-16 leading-[1.8] [@media(max-width:_760px)]:pl-12">
-                    <div className="flex items-center gap-2">
-                        <span aria-hidden="true" className="size-6 shrink-0 rounded-full bg-green-light p-0.5">
-                            <EvermeMascot animated={false} />
-                        </span>
-                        <span className="text-xs font-medium text-muted">EVERME</span>
-                        {!questionSkipped && !topicsLoading && !topicsError && (
-                            <strong className="text-sm font-bold text-green">나의 {featuredQuestion.label}</strong>
-                        )}
+                <section aria-label="새 대화 안내" className="mx-auto w-full max-w-200 text-center">
+                    <span
+                        className="mx-auto mb-5 inline-flex size-24 items-center justify-center rounded-full bg-green-light p-3 [@media(max-width:_760px)]:mb-3 [@media(max-width:_760px)]:size-18"
+                        aria-hidden="true"
+                    >
+                        <EvermeMascot animated={false} thinking />
+                    </span>
+                    <h1 className="mb-2 text-[clamp(22px,3vw,34px)] font-bold leading-tight tracking-tight text-balance">
+                        오늘은 어떤 이야기를 나눠볼까요?
+                    </h1>
+                    <p className="m-0 text-muted">오늘의 일상부터 오래 간직한 기억까지, 편하게 이야기해 주세요.</p>
+                    <p className="m-0 mt-2 text-sm text-muted">나눈 이야기가 쌓일수록 AI 클론이 나를 더 잘 이해해요.</p>
+                    {/* 위 안내와 추천 질문을 구분선과 라벨로 나눈다. */}
+                    <div aria-hidden="true" className="mx-auto mt-8 mb-5 flex w-full max-w-120 items-center gap-3 text-xs font-medium text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
+                        {questionSkipped ? "자유롭게 이야기하기" : "오늘의 추천 질문"}
                     </div>
-                    <div aria-live="polite" aria-atomic="true" className="w-full">
+                    <div aria-live="polite" aria-atomic="true" className="flex w-full flex-col items-center leading-[1.8]">
                         {questionSkipped ? <>
-                            <p className="m-0">나누고 싶은 이야기를 편하게 들려주세요.</p>
+                            <p className="m-0 text-[17px] font-normal">나누고 싶은 이야기를 편하게 들려주세요.</p>
                             <Button variant="secondary" className="mt-4 [&.ui-button]:h-8 [&.ui-button]:w-40 [&.ui-button]:min-h-8 [&.ui-button]:rounded-full [&.ui-button]:px-3 [&.ui-button]:py-1 [&.ui-button]:text-xs [&.ui-button]:font-medium" onClick={() => {
                                 setQuestionSkipped(false);
                                 setSelectedQuestion(topicsLoading || topicsError ? null : featuredQuestion.text);
-                            }}><Icon name="chat" size={14} />질문으로 시작하기</Button>
+                            }}><Icon name="chat" size={14} />추천 질문 보기</Button>
                         </> : topicsLoading ? <p role="status" className="m-0 text-muted">이야기 시작 질문을 불러오고 있어요…</p>
                             : topicsError ? <div>
                                 <p className="m-0 text-muted">질문을 불러오지 못했어요. 직접 이야기를 시작해도 좋아요.</p>
                                 <Button variant="secondary" className="mt-2 [&.ui-button]:min-h-8 [&.ui-button]:rounded-full [&.ui-button]:px-3 [&.ui-button]:py-1 [&.ui-button]:text-xs [&.ui-button]:font-medium" onClick={() => setTopicsRetry((current) => current + 1)}>다시 시도</Button>
                             </div> : <>
-                                <div>
-                                    <p className="mb-0 mt-2 font-normal">{featuredQuestion.text}</p>
-                                </div>
-                                <div className="mt-4 flex items-center gap-2 [&_.ui-button]:min-h-8 [&_.ui-button]:rounded-full [&_.ui-button]:px-3 [&_.ui-button]:py-1 [&_.ui-button]:text-xs [&_.ui-button]:font-medium">
+                                <strong className="rounded-full bg-green-light px-3 py-0.5 text-xs font-bold text-green">나의 {featuredQuestion.label}</strong>
+                                <p className="m-0 mt-2 text-[17px] font-normal text-balance">“{featuredQuestion.text}”</p>
+                                <div className="mt-4 flex items-center justify-center gap-2 [&_.ui-button]:min-h-8 [&_.ui-button]:rounded-full [&_.ui-button]:px-3 [&_.ui-button]:py-1 [&_.ui-button]:text-xs [&_.ui-button]:font-medium">
                                     <Button variant="secondary" className="[&.ui-button]:h-8 [&.ui-button]:w-40" onClick={() => {
                                         setSelectedQuestion(null);
                                         setQuestionSkipped(true);
@@ -995,7 +1074,7 @@ export default function ChatContent({
                                 </div>
                             </>}
                     </div>
-                </article>
+                </section>
             ) : <div className="mx-auto w-full max-w-200 text-center">
               <span
                 className="mx-auto mb-5 inline-flex size-24 items-center justify-center rounded-full bg-green-light p-3 [@media(max-width:_760px)]:mb-3 [@media(max-width:_760px)]:size-18"
@@ -1004,21 +1083,13 @@ export default function ChatContent({
                 <EvermeMascot animated={false} thinking />
               </span>
               <h1 className="mb-2 text-[clamp(22px,3vw,34px)] font-bold leading-tight tracking-tight text-balance">
-                {viewer
-                  ? `${ownerName}님에 대해 무엇이 궁금하세요?`
-                  : "오늘은 어떤 이야기를 나눠볼까요?"}
+                {`${ownerName}님에 대해 무엇이 궁금하세요?`}
               </h1>
-              <p className="m-0 text-muted">
-                {viewer
-                  ? "AI 대변인이 공유된 이야기와 기억을 바탕으로 답해요."
-                  : "오늘의 일상부터 오래 간직한 기억까지, 편하게 이야기해 주세요."}
-              </p>
+              <p className="m-0 text-muted">AI 대변인이 공유된 이야기와 기억을 바탕으로 답해요.</p>
               {/* 소유자는 접근 기록(AccessHistory)에서 정보이용자의 질문 원문을 본다. 질문하기 전에 알린다. */}
-              {viewer && (
-                <p className="m-0 mt-2 text-sm text-muted">
-                  음성으로 한 질문을 포함해 질문 내용은 {ownerName}님이 접근 기록에서 볼 수 있어요.
-                </p>
-              )}
+              <p className="m-0 mt-2 text-sm text-muted">
+                음성으로 한 질문을 포함해 질문 내용은 {ownerName}님이 접근 기록에서 볼 수 있어요.
+              </p>
             </div>
           ) : viewerBlocked && revokedAt ? (
             // 권한이 바뀌어 가린 경우: 실패가 아니라 기록 주인의 공개 범위를 지키는 조치로 안내한다.
@@ -1094,7 +1165,7 @@ export default function ChatContent({
                             }}
                             aria-label="발언 정정"
                             title="발언 정정"
-                            disabled={editing || sending || voiceActive}
+                            disabled={editing || ownerBusy || voiceActive}
                           >
                             <Icon name="edit" size={17} />
                           </button>
@@ -1199,7 +1270,7 @@ export default function ChatContent({
                           </>
                         )
                       ) : (
-                        !turn.assistant && ((sending && index === turns.length - 1) || (turn.id && regeneratingTurn === turn.id)) ? (
+                        !turn.assistant && ((ownerBusy && index === turns.length - 1) || (turn.id && regeneratingTurn === turn.id)) ? (
                           <p role="status" className="text-muted">답변을 준비하고 있어요</p>
                         ) : (
                         <>
@@ -1257,7 +1328,7 @@ export default function ChatContent({
                         aria-label="답변 새로고침"
                         title="답변 새로고침"
                         aria-busy={regeneratingTurn === turn.id}
-                        disabled={editing || sending || voiceActive}
+                        disabled={editing || ownerBusy || voiceActive}
                         onClick={() => regenerateTurn(index)}
                       >
                         <Icon name="refresh" size={17} />
@@ -1306,7 +1377,7 @@ export default function ChatContent({
               voiceApi={viewer ? viewerVoiceApi : undefined}
               onVoiceStart={() => { stopAudio(); setVoiceActive(true); }}
               onVoiceEnd={() => { setVoiceActive(false); }}
-              generating={viewer ? viewerPending : sending} disabled={loading || editing} />
+              generating={viewer ? viewerPending : ownerBusy} disabled={loading || editing} />
           )}
           <small className="ui-muted text-muted">
             {viewer
@@ -1315,6 +1386,8 @@ export default function ChatContent({
           </small>
         </div>
       </div>
+      {/* 사용자 AI 대화가 시작된 뒤에만 AI가 나를 얼마나 이해했는지 오른쪽 위에 보여 준다. 첫 화면은 안내·추천 질문에 집중한다. */}
+      {!viewer && !empty && <SelfAnalysisPanel />}
       {modal === "correct" && (
         <Modal title="발언 정정" onClose={closeCorrectionModal}>
           <form onSubmit={saveCorrection}>
