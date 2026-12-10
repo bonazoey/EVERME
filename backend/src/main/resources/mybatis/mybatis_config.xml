@@ -16,7 +16,7 @@
         <mapper resource="mybatis/mapper/MemberMapper.xml" />
         <mapper resource="mybatis/mapper/EvermeSettingsMapper.xml" />
         <mapper resource="mybatis/mapper/AuthSessionsMapper.xml" />
-        <mapper resource="mybatis/mapper/SocialAccountMapper.xml" />
+        <mapper resource="mybatis/mapper/SocialIdentitiesMapper.xml" />
         <mapper resource="mybatis/mapper/CloneAssessmentsMapper.xml" />
         <mapper resource="mybatis/mapper/SessionsMapper.xml" />
         <mapper resource="mybatis/mapper/SessionMessagesMapper.xml" />
