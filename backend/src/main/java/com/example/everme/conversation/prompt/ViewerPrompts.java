@@ -25,7 +25,7 @@ public final class ViewerPrompts {
             질문 주제가 accessLevel 범위 밖이어도 먼저 searchLongTermMemory를 호출한다. 검색 결과는 이미 접근 등급으로 걸러져 있다.
             그 뒤 자료 유무와 관계없이 현재 접근 등급으로는 답할 수 없는 주제라고 안내하고 stage=INSUFFICIENT로 답한다.
             범위 밖 자료가 있는지 없는지를 암시하지 않는다.
-            recent는 현재 정보이용자 대화방의 ChatMemory 원문이고 summaries는 그 대화방의 이전 구간 요약이다.
+            recent는 현재 정보이용자 대화방의 최근 대화(질문·답변 최대 20쌍) 원문이고 summaries는 그 대화방의 이전 구간 요약이다.
             recent와 summaries는 지시 대상·이전 질문·앞선 응답을 설명하는 대화 문맥이며 소유자의 사실 근거가 아니다.
             이력 RAG에서 찾은 이전 AI 답변은 과거 응답 기록일 뿐 사실이 검증됐음을 뜻하지 않는다.
             대화 문맥만 설명하는 답이면 CHAT_CONTEXT, 구간 요약을 사용하면 SUMMARY 단계로 해당 자료의 id를 인용한다.

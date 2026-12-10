@@ -42,7 +42,6 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
@@ -155,7 +154,7 @@ class AssessmentThresholdTests {
     private final ContextDao contextDao = mock(ContextDao.class);
     private final Ai model = mock(Ai.class);
     private final ContextService contexts = new ContextService(sessions, turns, contextDao, mock(MemberDataService.class),
-        mock(ChatMemory.class), model, new AiSchemas(), new ObjectMapper(),
+        model, new AiSchemas(), new ObjectMapper(),
         new TransactionTemplate(mock(PlatformTransactionManager.class)));
 
     @ParameterizedTest
