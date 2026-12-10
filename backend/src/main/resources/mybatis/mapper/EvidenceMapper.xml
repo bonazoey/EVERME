@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.everme.conversation.dao.EvidenceDao">
+  <!-- update -->
+  <!-- 대변인 답변(viewer 행)의 response.reliability만 바꾼다. 판정 대기(PENDING)일 때만 바꿔 두 번 쓰지 않는다. -->
+  <update id="updateViewerAnswerReliability"><![CDATA[
+    UPDATE session_messages m
+    SET metadata = jsonb_set(m.metadata, '{response,reliability}', CAST(#{reliability} AS jsonb))
+    FROM sessions s
+    WHERE s.session_id=m.session_id AND m.id=#{id} AND s.session_id=#{sessionId}
+      AND s.owner_email=#{ownerEmail} AND s.viewer_email=#{viewerEmail} AND s.conversation_type='viewer'
+      AND m.metadata->'response'->'reliability'->>'status'='PENDING'
+  ]]></update>
+
   <!-- select -->
   <select id="selectOwnerRecord" resultType="map"><![CDATA[
     SELECT m.id, m.session_id, m.user_text,

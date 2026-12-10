@@ -5,9 +5,17 @@ import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
-// 대변인 답변의 출처 원문을 읽기 전용으로 조회한다. 소유자 기록 테이블(session_messages·vector_store)은 수정하지 않는다.
+// 대변인 답변의 출처 원문을 읽기 전용으로 조회한다. 소유자 기록(owner 대화·vector_store)은 수정하지 않는다.
+// 예외: 저장 뒤에 끝나는 신뢰성 판정 결과를 대변인 답변(viewer 행) metadata.response.reliability에만 써 넣는다.
 @Mapper
 public interface EvidenceDao {
+
+  // ------------------------------------------------------------------------------------------------------------------
+  // update
+  // ------------------------------------------------------------------------------------------------------------------
+
+  // 판정 대기(PENDING)인 대변인 답변 한 건의 신뢰성 판정 결과를 저장한다. 다른 대화·소유자 대화 행이거나 이미 판정된 답변이면 0이다.
+  int updateViewerAnswerReliability(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail, @Param("sessionId") Long sessionId, @Param("id") Long id, @Param("reliability") String reliability);
 
   // ------------------------------------------------------------------------------------------------------------------
   // select

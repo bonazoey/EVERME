@@ -593,7 +593,16 @@ export default function ChatContent({
       }
       const data = await streamViewerMessage(jwt, sessionId, text, requestId, active.controller.signal,
         (stage) => updateViewerTurn(requestId, { status: stage }),
-        (draft) => updateViewerTurn(requestId, { draft }));
+        (draft) => updateViewerTurn(requestId, { draft }),
+        // 답변 뒤에 끝나는 신뢰성 판정을 같은 턴의 답변에 채운다(근거 패널이 열려 있으면 바로 바뀐다).
+        ({ messageId, reliability }) =>
+          setViewerTurns((previous) =>
+            previous.map((turn) =>
+              turn.key === requestId && turn.response && String(turn.response.messageId) === String(messageId)
+                ? { ...turn, response: { ...turn.response, reliability } }
+                : turn,
+            ),
+          ));
       if (!data) {
         setViewerTurns((previous) => previous.filter((turn) => turn.key !== requestId));
         return null;
@@ -1358,7 +1367,7 @@ export default function ChatContent({
 }
 
 // 종합 신뢰성은 서버가 별도 LLM 판정(ViewerPrompts.ANSWER_RELIABILITY)으로 매긴 점수다.
-// 인용 출처가 답변 문장을 얼마나 뒷받침하는지를 보며, 검색 유사도와는 다르다. 판정이 없으면 null이다.
+// 인용 출처가 답변 문장을 얼마나 뒷받침하는지를 보며, 검색 유사도와는 다르다. 판정이 없거나 아직 판정 중(PENDING)이면 null이다.
 function reliabilityOf(response) {
   const score = response.reliability?.score;
   return typeof score === "number" ? Math.round(Math.min(Math.max(score, 0), 100)) : null;
@@ -1564,6 +1573,8 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
   );
   const hiddenCount = sources.filter((source) => source.hidden).length;
   const reliability = reliabilityOf(response);
+  // 답변은 먼저 보여 주고 판정은 뒤에 끝난다. 판정 중에는 점수·문장별 판정 자리를 비워 둔다.
+  const judging = response.reliability?.status === "PENDING";
   const claims = Array.isArray(response.claims) ? response.claims : [];
   const claimCounts = claims.reduce((counts, claim) => {
     counts[claim.type] = (counts[claim.type] ?? 0) + 1;
@@ -1685,8 +1696,10 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
             </>
           )}
           {/* 판정 설명(summary)을 우선 보여 준다. 판정 기능 전에 만든 답변에는 판정이 없다. */}
-          <p className="m-0 mt-3 text-[15px] leading-[1.7] text-ink">
-            {response.reliability?.summary || "이 답변에는 판정 결과가 없어요."}
+          <p className="m-0 mt-3 text-[15px] leading-[1.7] text-ink" aria-live="polite">
+            {judging
+              ? "답변이 인용한 기록과 맞는지 판정하고 있어요. 잠시 뒤 결과가 여기에 나와요."
+              : response.reliability?.summary || "이 답변에는 판정 결과가 없어요."}
           </p>
           {reliability != null && (
             <p className="m-0 mt-2 text-sm text-muted tabular-nums">AI 판정 점수 {reliability}%</p>

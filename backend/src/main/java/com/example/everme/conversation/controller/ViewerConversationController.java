@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import com.example.everme.exception.ApiException;
@@ -42,6 +44,7 @@ import com.example.everme.conversation.entity.Sessions;
 @RestController
 @RequestMapping(value = "/api/viewer", produces = "application/json")
 public class ViewerConversationController {
+    private static final Logger log = LoggerFactory.getLogger(ViewerConversationController.class);
     private final ApiMemberContext members;
     private final CloneConversationService conversations;
     private final ConversationAccessService access;
@@ -158,11 +161,26 @@ public class ViewerConversationController {
         SessionMessages message = new SessionMessages();
         message.setSessionId(conversationId);
         message.setUserText(request.getContent());
-        return ResponseEntity.ok(new ApiResponse(conversations.generateAndSaveAnswer(owner, viewer, message, accessLevel)));
+        Map<String, Object> result = conversations.generateAndSaveAnswer(owner, viewer, message, accessLevel);
+        // 신뢰성 판정(reliability.status=PENDING)은 응답을 붙잡지 않도록 뒤에서 마쳐 저장한다. 결과는 대화 이력·근거 조회로 본다.
+        Thread.ofVirtual().name("viewer-reliability").start(
+                () -> completeReliabilityQuietly(owner, viewer, conversationId, request.getContent(), result));
+        return ResponseEntity.ok(new ApiResponse(result));
+    }
+
+    // 저장된 답변의 신뢰성 판정을 마친다. 답변은 이미 저장·응답했으므로 실패해도 오류를 내지 않는다.
+    private Map<String, Object> completeReliabilityQuietly(String owner, String viewer, Long conversationId, String question, Map<String, Object> answer) {
+        try {
+            return conversations.completeReliability(owner, viewer, conversationId, question, answer);
+        } catch (RuntimeException failure) {
+            log.warn("viewer_reliability_failed conversationId={} status={}", conversationId, failure.getMessage());
+            return null;
+        }
     }
 
     // 대변인 질문을 스트림으로 보낸다. FR-013, FR-018
     // 이벤트: ready(requestId) → status(stage: searching·thinking·viewer_history·memory·profile·checking) → done(저장된 답변) 또는 error.
+    // done의 reliability.status가 PENDING이면 이어서 reliability(messageId·판정 결과) 이벤트를 보내고 닫는다.
     // 검증 전 문장은 보내지 않는다(사실·추론 검증과 근거 확인이 끝난 답변만 done으로 보낸다).
     // 권한·대화 확인은 스트림을 열기 전에 해서 일반 오류 응답(403·404)으로 돌려준다.
     @PostMapping(value = "/{conversationId}/messages/stream", produces = { MediaType.TEXT_EVENT_STREAM_VALUE, MediaType.APPLICATION_JSON_VALUE })
@@ -190,6 +208,11 @@ public class ViewerConversationController {
                 message.setUserText(request.getContent());
                 Map<String, Object> result = service.generateAndSaveAnswer(owner, viewer, message, accessLevel, control);
                 sendQuietly(emitter, "done", result);
+                // 답변은 저장됐다. 돌아온 화면이 "생성 중"으로 보지 않게 진행 목록에서 먼저 뺀 뒤,
+                // 신뢰성 판정을 마쳐 같은 연결로 reliability 이벤트를 보낸다(화면은 근거 패널의 판정만 나중에 채운다).
+                activeAnswers.remove(requestId, control);
+                Map<String, Object> judged = completeReliabilityQuietly(owner, viewer, conversationId, request.getContent(), result);
+                if (judged != null) sendQuietly(emitter, "reliability", judged);
                 completeQuietly(emitter);
             } catch (Exception failure) {
                 // 중지된 요청은 오류 없이 끝낸다(저장 전이면 아무것도 저장되지 않았다).

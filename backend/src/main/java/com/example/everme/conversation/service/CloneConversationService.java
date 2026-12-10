@@ -35,6 +35,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
@@ -361,14 +365,82 @@ public class CloneConversationService {
     return detail;
   }
 
+  // 판정 대기 표시. 답변을 먼저 저장·응답하고, 판정은 completeReliability가 저장 뒤에 채운다.
+  static final String RELIABILITY_PENDING = "PENDING";
+
+  // 저장할 답변에 넣을 신뢰성 초기값. 사실·추론 문장이 없으면(안내만 한 답) 판정하지 않으므로 바로 최종값을, 있으면 판정 대기(PENDING)를 돌려준다.
+  private static Map<String, Object> initialReliability(Map<String, Object> answer) {
+    Map<String, Object> result = JsonUtils.object();
+    boolean judgeable = false;
+    for (Object value : JsonUtils.list(answer.get("claims"))) {
+      judgeable |= !"NOTE".equals(JsonUtils.text(JsonUtils.path(value, "type")));
+    }
+    if (judgeable) {
+      result.put("status", RELIABILITY_PENDING);
+      return result;
+    }
+    result.put("score", null);
+    result.put("level", null);
+    result.put("summary", "기록에서 확인한 주장이 없는 답변이라 신뢰성을 판정하지 않았어요.");
+    result.put("claims", JsonUtils.array());
+    return result;
+  }
+
+  // 답변 검증 직후 시작한 판정(답변 ID별). 판정은 임베딩·저장과 동시에 돌고, completeReliability가 결과를 받아 저장한다.
+  // completeReliability를 부르지 않는 경로(중지·저장 실패·내부 점검)에서 남은 항목은 판정이 끝나고 2분 뒤 지운다.
+  private final Map<String, CompletableFuture<Map<String, Object>>> judgements = new ConcurrentHashMap<>();
+  private static final Executor JUDGE_THREADS = task -> Thread.ofVirtual().name("viewer-reliability").start(task);
+  private static final Executor JUDGE_CLEANUP = CompletableFuture.delayedExecutor(2, TimeUnit.MINUTES);
+
+  // 검증을 마친 답변의 신뢰성 판정을 바로 시작한다. 판정 입력은 복사본이라 이후 result가 바뀌어도 섞이지 않는다.
+  private void startReliability(String messageId, String question, Map<String, Object> answer, Map<String, Object> provenance) {
+    Map<String, Object> answerCopy = JsonUtils.copy(answer);
+    Map<String, Object> provenanceCopy = JsonUtils.copy(provenance);
+    CompletableFuture<Map<String, Object>> judging = CompletableFuture.supplyAsync(() -> {
+      try (Log.Timing timing = Log.timing("viewer.reliability")) {
+        log.info("viewer_reliability_start req={} messageId={}", Log.requestNumber(), messageId);
+        Map<String, Object> reliability = judgeReliability(question, answerCopy, provenanceCopy);
+        timing.success();
+        return reliability;
+      }
+    }, JUDGE_THREADS);
+    judgements.put(messageId, judging);
+    judging.whenComplete((ignored, failure) -> JUDGE_CLEANUP.execute(() -> judgements.remove(messageId, judging)));
+  }
+
+  // 저장된 답변의 신뢰성 판정(PENDING)을 마치고 그 결과를 답변 metadata에 저장한다. 판정할 것이 없으면 null.
+  // 판정은 검증 직후 시작돼 있으므로 여기서는 남은 시간만 기다린다(시작한 판정이 없으면 여기서 판정한다).
+  // 답변 응답(done) 뒤에 부르므로 답 확정 시간에는 들어가지 않는다. 판정이 실패해도 실패 결과(score null)를 저장해 대기 상태로 남기지 않는다.
+  // answer는 읽기만 한다(일반 요청에서는 응답으로 직렬화되는 중에 다른 스레드가 이 메서드를 부른다).
+  // 반환: messageId·reliability (스트림의 reliability 이벤트 내용).
+  public Map<String, Object> completeReliability(String owner, String viewer, Long sessionId, String question, Map<String, Object> answer) {
+    if (!RELIABILITY_PENDING.equals(JsonUtils.text(JsonUtils.path(answer, "reliability", "status")))) return null;
+    String messageId = JsonUtils.text(answer.get("messageId"));
+    CompletableFuture<Map<String, Object>> judging = judgements.remove(messageId);
+    if (judging == null) {
+      startReliability(messageId, question, answer, JsonUtils.map(answer.get("provenance")));
+      judging = judgements.remove(messageId);
+    }
+    Map<String, Object> reliability = judging.join();
+    try {
+      int updated = evidenceDao.updateViewerAnswerReliability(owner, viewer, sessionId, Long.valueOf(messageId), JsonUtils.write(json, reliability));
+      if (updated != 1) log.warn("viewer_reliability_not_saved messageId={} updated={}", messageId, updated);
+    } catch (RuntimeException failure) {
+      log.warn("viewer_reliability_save_failed messageId={} status={}", messageId, failure.getMessage());
+    }
+    log.info("viewer_reliability_saved messageId={}", messageId);
+    Map<String, Object> event = JsonUtils.object();
+    event.put("messageId", messageId);
+    event.put("reliability", reliability);
+    return event;
+  }
+
   // 종합 신뢰성을 판정한다. 질문·답변 문장·인용 출처(검색 유사도 제외)를 ViewerPrompts.ANSWER_RELIABILITY 기준으로 별도 호출에 넘긴다.
-  // 반환: score(0~100)·level(서버가 score로 정함: 75 이상 HIGH, 50 이상 MEDIUM, 그 밖 LOW)·summary·claims(문장별 verdict·note).
-  // 사실·추론 문장이 없으면(안내만 한 답) 판정하지 않고, 판정 호출이 실패해도 답변은 그대로 저장한다(score가 null).
-  // tokens[0]·[1]에 판정 호출의 입력·출력 토큰을 더한다.
-  private Map<String, Object> evaluateAnswerReliability(String question, Map<String, Object> answer, Map<String, Object> provenance, long[] tokens) {
+  // 반환: score(0~100)·level(서버가 score로 정함: 75 이상 HIGH, 50 이상 MEDIUM, 그 밖 LOW)·summary·claims(문장별 verdict·note)·inputTokens·outputTokens.
+  // 판정 호출이 실패하면 score가 null인 결과를 돌려준다.
+  private Map<String, Object> judgeReliability(String question, Map<String, Object> answer, Map<String, Object> provenance) {
     Map<String, Object> result = JsonUtils.object();
     List<Object> claims = JsonUtils.array();
-    boolean judgeable = false;
     int index = 0;
     for (Object value : JsonUtils.list(answer.get("claims"))) {
       index++;
@@ -377,15 +449,7 @@ public class CloneConversationService {
       claim.put("type", JsonUtils.text(JsonUtils.path(value, "type")));
       claim.put("text", JsonUtils.text(JsonUtils.path(value, "text")));
       claim.put("evidenceIds", JsonUtils.list(JsonUtils.path(value, "evidenceIds")));
-      judgeable |= !"NOTE".equals(claim.get("type"));
       claims.add(claim);
-    }
-    if (!judgeable) {
-      result.put("score", null);
-      result.put("level", null);
-      result.put("summary", "기록에서 확인한 주장이 없는 답변이라 신뢰성을 판정하지 않았어요.");
-      result.put("claims", JsonUtils.array());
-      return result;
     }
     List<Object> sources = JsonUtils.array();
     for (Object value : JsonUtils.list(provenance.get("sources"))) {
@@ -404,8 +468,6 @@ public class CloneConversationService {
     input.put("candidates", JsonUtils.list(answer.get("candidates")));
     try {
       Ai.Result judged = ai.structured("answer", ViewerPrompts.ANSWER_RELIABILITY, input, schemas.reliability());
-      tokens[0] += judged.inputTokens();
-      tokens[1] += judged.outputTokens();
       Map<String, Object> data = judged.data();
       int score = Math.max(0, Math.min(100, (int) JsonUtils.longValue(data.get("score"))));
       result.put("score", score);
@@ -422,6 +484,8 @@ public class CloneConversationService {
         verdicts.add(verdict);
       }
       result.put("claims", verdicts);
+      result.put("inputTokens", judged.inputTokens());
+      result.put("outputTokens", judged.outputTokens());
     } catch (RuntimeException failure) {
       log.warn("viewer_reliability_failed status={}", failure.getMessage());
       result.put("score", null);
@@ -761,10 +825,15 @@ public class CloneConversationService {
     result.put("accessLevel", maxAccessLevel);
     result.put("provenance", evidence.buildProvenance(finalAnswer));
     // 종합 신뢰성: 인용 출처가 답변 문장을 얼마나 뒷받침하는지 별도 호출로 판정한다(답변 호출이 스스로 채점하지 않게).
-    long[] judgeTokens = new long[2];
-    result.put("reliability", evaluateAnswerReliability(question, finalAnswer, JsonUtils.map(result.get("provenance")), judgeTokens));
-    inTokens += judgeTokens[0];
-    outTokens += judgeTokens[1];
+    // 판정(평균 3초)이 답 확정을 붙잡지 않도록 대기(PENDING)로 저장하고, 응답 뒤 completeReliability가 채운다.
+    // 판정은 여기서 바로 시작해 아래 임베딩·저장과 동시에 돈다.
+    // 그래서 metrics의 토큰에는 판정 호출이 들어가지 않는다(판정 토큰은 reliability.inputTokens·outputTokens).
+    result.put("reliability", initialReliability(finalAnswer));
+    // 화면이 출처 원문(FR-069)을 다시 조회할 수 있도록 저장 전에 답변 ID를 정해 응답에 싣는다. 판정도 이 ID로 찾는다.
+    Long messageId = records.getNextSequenceValue("session_messages", "id");
+    result.put("messageId", messageId.toString());
+    if (RELIABILITY_PENDING.equals(JsonUtils.text(JsonUtils.path(result, "reliability", "status"))))
+      startReliability(messageId.toString(), question, finalAnswer, JsonUtils.map(result.get("provenance")));
     requireNotCancelled(control);
     result.put("trace", trace);
     Map<String, Object> metrics = JsonUtils.object();
@@ -783,9 +852,6 @@ public class CloneConversationService {
           "viewer_embedding_deferred sessionId={} status={}", sessionId, failure.getMessage());
     }
     float[] vector = prepared;
-    // 화면이 출처 원문(FR-069)을 다시 조회할 수 있도록 저장 전에 답변 ID를 정해 응답에 싣는다.
-    Long messageId = records.getNextSequenceValue("session_messages", "id");
-    result.put("messageId", messageId.toString());
     // 여기서부터는 중지 요청을 받지 않는다. 이미 중지됐으면 질문·답변을 저장하지 않고 끝낸다.
     if (!control.beginSave()) throw new CancellationException("답변 생성을 중지했습니다.");
     memory.requireAccess(user, actor, maxAccessLevel);
@@ -814,6 +880,8 @@ public class CloneConversationService {
           memory.archiveOverflowOwnerMessages(user, actor, "viewer");
         });
     contexts.synchronizeConversationContext(sessionId);
+    // 측정 스크립트(agg.mjs)가 답변 요청 번호와 나중에 도는 판정(viewer.reliability)을 답변 ID로 잇는다.
+    log.info("viewer_answer_saved req={} messageId={}", Log.requestNumber(), messageId);
     // 대화가 3쌍이 되면 첫 3쌍으로 대화 제목을 만든다(소유자 대화의 OWNER_CHAT_TITLE과 같은 방식). 새로 정한 제목은 화면이 사이드바에 바로 반영한다.
     if (version + 1 >= TITLE_TURNS) {
       String title = generateAndSaveTitleIfMissing(user, actor, sessionId);
