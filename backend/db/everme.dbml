@@ -280,7 +280,6 @@ Table public.social_identities {
     provider varchar(40) [not null, note: '예: google / kakao / naver']
     provider_user_id varchar(255) [not null, note: '제공자가 발급한 안정적인 사용자 식별자. 제공자 이메일로 대체하지 않음']
     created_at timestamptz [not null, default: `now()`, note: '소셜 계정을 연결한 시각']
-    last_login_at timestamptz [note: '해당 소셜 계정으로 마지막 로그인한 시각. 이력이 없으면 NULL']
 
     indexes {
         (member_email, provider) [pk]

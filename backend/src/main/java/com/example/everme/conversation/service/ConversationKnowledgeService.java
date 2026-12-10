@@ -45,6 +45,7 @@ import com.example.everme.conversation.dao.MessageDao;
 import com.example.everme.conversation.dao.SessionDao;
 import com.example.everme.exception.ApiException;
 import com.example.everme.conversation.support.MessageWriter;
+import com.example.everme.conversation.support.KnowledgeToolSession;
 
 // 장기기억 보관과 소유자·정보이용자 범위별 벡터 검색을 담당한다.
 @Service
@@ -100,10 +101,16 @@ public class ConversationKnowledgeService {
 
   // 정보이용자 접근 등급 이하로 분류된 소유자 최신 100쌍 원문만 벡터 검색한다.
   public List<Document> searchOwnerMessages(String owner, Long session, String question, int maxAccessLevel) {
+    return searchOwnerMessages(owner, session, question, maxAccessLevel, true);
+  }
+
+  // 고정 검색 범위가 ALL이면 최신 100쌍 ID 제한 없이 활성 소유자 원문을 검색한다.
+  public List<Document> searchOwnerMessages(String owner, Long session, String question, int maxAccessLevel, boolean recent) {
     // 보관 원문은 이력에 남기되 최근 100쌍만 벡터 검색 대상으로 제한한다.
     List<Object> candidates = new ArrayList<>();
-    for (Map<String, Object> row : messageDao.selectAllRecentOwnerMessages(owner))
+    if (recent) for (Map<String, Object> row : messageDao.selectAllRecentOwnerMessages(owner))
       candidates.add(String.valueOf(row.get("id")));
+    if (!recent) for (Long id : messageDao.selectAllOwnerSearchMessageIds(owner)) candidates.add(id.toString());
     if (candidates.isEmpty())
       return List.of();
     FilterExpressionBuilder builder = new FilterExpressionBuilder();
@@ -159,10 +166,15 @@ public class ConversationKnowledgeService {
 
   // 삭제되지 않은 본인 대화의 사용자 발언만 답변의 참고 자료로 제공한다.
   public List<String> searchRelatedOwnerMessages(String owner, Long currentSession, String question) {
-    List<Document> found = new java.util.ArrayList<>(searchOwnerMessages(owner, null, question));
+    return searchRelatedOwnerMessages(owner, currentSession, question, false);
+  }
+
+  // 소유자 답변의 기존 검색 경로도 서버가 정한 범위만 사용한다.
+  public List<String> searchRelatedOwnerMessages(String owner, Long currentSession, String question, boolean recent) {
+    List<Document> found = new java.util.ArrayList<>(searchOwnerMessages(owner, null, question, 4, recent));
     List<Object> archivedIds = new ArrayList<>();
     archivedIds.addAll(memoryDao.selectAllActiveArchivedMessageIds(owner));
-    if (!archivedIds.isEmpty()) {
+    if (!recent && !archivedIds.isEmpty()) {
       FilterExpressionBuilder builder = new FilterExpressionBuilder();
       found.addAll(memory.similaritySearch(SearchRequest.builder().query(question).topK(8)
           .similarityThreshold(0.35)
@@ -585,7 +597,7 @@ public class ConversationKnowledgeService {
   public List<Map<String, Object>> searchRecords(String owner, String actor, Long viewerSession, int level,
       String query, List<String> keywords, boolean recent, int offset) {
     requireAccess(owner, actor, level);
-    TextValidation.text(query, 1000, "검색어");
+    TextValidation.text(query, 8000, "검색어");
     if (offset < 0 || offset > 100)
       throw ApiException.badGateway("검색 범위를 확인해 주세요.");
     List<String> escaped = normalizeKeywordPatterns(keywords);
@@ -620,7 +632,67 @@ public class ConversationKnowledgeService {
       item.put("scope", viewer ? "VIEWER_CONVERSATION" : "OWNER_FACT");
       result.add(item);
     }
+    linkReadContext(result, (viewer ? "viewer:" : "") + id);
     return result;
+  }
+
+  // 소유자의 최신 원문·삭제 상태·현재 등급을 다시 확인한 장기기억과 해석용 직전 문답만 반환한다.
+  public List<Object> searchVerifiedArchivedMemories(String owner, String actor, String query, int level,
+      KnowledgeToolSession session) {
+    requireAccess(owner, actor, level);
+    List<Object> result = new ArrayList<>();
+    for (Document document : searchArchivedMemories(owner, query, level)) {
+      Map<String, Object> stored = evidenceDao.selectOwnerMemory(Long.valueOf(document.getId()), owner);
+      if (stored == null || !(stored.get("access_level") instanceof Number accessLevel) || accessLevel.intValue() > level)
+        continue;
+      if (session.excludes(stored.get("session_id"))) continue;
+      Long sourceId = ((Number) stored.get("session_record_id")).longValue();
+      if (session.seen(sourceId.toString())) continue;
+      List<Object> window = getConversationWindow(owner, actor, false, level, sourceId, 1, 0);
+      Map<String, Object> anchor = null;
+      for (Object value : window) {
+        Map<String, Object> item = JsonUtils.map(value);
+        if (sourceId.toString().equals(JsonUtils.text(item.get("messageId")))) anchor = item;
+      }
+      if (anchor == null) continue;
+      String memoryId = "memory:" + document.getId();
+      anchor.put("id", memoryId);
+      anchor.put("route", "MEMORY");
+      List<String> related = new ArrayList<>();
+      for (Object id : JsonUtils.list(anchor.get("contextIds"))) related.add(session.canonicalId(JsonUtils.text(id)));
+      anchor.put("contextIds", related);
+      if (document.getScore() != null) anchor.put("similarity", document.getScore());
+      for (Object value : window) {
+        Map<String, Object> item = JsonUtils.map(value);
+        String source = JsonUtils.text(item.get("messageId"));
+        if (source.isBlank()) continue;
+        if (sourceId.toString().equals(JsonUtils.text(item.get("contextOf")))) item.put("contextOf", memoryId);
+        if (!session.seen(source)) result.add(item);
+      }
+      session.read(window);
+    }
+    return result;
+  }
+
+  // 접근할 수 없는 문답을 건너뛰어 연결하지 않고, 실제 읽은 연속 문답의 관계를 근거에 보존한다.
+  private static void linkReadContext(List<Object> items, String anchorId) {
+    int anchor = -1;
+    for (int i = 0; i < items.size(); i++)
+      if (anchorId.equals(JsonUtils.text(JsonUtils.path(items.get(i), "id")))) anchor = i;
+    if (anchor < 0) return;
+    List<String> ids = new ArrayList<>();
+    for (int direction : new int[] {-1, 1}) {
+      for (int i = anchor + direction; i >= 0 && i < items.size(); i += direction) {
+        Map<String, Object> item = JsonUtils.map(items.get(i));
+        if (JsonUtils.bool(item.get("restricted"))) break;
+        String id = JsonUtils.text(item.get("id"));
+        if (id.isBlank()) continue;
+        item.put("contextOf", anchorId);
+        item.put("position", direction < 0 ? "before" : "after");
+        ids.add(id);
+      }
+    }
+    JsonUtils.map(items.get(anchor)).put("contextIds", ids);
   }
 
   @PreDestroy
@@ -671,14 +743,20 @@ public class ConversationKnowledgeService {
 
   public List<Map<String, Object>> searchOwnerMessagesByKeywords(String ownerEmail, String query, List<String> keywords,
       int maxAccessLevel, int limit) {
+    return searchOwnerMessagesByKeywords(ownerEmail, query, keywords, maxAccessLevel, limit, true);
+  }
+
+  // 전체 검색은 활성 소유자 원문 전체, 최근 검색은 최신 100쌍으로 키워드 조회 범위를 제한한다.
+  public List<Map<String, Object>> searchOwnerMessagesByKeywords(String ownerEmail, String query, List<String> keywords,
+      int maxAccessLevel, int limit, boolean recent) {
     List<String> patterns = normalizeKeywordPatterns(keywords);
     if (patterns.isEmpty())
       return new ArrayList<Map<String, Object>>();
     List<Long> ids = new ArrayList<Long>();
-    for (Map<String, Object> row : messageDao.selectAllRecentOwnerMessages(ownerEmail)) {
+    if (recent) for (Map<String, Object> row : messageDao.selectAllRecentOwnerMessages(ownerEmail)) {
       ids.add(((Number) row.get("id")).longValue());
     }
-    if (ids.isEmpty())
+    if (recent && ids.isEmpty())
       return new ArrayList<Map<String, Object>>();
     // 근거 패널의 관련도를 다른 출처와 같은 기준으로 보여 주려고 검색어 임베딩과의 유사도를 함께 계산한다.
     // 임베딩 호출이 실패해도 키워드 결과는 돌려주고 유사도만 비운다.
@@ -688,7 +766,7 @@ public class ConversationKnowledgeService {
     } catch (ApiException failure) {
       queryVector = null;
     }
-    return evidenceDao.selectAllKeywordOwnerRecords(ownerEmail, ids, patterns, maxAccessLevel, queryVector, limit);
+    return evidenceDao.selectAllKeywordOwnerRecords(ownerEmail, recent ? ids : null, patterns, maxAccessLevel, queryVector, limit);
   }
 
   // 공백을 정리하고 길이가 맞는 키워드만 중복 없이 최대 5개 남긴 뒤 LIKE 특수문자(\ % _)를 이스케이프한다.

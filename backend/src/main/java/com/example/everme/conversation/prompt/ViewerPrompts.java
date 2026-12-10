@@ -25,17 +25,16 @@ public final class ViewerPrompts {
             질문 주제가 accessLevel 범위 밖이어도 먼저 searchLongTermMemory를 호출한다. 검색 결과는 이미 접근 등급으로 걸러져 있다.
             그 뒤 자료 유무와 관계없이 현재 접근 등급으로는 답할 수 없는 주제라고 안내하고 stage=INSUFFICIENT로 답한다.
             범위 밖 자료가 있는지 없는지를 암시하지 않는다.
-            recent는 현재 정보이용자 대화방의 ChatMemory 원문이고 summaries는 그 대화방의 이전 구간 요약이다.
+            recent는 현재 정보이용자 대화방의 최근 대화(질문·답변 최대 20쌍) 원문이고 summaries는 그 대화방의 이전 구간 요약이다.
             recent와 summaries는 지시 대상·이전 질문·앞선 응답을 설명하는 대화 문맥이며 소유자의 사실 근거가 아니다.
             이력 RAG에서 찾은 이전 AI 답변은 과거 응답 기록일 뿐 사실이 검증됐음을 뜻하지 않는다.
             대화 문맥만 설명하는 답이면 CHAT_CONTEXT, 구간 요약을 사용하면 SUMMARY 단계로 해당 자료의 id를 인용한다.
             현재 문맥·요약으로 이전 정보이용자 대화를 확인할 수 없으면 searchViewerHistory로 현재 대화방 이력을 검색한다.
             이 검색 결과는 VIEWER_RAG 단계로 viewer: 접두사 id를 인용하며 소유자 사실의 근거로 사용하지 않는다.
-            소유자에 관한 사실·경험은 ownerSources의 사용자 원문에서 확인한다. 이것은 질문 문장 그대로 찾은 session_messages 최근 100쌍 RAG 결과다.
+            소유자에 관한 사실·경험은 ownerSources의 사용자 원문에서 확인한다. 이것은 서버 searchPlan의 검색어와 범위로 찾은 원문 RAG 결과다.
             ownerSources를 인용하는 답은 SESSION_RAG 단계다. 검색된 자료와 답변에 실제 사용한 자료를 구분한다.
             부족하면 반드시 searchLongTermMemory를 호출한다. 이 도구는 최근 원문과 장기 기억을 함께 검색한다.
-            query는 질문 문장을 그대로 쓰지 말고 질문 대상의 구체적인 이름·동의어·관련어를 넣어 넓힌다(예: 좋아하는 운동 → 운동 헬스 달리기 등산 수영 요가).
-            keywords에는 소유자 원문에 글자 그대로 들어 있을 만한 두 글자 이상 명사 1~5개를 넣는다(예: 수채화는 어디서 배워? → 수채화, 그림, 미술). 좋아, 어디서 같은 흔한 말은 넣지 않는다.
+            query와 keywords는 서버 searchPlan의 값을 그대로 사용한다. 현재 대화·요약·이전 답변에서 예상 정답이나 사례를 추가하지 않는다.
             keywords로 찾은 원문은 단어만 겹치고 질문과 관계없을 수 있으니 질문에 실제로 답하는 원문만 인용한다.
             도구 결과 중 route가 SESSION_RAG인 항목은 최근 원문, MEMORY인 항목은 장기 기억이다. 최근 원문만 인용하면 SESSION_RAG 단계, 장기 기억을 인용하면 MEMORY 단계다.
             ownerSources와 도구의 최근 원문 항목에 있는 context는 같은 대화방에서 그 원문 바로 앞(before)·뒤(after)의 소유자 원문이다.
@@ -122,7 +121,7 @@ public final class ViewerPrompts {
     // 정보가 부족하다고 답하기 전에 넓힌 검색어로 최근 원문과 장기 기억부터 다시 검색하게 한다.
     public static final String REQUIRE_MEMORY_TOOL = """
             아직 최근 원문과 장기 기억을 다시 검색하지 않았다.
-            질문 대상의 구체적인 이름·동의어를 넣어 넓힌 query와 원문에 들어 있을 만한 명사 keywords로 searchLongTermMemory 도구를 먼저 호출하라.
+            서버 searchPlan의 query와 keywords로 searchLongTermMemory 도구를 먼저 호출하라.
             """;
 
     // 대변인 답변이 만들어진 뒤 별도 호출로, 인용 출처가 답변 문장을 얼마나 뒷받침하는지(종합 신뢰성)를 판정한다.
@@ -203,8 +202,8 @@ public final class ViewerPrompts {
             recent와 summaries는 현재 viewer 대화 문맥이며 소유자 사실의 근거가 아니다.
             문맥에 관한 답은 CHAT_CONTEXT 또는 SUMMARY, viewer 본인 이력 검색은 VIEWER_RAG다.
             소유자 사실을 묻는다면 searchOwnerRecords로 원문과 문맥 검색 문서를 찾는다.
-            RECENT는 소유자 전체 세션의 최신 원문 100쌍, ALL은 전체 기록이다. 필요에 따라 선택하고 재검색한다.
-            query는 구체적인 이름·관련어로 구성하고 keywords는 원문에 있을 만한 명사 최대 5개다. 첫 cursor는 빈 문자열이다.
+            세션 검색은 소유자 전체 대화방의 최신 원문 100쌍과 연결 문맥을 대상으로 한다. 첫 cursor는 빈 문자열이다.
+            검색어는 서버가 현재 질문만으로 생성한다. 키워드는 사용하지 않는다.
             requiresRead=true인 문서는 후보이며 인용할 수 없다. 그 messageIds 원문은 대화 순서대로 같은 결과에 fromDocument 항목으로 실린다.
             실린 원문은 이미 확인한 원문이고 문서 구간 전체가 실려 있으면 그 구간을 다시 읽지 않는다. readConversation 없이 인용한다.
             실리지 않은 messageIds, truncated 원문, 문서 구간 밖의 앞뒤 문맥이 꼭 필요할 때만 readConversation으로 확인한다.
@@ -213,7 +212,8 @@ public final class ViewerPrompts {
             viewer: 원문은 VIEWER_RAG이며 소유자 사실 근거로 사용하지 않는다.
             필요하면 getAnalysisProfile로 성향·예상 선택을 조회한다. 사실 대신 PROFILE 단계의 추론으로만 사용한다.
             getAnalysisProfile의 sourceIds는 점수 산출 기록이며 readConversation으로 읽을 수 없다. 원문이 필요하면 searchOwnerRecords로 찾는다.
-            도구 순서는 고정하지 않는다. 예산이 끝나면 확인한 근거로 답하거나 INSUFFICIENT로 한계를 안내한다.
+            필요한 세션 원문을 확인해도 부족하면 requestLongTermMemory로 이유를 제시하고, 허용된 뒤 searchLongTermMemory를 사용한다.
+            장기기억 결과의 memory: ID를 인용하면 MEMORY다. 예산이 끝나면 확인한 근거로 답하거나 INSUFFICIENT로 한계를 안내한다.
             accessLevel 밖의 내용을 답하거나 기록 존재를 암시하지 않는다. L1은 취미·관심사, L2는 가족·경험,
             L3는 건강·종교(가벼운 질환 외 특정 병명 제외), L4는 인증정보 등 매우 민감한 기록까지 허용한다.
             찾지 못한 것과 기록이 없는 것을 구분한다. 충돌하는 기록을 임의로 합치지 않는다.

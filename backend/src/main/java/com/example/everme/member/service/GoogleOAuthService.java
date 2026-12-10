@@ -140,7 +140,7 @@ public class GoogleOAuthService {
     }
 
     // 회원 계정에 Google 계정이 연결돼 있는지 확인한다.
-    public boolean isConnected(String email) { return socialAccountDao.selectProviderSubject("google", email) != null; }
+    public boolean isConnected(String email) { return socialAccountDao.selectProviderUserId("google", email) != null; }
 
     // 회원과 Google 계정이 모두 아직 연결되지 않았을 때만 연결한다.
     public void linkGoogleAccount(String email, GoogleOAuthIdentity identity) {

@@ -19,6 +19,8 @@ import com.example.everme.member.support.ApiMemberContext;
 import com.example.everme.clone.controller.AnalysisController;
 import com.example.everme.conversation.controller.ViewerConversationController;
 import com.example.everme.conversation.dao.ContextDao;
+import com.example.everme.conversation.entity.Context;
+import com.example.everme.conversation.entity.ContextSummaries;
 import com.example.everme.conversation.dao.ConversationSearchDao;
 import com.example.everme.conversation.dao.EvidenceDao;
 import com.example.everme.conversation.dao.MessageDao;
@@ -34,6 +36,7 @@ import com.example.everme.conversation.support.MessageWriter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -42,7 +45,6 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.test.web.servlet.result.MockMvcResultMatchers;
@@ -155,7 +157,7 @@ class AssessmentThresholdTests {
     private final ContextDao contextDao = mock(ContextDao.class);
     private final Ai model = mock(Ai.class);
     private final ContextService contexts = new ContextService(sessions, turns, contextDao, mock(MemberDataService.class),
-        mock(ChatMemory.class), model, new AiSchemas(), new ObjectMapper(),
+        model, new AiSchemas(), new ObjectMapper(),
         new TransactionTemplate(mock(PlatformTransactionManager.class)));
 
     @ParameterizedTest
@@ -189,6 +191,73 @@ class AssessmentThresholdTests {
       });
       assertEquals(409, assertThrows(ApiException.class, () -> contexts.synchronizeConversationContext(1L)).status());
       verify(contextDao, never()).insertContextSummary(anyLong(), anyInt(), anyLong(), anyLong(), anyString());
+    }
+
+    // 1~count쌍을 만들고 첫 쌍에만 추천 질문을 넣는다. 활성 문맥은 최근 20쌍이다.
+    private void givenPairsWithOpeningQuestion(int count) {
+      when(sessions.selectSessionForUpdate(1L)).thenReturn(Map.of("conversation_type", "owner", "analysis", "{\"version\":1}"));
+      List<Map<String, Object>> pairs = new ArrayList<>();
+      for (long id = 1; id <= count; id++) {
+        Map<String, Object> pair = new HashMap<>(Map.of("id", id, "user_text", "q" + id, "assistant_text", "a" + id));
+        if (id == 1) pair.put("opening_question", "opening");
+        pairs.add(pair);
+      }
+      when(turns.selectAllSessionPairs(1L)).thenReturn(pairs);
+      List<Context> active = new ArrayList<>();
+      for (long id = Math.max(1, count - 19); id <= count; id++) {
+        active.add(new Context(id * 2, "1", id, true, "q" + id, "USER", null));
+        active.add(new Context(id * 2 + 1, "1", id, true, "a" + id, "ASSISTANT", null));
+      }
+      when(contextDao.selectAllActiveContext(1L)).thenReturn(active);
+    }
+
+    @Test
+    void putsOpeningQuestionFirstInRecentWhileFirstPairIsInWindow() {
+      givenPairsWithOpeningQuestion(10);
+      Map<String, Object> input = contexts.prepareConversationContext(1L);
+      List<?> recent = (List<?>) input.get("recent");
+      assertEquals(21, recent.size());
+      assertEquals("opening", ((Map<?, ?>) recent.getFirst()).get("content"));
+      assertEquals("assistant", ((Map<?, ?>) recent.getFirst()).get("role"));
+      assertEquals("user", ((Map<?, ?>) recent.get(1)).get("role"));
+      assertEquals("1", ((Map<?, ?>) recent.get(1)).get("messageId"));
+      assertFalse(input.containsKey("openingQuestion"));
+    }
+
+    @Test
+    void separatesOpeningQuestionWhenFirstPairLeftWindowBeforeSummary() {
+      givenPairsWithOpeningQuestion(30);
+      Map<String, Object> input = contexts.prepareConversationContext(1L);
+      List<?> recent = (List<?>) input.get("recent");
+      assertEquals("opening", input.get("openingQuestion"));
+      assertEquals(40, recent.size());
+      assertEquals("user", ((Map<?, ?>) recent.getFirst()).get("role"));
+      assertEquals("11", ((Map<?, ?>) recent.getFirst()).get("messageId"));
+      verify(model, never()).structured(anyString(), anyString(), anyMap(), anyMap());
+    }
+
+    @Test
+    void dropsOpeningQuestionOnceFirstSegmentIsSummarized() {
+      givenPairsWithOpeningQuestion(40);
+      when(contextDao.selectAllContextSummaries(1L))
+          .thenReturn(List.of(new ContextSummaries(9L, 1L, 1, 1L, 20L, "summary", null)));
+      Map<String, Object> input = contexts.prepareConversationContext(1L);
+      List<?> recent = (List<?>) input.get("recent");
+      assertFalse(input.containsKey("openingQuestion"));
+      assertEquals("21", ((Map<?, ?>) recent.getFirst()).get("messageId"));
+      assertEquals(1, ((List<?>) input.get("summaries")).size());
+    }
+
+    @Test
+    void editContextSeparatesOpeningQuestionWhenWindowStartsAfterFirstPair() {
+      givenPairsWithOpeningQuestion(30);
+      Map<String, Object> input = contexts.prepareContextBeforeMessage(1L, 25L);
+      List<?> recent = (List<?>) input.get("recent");
+      assertEquals("opening", input.get("openingQuestion"));
+      assertEquals("q5", ((Map<?, ?>) recent.getFirst()).get("content"));
+      Map<String, Object> early = contexts.prepareContextBeforeMessage(1L, 10L);
+      assertEquals("opening", ((Map<?, ?>) ((List<?>) early.get("recent")).getFirst()).get("content"));
+      assertFalse(early.containsKey("openingQuestion"));
     }
   }
   @Nested
@@ -390,7 +459,7 @@ class AssessmentThresholdTests {
         return callback.doInTransaction(mock(org.springframework.transaction.TransactionStatus.class));
       });
       when(jobs.selectOwnerForUpdate("owner")).thenReturn("owner");
-      Map<String, Object> job = new java.util.HashMap<>(Map.of("id", 1L, "revision", 0L, "status", "running"));
+      Map<String, Object> job = new HashMap<>(Map.of("id", 1L, "revision", 0L, "status", "running"));
       var entity = new com.example.everme.clone.entity.AnalysisJobs();
       entity.setId(1L);
       entity.setStatus("running");
@@ -501,7 +570,7 @@ class AssessmentThresholdTests {
 
     @Test
     void failedWorkIsResumedOnlyWhenNoLiveExecutionRemains() {
-      Map<String, Object> job = new java.util.HashMap<>(Map.of("id", 1L, "status", "failed"));
+      Map<String, Object> job = new HashMap<>(Map.of("id", 1L, "status", "failed"));
       when(jobs.selectJobForUpdate(1L)).thenReturn(job);
       job.put("assessment_live", true);
       worker.registerJob("owner");

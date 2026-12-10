@@ -1,6 +1,7 @@
 package com.example.everme.conversation.dao;
 
 import java.util.List;
+import com.example.everme.conversation.entity.Context;
 import com.example.everme.conversation.entity.ContextSummaries;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -12,7 +13,7 @@ public interface ContextDao {
   // insert
   // ------------------------------------------------------------------------------------------------------------------
 
-  // 세션 원문에서 아직 요약되지 않은 메시지를 중복 없이 ChatMemory에 보존한다.
+  // 세션 원문에서 아직 요약되지 않은 메시지를 중복 없이 context에 보존한다.
   void insertContextMessages(@Param("sessionId") Long sessionId);
 
   // 대화 20쌍을 요약한다. 이미 저장된 구간은 중복 삽입하지 않는다.
@@ -49,6 +50,9 @@ public interface ContextDao {
   // ------------------------------------------------------------------------------------------------------------------
   // selectAll
   // ------------------------------------------------------------------------------------------------------------------
+
+  // 세션의 활성 문맥을 대화 쌍 순서대로, 같은 쌍에서는 USER를 먼저 조회한다.
+  List<Context> selectAllActiveContext(@Param("sessionId") Long sessionId);
 
   // 세션에 저장된 요약을 구간 순서대로 조회한다.
   List<ContextSummaries> selectAllContextSummaries(@Param("sessionId") Long sessionId);

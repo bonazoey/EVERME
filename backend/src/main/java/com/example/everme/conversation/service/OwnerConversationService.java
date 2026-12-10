@@ -39,6 +39,7 @@ import com.example.everme.common.Log;
 import com.example.everme.conversation.support.CloneTools;
 import com.example.everme.conversation.prompt.KnowledgePrompts;
 import com.example.everme.conversation.support.KnowledgeToolSession;
+import com.example.everme.conversation.support.SearchPlan;
 import org.springframework.ai.tool.ToolCallback;
 import com.example.everme.common.Vectors;
 import com.example.everme.conversation.dao.MessageDao;
@@ -714,39 +715,26 @@ public class OwnerConversationService {
   }
 
   // 과거 발언 검색과 답변 생성을 수행하며 답변 텍스트를 onDelta로 스트리밍한다.
-  // 모델이 검색 도구를 최대 6번 호출한 뒤 답하고, 선택한 근거 메시지 ID를 검증한다.
-  // 지식 검색을 쓸 수 없으면 관련 발언을 미리 찾아 입력에 넣고 도구 없이 답한다.
+  // 현재 문맥으로 먼저 답하며 검색이 필요할 때만 검색어를 생성하고 세션→장기기억 순서를 적용한다.
+  // 지식 검색을 쓸 수 없으면 같은 도구 계약에서 최신 원문 벡터 검색으로 대체한다.
   // excludeCurrentSession이면 정정·재생성처럼 현재 대화방 결과를 검색 근거에서 뺀다.
   private Result ownerReply(String owner, Long currentSession, Map<String, Object> request, String instructions,
       Consumer<String> onDelta, BooleanSupplier cancelled, boolean excludeCurrentSession) {
-    if (!conversationKnowledgeService.isKnowledgeSearchAvailable()) {
-      try {
-        request.put("pastUserStatements", conversationKnowledgeService.searchRelatedOwnerMessages(owner,
-            currentSession, JsonUtils.text(request.get("content"))));
-      } catch (RuntimeException failure) {
-        log.warn("owner_memory_search_failed", failure);
-      }
-      if (cancelled.getAsBoolean())
-        throw new CancellationException();
-      return ai.streamStructured("answer", instructions, request, schemas.ownerReplyWithClassification(),
-          new AssistantTextStream(json, delta -> {
-            if (cancelled.getAsBoolean())
-              throw new CancellationException();
-            Log.firstText();
-            onDelta.accept(delta);
-          })::accept);
-    }
+    long replyStarted = System.nanoTime();
+    KnowledgeToolSession session = cloneTools.createKnowledgeToolSession(owner, owner, currentSession, 4, false,
+        () -> SearchPlan.prepare(ai, schemas, JsonUtils.text(request.get("content")), request, cancelled));
+    if (excludeCurrentSession) session.excludeSession(currentSession);
+    instructions += "\n" + KnowledgePrompts.FIXED_SEARCH;
     try (Log.Timing timing = Log.timing("owner.knowledge_answer")) {
-      long start = System.nanoTime(), inputTokens = 0, outputTokens = 0, cachedTokens = 0;
-      KnowledgeToolSession session = cloneTools.createKnowledgeToolSession(owner, owner, currentSession, 4, false);
+      long start = replyStarted, inputTokens = 0, outputTokens = 0, cachedTokens = 0;
       KnowledgeResults evidence = new KnowledgeResults();
       List<Object> input = new ArrayList<>();
       input.add(Map.of("role", "user", "content", JsonUtils.write(json, request)));
       String prompt = instructions + "\n" + KnowledgePrompts.OWNER_UNIFIED;
-      for (int step = 0; step < 7; step++) {
+      for (int step = 0; step < 12; step++) {
         if (cancelled.getAsBoolean())
           throw new CancellationException();
-        Map<String, ToolCallback> callbacks = step < 6 && !session.isBudgetExhausted() ? session.tools() : Map.of();
+        Map<String, ToolCallback> callbacks = step < 11 ? session.tools() : Map.of();
         List<Map<String, Object>> descriptors = new ArrayList<>();
         for (ToolCallback callback : callbacks.values())
           descriptors.add(cloneTools.descriptor(callback));
@@ -782,8 +770,14 @@ public class OwnerConversationService {
           log.info("owner_evidence req={} selectedMessageIds={}",
               Log.requestNumber(), selected);
           timing.success();
+          SearchPlan searchPlan = session.existingPlan();
+          if (searchPlan != null) {
+            inputTokens += searchPlan.inputTokens();
+            outputTokens += searchPlan.outputTokens();
+            cachedTokens += searchPlan.cachedTokens();
+          }
           return new Result(answer, JsonUtils.text(ai.models().get("answer")), inputTokens, outputTokens,
-              (System.nanoTime() - start) / 1_000_000, cachedTokens, 0);
+              (System.nanoTime() - start) / 1_000_000, cachedTokens, searchPlan == null ? 0 : searchPlan.retries());
         }
         input.addAll(outputs);
         for (Object value : outputs) {

@@ -3,10 +3,9 @@ package com.example.everme.conversation.service;
 import com.example.everme.member.service.MemberDataService;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
-import org.springframework.ai.chat.memory.ChatMemory;
-import org.springframework.ai.chat.messages.Message;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -16,6 +15,7 @@ import com.example.everme.common.JsonUtils;
 import com.example.everme.conversation.dao.ContextDao;
 import com.example.everme.conversation.dao.MessageDao;
 import com.example.everme.conversation.dao.SessionDao;
+import com.example.everme.conversation.entity.Context;
 import com.example.everme.conversation.entity.ContextSummaries;
 import com.example.everme.exception.ApiException;
 import com.example.everme.clone.prompt.AnalysisPrompts;
@@ -30,7 +30,6 @@ public class ContextService {
   private final MessageDao messageDao;
   private final ContextDao contextDao;
   private final MemberDataService records;
-  private final ChatMemory memory;
   private final Ai ai;
   private final AiSchemas schemas;
   private final ObjectMapper json;
@@ -40,7 +39,6 @@ public class ContextService {
   public ContextService(
       SessionDao sessionDao, MessageDao messageDao, ContextDao contextDao,
       MemberDataService records,
-      ChatMemory memory,
       Ai ai,
       AiSchemas schemas,
       ObjectMapper json,
@@ -49,7 +47,6 @@ public class ContextService {
     this.messageDao = messageDao;
     this.contextDao = contextDao;
     this.records = records;
-    this.memory = memory;
     this.ai = ai;
     this.schemas = schemas;
     this.json = json;
@@ -79,14 +76,19 @@ public class ContextService {
       summaries.add(item);
     }
     List<Object> recent = JsonUtils.childList(input, "recent");
-    List<Message> messages = memory.get(session.toString());
+    List<Context> messages = contextDao.selectAllActiveContext(session);
     List<Map<String, Object>> pairs = messageDao.selectAllSessionPairs(session);
-    int first = pairs.size() - messages.size() / 2;
-    // 최근 문맥이 첫 쌍부터 시작하면 첫 발언 전에 AI가 던진 추천 질문을 앞에 붙인다.
-    if (first == 0 && !messages.isEmpty()) {
-      String openingQuestion = JsonUtils.text(pairs.getFirst().get("opening_question"));
-      if (!openingQuestion.isBlank()) {
-        Object pairId = pairs.getFirst().get("id");
+    // 첫 구간 요약이 생기기 전에는 첫 발언 전에 AI가 던진 추천 질문을 유지한다.
+    String openingQuestion = summaries.isEmpty() && !pairs.isEmpty()
+        ? JsonUtils.text(pairs.getFirst().get("opening_question")) : "";
+    if (!openingQuestion.isBlank()) {
+      Object pairId = pairs.getFirst().get("id");
+      boolean firstPairInRecent = !messages.isEmpty()
+          && messages.getFirst().getSourceMessageId().equals(((Number) pairId).longValue());
+      // 21~39쌍에서 첫 쌍이 최근 창을 벗어나면 recent 첫 발언의 질문으로 오해하지 않도록 별도 필드로 넘긴다.
+      if (!firstPairInRecent) {
+        input.put("openingQuestion", openingQuestion);
+      } else {
         Map<String, Object> item = JsonUtils.object();
         item.put("id", "context:" + pairId + ":opening");
         item.put("messageId", pairId.toString());
@@ -96,15 +98,15 @@ public class ContextService {
         recent.add(item);
       }
     }
-    for (int index = 0; index < messages.size(); index++) {
-      Message message = messages.get(index);
-      Object pairId = pairs.get(first + index / 2).get("id");
+    for (Context message : messages) {
+      // context.type은 USER·ASSISTANT 대문자, 프롬프트 role은 소문자를 쓴다.
+      String role = message.getType().toLowerCase(Locale.ROOT);
       Map<String, Object> item = JsonUtils.object();
-      item.put("id", "context:" + pairId + ":" + message.getMessageType().getValue());
-      item.put("messageId", pairId.toString());
+      item.put("id", "context:" + message.getSourceMessageId() + ":" + role);
+      item.put("messageId", message.getSourceMessageId().toString());
       item.put("sessionId", session.toString());
-      item.put("role", message.getMessageType().getValue());
-      item.put("content", message.getText());
+      item.put("role", role);
+      item.put("content", message.getContent());
       recent.add(item);
     }
     return input;
@@ -137,8 +139,11 @@ public class ContextService {
     }
     List<Object> recent = JsonUtils.childList(input, "recent");
     String openingQuestion = JsonUtils.text(pairs.getFirst().get("opening_question"));
-    if (start == 0 && !openingQuestion.isBlank()) {
-      recent.add(Map.of("role", "assistant", "content", openingQuestion));
+    // 직전 문맥이 첫 쌍부터 시작하면 추천 질문을 원문 앞에 붙이고,
+    // 첫 쌍이 창 밖인데 첫 구간 요약도 없으면 recent와 이어지지 않는 별도 필드로 넘긴다.
+    if (!openingQuestion.isBlank()) {
+      if (start == 0) recent.add(Map.of("role", "assistant", "content", openingQuestion));
+      else if (summaries.isEmpty()) input.put("openingQuestion", openingQuestion);
     }
     for (int i = start; i < end; i++) {
       Map<String, Object> pair = pairs.get(i);

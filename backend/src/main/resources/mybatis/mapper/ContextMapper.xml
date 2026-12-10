@@ -57,4 +57,12 @@
     UPDATE context SET is_active=false
     WHERE source_message_id=#{messageId} AND is_active=true
   ]]></update>
+
+  <!-- selectAll -->
+  <select id="selectAllActiveContext" resultType="com.example.everme.conversation.entity.Context"><![CDATA[
+    SELECT c.id,c.conversation_id,c.source_message_id,c.is_active,c.content,c.type,c.timestamp
+    FROM context c LEFT JOIN session_messages m ON m.id=c.source_message_id
+    WHERE c.conversation_id=CAST(#{sessionId} AS varchar) AND c.is_active
+    ORDER BY m.pair_no, CASE c.type WHEN 'USER' THEN 0 ELSE 1 END, c.timestamp, c.id
+  ]]></select>
 </mapper>
