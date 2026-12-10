@@ -1,7 +1,7 @@
 // AI 대변인 답변 시간 측정
 // 사용: EV_EMAIL, EV_PW 환경변수로 정보이용자 계정을 넘긴다(비밀번호를 파일에 적지 않는다).
 //   node bench.mjs <label> <ownerEmail> [baseUrl]
-//   BENCH_LIMIT=1 이면 앞 질문 1개만 보내 빠르게 점검한다.
+//   BENCH_LIMIT=1 이면 앞 질문 1개만 보내 빠르게 점검한다. BENCH_FROM=3 이면 4번째 질문부터 보낸다.
 //   화면과 같은 스트림 API로 보내 세 시점을 잰다: 첫 초안(draft) · 답 확정(done) · 신뢰도 판정 완료(reliability).
 //   판정을 답 뒤로 뺀 버전은 done 뒤에 reliability 이벤트가 오고, 그 전 버전은 done에 판정이 들어 있어 두 시점이 같다.
 //   다음 질문은 판정까지 끝난 뒤 보낸다(뒤에서 도는 판정이 다음 질문 시간에 섞이지 않게).
@@ -30,7 +30,7 @@ const questions = [
   "일할 때 중요하게 생각하는 게 뭐야?",
   "가족이랑은 어떻게 지내?",
   "앞으로 하고 싶은 일이 뭐야?",
-].slice(0, Number(process.env.BENCH_LIMIT) || undefined);
+].slice(Number(process.env.BENCH_FROM) || 0).slice(0, Number(process.env.BENCH_LIMIT) || undefined);
 
 async function call(method, path, body, token) {
   const res = await fetch(base + path, {

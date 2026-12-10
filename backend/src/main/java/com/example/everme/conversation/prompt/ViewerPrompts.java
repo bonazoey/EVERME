@@ -205,11 +205,14 @@ public final class ViewerPrompts {
             소유자 사실을 묻는다면 searchOwnerRecords로 원문과 문맥 검색 문서를 찾는다.
             RECENT는 소유자 전체 세션의 최신 원문 100쌍, ALL은 전체 기록이다. 필요에 따라 선택하고 재검색한다.
             query는 구체적인 이름·관련어로 구성하고 keywords는 원문에 있을 만한 명사 최대 5개다. 첫 cursor는 빈 문자열이다.
-            requiresRead=true인 문서는 후보이며 인용할 수 없다. messageIds의 원문을 readConversation으로 확인한다.
+            requiresRead=true인 문서는 후보이며 인용할 수 없다. 그 messageIds 원문은 대화 순서대로 같은 결과에 fromDocument 항목으로 실린다.
+            실린 원문은 이미 확인한 원문이고 문서 구간 전체가 실려 있으면 그 구간을 다시 읽지 않는다. readConversation 없이 인용한다.
+            실리지 않은 messageIds, truncated 원문, 문서 구간 밖의 앞뒤 문맥이 꼭 필요할 때만 readConversation으로 확인한다.
             AI 발언은 질문 해석 문맥이며 사용자 사실이 아니다. 생략된 답은 실제 앞선 질문과 연결해서 확인한다.
             확인한 소유자 원문은 SESSION_RAG 단계로 원문 id를 인용한다. knowledge: id는 인용하지 않는다.
             viewer: 원문은 VIEWER_RAG이며 소유자 사실 근거로 사용하지 않는다.
             필요하면 getAnalysisProfile로 성향·예상 선택을 조회한다. 사실 대신 PROFILE 단계의 추론으로만 사용한다.
+            getAnalysisProfile의 sourceIds는 점수 산출 기록이며 readConversation으로 읽을 수 없다. 원문이 필요하면 searchOwnerRecords로 찾는다.
             도구 순서는 고정하지 않는다. 예산이 끝나면 확인한 근거로 답하거나 INSUFFICIENT로 한계를 안내한다.
             accessLevel 밖의 내용을 답하거나 기록 존재를 암시하지 않는다. L1은 취미·관심사, L2는 가족·경험,
             L3는 건강·종교(가벼운 질환 외 특정 병명 제외), L4는 인증정보 등 매우 민감한 기록까지 허용한다.

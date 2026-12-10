@@ -19,6 +19,7 @@ import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.method.MethodToolCallback;
 
 import com.example.everme.common.JsonUtils;
+import com.example.everme.common.Log;
 import com.example.everme.exception.ApiException;
 import com.example.everme.clone.support.Catalog;
 import com.example.everme.conversation.service.ConversationKnowledgeService;
@@ -294,6 +295,12 @@ public class CloneTools {
     Long viewerSession = viewer ? (Long) context.getContext().get("sessionId") : null;
     List<Map<String, Object>> rows = retrieval.searchRecords(owner, actor, viewerSession, maxAccessLevel(context), query, keywords, "RECENT".equals(scope), offset);
     List<Object> items = JsonUtils.array();
+    // 대변인 세션은 문맥 문서의 출처 문답을 같은 결과에 실어 readConversation 왕복을 줄인다. 소유자 대화는 기존 동작 그대로다.
+    boolean inlineSources = Boolean.TRUE.equals(context.getContext().get("viewer"));
+    Set<String> listed = new HashSet<>();
+    for (Map<String, Object> row : rows.subList(0, Math.min(rows.size(), 8)))
+      if (!"CONTEXTUAL".equals(row.get("kind"))) listed.add(String.valueOf(row.get("id")));
+    List<Object> inlined = JsonUtils.array();
     for (int i = 0; i < Math.min(rows.size(), 8); i++) {
       Map<String, Object> row = rows.get(i), item = JsonUtils.object();
       String id = String.valueOf(row.get("id"));
@@ -310,6 +317,7 @@ public class CloneTools {
           String sourceId = JsonUtils.text(JsonUtils.path(source, "message_id")); ids.add(viewer ? "viewer:" + sourceId : sourceId); session.allow(sourceId, viewer);
         }
         item.put("messageIds", ids);
+        if (inlineSources) inlineSourcePairs(context, session, viewer, id, ids, listed, inlined);
       } else {
         item.put("messageId", id); item.put("userText", row.get("user_text")); item.put("assistantText", row.get("assistant_text"));
         // AI 응답 전체를 검색하되 사실 검증에 제공하는 content는 사용자 발화다.
@@ -328,8 +336,50 @@ public class CloneTools {
       if (truncated) { item.put("truncated", true); item.put("requiresRead", true); }
       items.add(item);
     }
+    items.addAll(inlined);
+    if (!inlined.isEmpty())
+      org.slf4j.LoggerFactory.getLogger(CloneTools.class).info("knowledge_inline req={} pairs={}", Log.requestNumber(), inlined.size());
     if (rows.size() > 8) items.add(Map.of("nextCursor", session.createCursor(key, offset + 8)));
     return items;
+  }
+
+  // 검색 순위가 높은 문서부터 출처 문답 전체를 붙인다(검색 한 번에 30쌍까지). 문서의 출처는 같은 대화의 연속 구간이라
+  // 앞뒤 5쌍 창(최대 11쌍)으로 묶어 문서당 3번까지 읽는다. 길면 원문 행과 같은 기준으로 자르고 readConversation 대상으로 남긴다.
+  private void inlineSourcePairs(ToolContext context, KnowledgeToolSession session, boolean viewer, String documentId,
+      List<String> messageIds, Set<String> listed, List<Object> inlined) {
+    String owner = owner(context), actor = (String) context.getContext().get("actorEmail");
+    List<String> pending = new ArrayList<>();
+    for (String messageId : messageIds) {
+      String sourceId = messageId.replaceFirst("^viewer:", "");
+      if (sourceId.matches("\\d+") && !listed.contains(sourceId) && !pending.contains(sourceId)) pending.add(sourceId);
+    }
+    for (int reads = 0; reads < 3 && !pending.isEmpty() && inlined.size() < 30; reads++) {
+      String anchor = pending.get(Math.min(5, pending.size() - 1));
+      List<Object> window = retrieval.getConversationWindow(owner, actor, viewer, maxAccessLevel(context), Long.valueOf(anchor), 5, 5);
+      // 창이 첫 출처에 닿지 않아도(다른 대화 등) 다음 창으로 넘어가도록 기준 출처는 처리한 것으로 본다.
+      pending.remove(anchor);
+      for (Object pair : window) {
+        String sourceId = JsonUtils.text(JsonUtils.path(pair, "messageId"));
+        if (inlined.size() >= 30) break;
+        if (sourceId.isEmpty() || listed.contains(sourceId)) continue;
+        if (!sourceId.equals(anchor) && !pending.remove(sourceId)) continue;
+        listed.add(sourceId);
+        Map<String, Object> item = new LinkedHashMap<>(JsonUtils.map(pair));
+        item.put("fromDocument", documentId);
+        session.preserve(JsonUtils.text(item.get("id")), new LinkedHashMap<>(item));
+        boolean truncated = false;
+        for (String field : List.of("content", "userText", "assistantText")) {
+          String text = JsonUtils.text(item.get(field));
+          int limit = "assistantText".equals(field) ? 300 : 600;
+          if (text.codePointCount(0, text.length()) > limit) {
+            item.put(field, text.substring(0, text.offsetByCodePoints(0, limit)));
+            truncated = true;
+          }
+        }
+        if (truncated) { item.put("truncated", true); item.put("requiresRead", true); }
+        inlined.add(item);
+      }
+    }
   }
 
   @Tool(description = "검색된 원문 위치에서 양쪽 화자의 실제 문답을 확인합니다.")
@@ -337,7 +387,15 @@ public class CloneTools {
     KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
     boolean viewer = messageId.startsWith("viewer:");
     String id = messageId.replaceFirst("^viewer:", "");
-    if (!session.canRead(id, viewer)) throw ApiException.badGateway("검색 결과로 확인한 원문만 읽을 수 있습니다.");
+    if (!session.canRead(id, viewer)) {
+      // 대변인 세션은 성향 근거 sourceIds처럼 검색 밖에서 본 id를 읽으려 해도 답변 전체를 실패시키지 않고 안내만 돌려준다.
+      // 거절 범위는 그대로다(소유자 대화는 기존처럼 오류).
+      if (!Boolean.TRUE.equals(context.getContext().get("viewer")))
+        throw ApiException.badGateway("검색 결과로 확인한 원문만 읽을 수 있습니다.");
+      org.slf4j.LoggerFactory.getLogger(CloneTools.class).warn("knowledge_read_refused req={} messageId={}", Log.requestNumber(), messageId);
+      return List.of(Map.of("refused", true, "messageId", messageId,
+          "message", "검색 결과로 찾은 원문만 읽을 수 있습니다. 필요하면 searchOwnerRecords로 먼저 찾거나 확인한 근거로 답하세요."));
+    }
     List<Object> items = retrieval.getConversationWindow(owner(context), (String) context.getContext().get("actorEmail"), viewer,
         maxAccessLevel(context), Long.valueOf(id), beforePairs, afterPairs);
     for (Object item : items) {
