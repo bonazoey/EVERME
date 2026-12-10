@@ -733,10 +733,10 @@ public class OwnerConversationService {
       List<Object> input = new ArrayList<>();
       input.add(Map.of("role", "user", "content", JsonUtils.write(json, request)));
       String prompt = instructions + "\n" + KnowledgePrompts.OWNER_UNIFIED;
-      for (int step = 0; step < 12; step++) {
+      for (int step = 0; step <= KnowledgeToolSession.TOOL_CALL_LIMIT; step++) {
         if (cancelled.getAsBoolean())
           throw new CancellationException();
-        Map<String, ToolCallback> callbacks = step < 11 ? session.tools() : Map.of();
+        Map<String, ToolCallback> callbacks = step < KnowledgeToolSession.TOOL_CALL_LIMIT ? session.tools() : Map.of();
         List<Map<String, Object>> descriptors = new ArrayList<>();
         for (ToolCallback callback : callbacks.values())
           descriptors.add(cloneTools.descriptor(callback));
@@ -769,6 +769,7 @@ public class OwnerConversationService {
           List<Object> selected = JsonUtils.list(answer.remove("selectedMessageIds"));
           evidence.validateAnswerEvidence(selected);
           evidence.log(selected.size());
+          session.logSummary();
           log.info("owner_evidence req={} sessionId={} selectedMessageIds={}",
               Log.requestNumber(), currentSession, selected);
           timing.success();

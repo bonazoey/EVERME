@@ -133,7 +133,8 @@ public final class ViewerPrompts {
 
             [입력]
             question: 정보이용자의 질문.
-            claims: 답변 문장 목록. index(1부터), type(FACT 기록된 사실 / INFERENCE 추정 / NOTE 안내), text, evidenceIds(인용한 출처 id).
+            claims: 답변 문장 목록. index(1부터), type(FACT 기록된 사실 / INFERENCE 추정 / NOTE 안내), text,
+            evidenceIds(답변이 직접 인용한 출처 id), evaluationEvidenceIds(서버가 해당 인용과 연결된 원문까지 검증해 묶은 평가용 출처 id).
             답변은 소유자의 AI 클론이 1인칭으로 말한 것이라 문장의 '나'는 소유자, '너'는 정보이용자다. 말투(반말·구어체·농담)는 판정에 반영하지 않는다.
             sources: 답변이 인용한 출처. id, type, content·userText(소유자 발언 원문 또는 장기 기억), assistantText(같은 문답에서 그 발언 뒤에 AI가 한 말),
             position·contextOf(다른 출처의 앞(before)·뒤(after) 대화).
@@ -141,9 +142,15 @@ public final class ViewerPrompts {
             candidates: 예측 질문일 때 답변자가 낸 판단 후보(answer, probability, reasoning, evidenceIds). 없으면 빈 배열이다.
 
             [출처 읽는 법]
+            문장별 판정은 그 문장의 evaluationEvidenceIds 전체를 근거 묶음으로 사용한다. 직접 인용과 동등하게 함께 확인한다.
+            같은 출처가 다른 문장에도 있다는 이유로 근거를 옮겨 쓰지 않는다. 현재 문장의 묶음에 있는 자료만 사용한다.
+            evaluationEvidenceIds가 있으면 빈 배열도 그대로 따른다. 없을 때만 evidenceIds로 평가한다.
+            아래 판정 규칙의 '인용 출처'는 이 평가용 근거 묶음 전체를 뜻한다. 직접 인용 ID에 없다는 이유만으로 연결 원문을 배제하지 않는다.
+            서버는 현재 권한·삭제 여부와 문맥 문서의 원문 지문을 확인했다. 문맥 문서의 생성 본문은 제공하지 않는다.
+            예: 직접 인용한 사과 발언에 상대가 없어도, 근거 묶음의 앞 원문에 '동료가 파일 위치를 물었다'가 있으면 동료라는 사실은 확인된다.
             content·userText가 소유자의 말이다. assistantText는 AI의 말이라 소유자의 사실이 아니다.
             한 문답은 '소유자 발언 → AI 답'이라, 소유자의 짧은 대답("장송의 프리렌", "응")을 이끌어 낸 AI 질문은 바로 앞 문답의 assistantText에 있다.
-            앞 문답이 함께 인용됐고 그 AI 질문에 대한 직접 대답이면, 질문과 합쳐 읽은 뜻을 소유자가 말한 것으로 본다.
+            앞 문답이 평가용 근거 묶음에 있고 그 AI 질문에 대한 직접 대답이면, 질문과 합쳐 읽은 뜻을 소유자가 말한 것으로 본다.
             예: 앞 문답 assistantText "특히 좋아하는 운동 있어?", 이 문답 content "클라이밍" → 좋아하는 운동으로 클라이밍을 꼽음.
             position·contextOf로 이어진 출처는 같은 대화의 앞뒤이므로 함께 읽는다.
 
@@ -152,7 +159,7 @@ public final class ViewerPrompts {
             SUPPORTED: 인용 출처의 소유자 발언(필요하면 앞 문답의 AI 질문·앞뒤 대화와 합쳐)으로 내용이 그대로 확인된다. 표현이 달라도 뜻이 같으면 된다.
             PARTIAL: 핵심은 확인되지만 출처보다 넓히거나 강하게 말했다('가장', '항상', '인생 작품' 같은 과장, 출처에 없는 이유·감정 덧붙임), 또는 일부만 확인된다.
             짧은 대답인데 그것을 이끈 질문이 인용 출처에 없어 뜻(선호인지 단순 언급인지)을 확인할 수 없으면 PARTIAL로 본다.
-            UNSUPPORTED: 인용 출처에 없거나 어긋난다. AI의 말(assistantText)을 소유자 사실로 옮긴 경우, 인용하지 않은 출처에만 있는 내용도 여기에 든다.
+            UNSUPPORTED: 해당 문장의 평가용 근거 묶음에 없거나 어긋난다. AI의 말(assistantText)을 소유자 사실로 옮긴 경우, 묶음 밖의 출처에만 있는 내용도 여기에 든다.
             INFERENCE 문장(기록에서 추정한 성향·이유·선택):
             REASONABLE: 인용한 소유자 발언에서 한 단계로 자연스럽게 이어지는 추정이고, 추정임이 문장에 드러난다('~것 같아', '아마'). 서로 맞는 근거가 여럿이면 더 강하다.
             WEAK: 근거가 하나뿐이거나 간접적이고 추정의 폭이 크다(한 번의 언급으로 성격·가치관을 단정, 다른 해석도 충분히 가능), 또는 추정을 사실처럼 단정하는 말투다.
@@ -203,7 +210,8 @@ public final class ViewerPrompts {
             문맥에 관한 답은 CHAT_CONTEXT 또는 SUMMARY, viewer 본인 이력 검색은 VIEWER_RAG다.
             소유자 사실을 묻는다면 searchOwnerRecords로 원문과 문맥 검색 문서를 찾는다.
             세션 검색은 소유자 전체 대화방의 최신 원문 100쌍과 연결 문맥을 대상으로 한다. 첫 cursor는 빈 문자열이다.
-            검색어는 서버가 현재 질문만으로 생성한다. 키워드는 사용하지 않는다.
+            완결된 질문은 서버가 원문 그대로 검색한다. 생략된 후속 질문만 recent/summaries로 대상·요청 의도를 보완한다.
+            예상 정답이나 이전 답변의 사례로 검색어를 확장하지 않는다. 키워드는 사용하지 않는다.
             requiresRead=true인 문서는 후보이며 인용할 수 없다. messageIds의 원문을 readConversation으로 확인한다.
             AI 발언은 질문 해석 문맥이며 사용자 사실이 아니다. 생략된 답은 실제 앞선 질문과 연결해서 확인한다.
             확인한 소유자 원문은 SESSION_RAG 단계로 원문 id를 인용한다. knowledge: id는 인용하지 않는다.

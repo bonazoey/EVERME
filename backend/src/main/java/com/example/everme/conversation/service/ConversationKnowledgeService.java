@@ -626,6 +626,85 @@ public class ConversationKnowledgeService {
     return result;
   }
 
+    // 평가 직전에 기존 출처를 재검사하고 인용 원문이 속한 문맥 문서의 관련 원문만 보완한다.
+    public List<Object> completeReliabilitySources(String owner, String actor, int level, List<Object> snapshots, List<Object> citedIds) {
+        requireAccess(owner, actor, level);
+        Map<String, Map<String, Object>> sources = new LinkedHashMap<>();
+        Map<Long, String> canonical = new LinkedHashMap<>();
+        for (Object value : snapshots) {
+            Map<String, Object> source = JsonUtils.copy(JsonUtils.map(value));
+            String id = JsonUtils.text(source.get("id"));
+            String type = JsonUtils.text(source.get("type"));
+            if (List.of("SESSION_RAG", "MEMORY").contains(type)) {
+                Map<String, Object> record = "MEMORY".equals(type)
+                    ? evidenceDao.selectOwnerMemory(Long.valueOf(id.replaceFirst("^memory:", "")), owner)
+                    : evidenceDao.selectOwnerRecord(Long.valueOf(id), owner);
+                if (record == null || !(record.get("access_level") instanceof Number accessLevel) || accessLevel.intValue() > level)
+                    continue;
+                Long messageId = "MEMORY".equals(type)
+                    ? ((Number) record.get("session_record_id")).longValue() : Long.valueOf(id);
+                List<Object> current = getConversationWindow(owner, actor, false, level, messageId, 0, 0);
+                if (current.isEmpty() || JsonUtils.bool(JsonUtils.path(current.getFirst(), "restricted"))) continue;
+                List<Object> contextIds = new ArrayList<>(JsonUtils.list(source.get("contextIds")));
+                source.putAll(JsonUtils.map(current.getFirst()));
+                source.put("contextIds", contextIds);
+                source.put("id", id);
+                source.put("type", type);
+                canonical.putIfAbsent(messageId, id);
+            }
+            sources.put(id, source);
+        }
+
+        List<Long> anchors = new ArrayList<>();
+        for (Object cited : citedIds) {
+            Map<String, Object> source = sources.get(JsonUtils.text(cited));
+            if (source == null || !List.of("SESSION_RAG", "MEMORY").contains(JsonUtils.text(source.get("type")))) continue;
+            Long id = Long.valueOf(JsonUtils.text(source.get("messageId")));
+            if (!anchors.contains(id)) anchors.add(id);
+        }
+        Set<Long> documents = new LinkedHashSet<>();
+        if (!anchors.isEmpty() && isKnowledgeSearchAvailable()) {
+            for (Map<String, Object> record : knowledge.selectAllReliabilityContextRecords(owner, level, anchors)) {
+                Long anchorId = ((Number) record.get("anchor_id")).longValue();
+                Long messageId = ((Number) record.get("id")).longValue();
+                String anchorKey = canonical.get(anchorId);
+                String id = canonical.computeIfAbsent(messageId, ignored -> messageId.toString());
+                documents.add(((Number) record.get("document_id")).longValue());
+                if (!sources.containsKey(id)) {
+                    Map<String, Object> source = JsonUtils.object();
+                    source.put("id", id);
+                    source.put("messageId", messageId.toString());
+                    source.put("sessionId", String.valueOf(record.get("session_id")));
+                    source.put("type", "SESSION_RAG");
+                    source.put("scope", "OWNER_FACT");
+                    source.put("content", record.get("user_text"));
+                    source.put("userText", record.get("user_text"));
+                    source.put("assistantText", record.get("assistant_text"));
+                    sources.put(id, source);
+                }
+                if (!id.equals(anchorKey)) {
+                    Map<String, Object> anchor = sources.get(anchorKey);
+                    List<Object> contextIds = new ArrayList<>(JsonUtils.list(anchor.get("contextIds")));
+                    if (!contextIds.contains(id)) contextIds.add(id);
+                    anchor.put("contextIds", contextIds);
+                }
+            }
+        }
+        // 현재 조회 가능한 같은 대화방의 관련 원문만 평가 묶음에 남긴다.
+        for (Map<String, Object> source : sources.values()) {
+            List<Object> valid = new ArrayList<>();
+            for (Object value : JsonUtils.list(source.get("contextIds"))) {
+                Map<String, Object> related = sources.get(JsonUtils.text(value));
+                if (related != null && JsonUtils.text(source.get("sessionId")).equals(JsonUtils.text(related.get("sessionId"))))
+                    valid.add(value);
+            }
+            source.put("contextIds", valid);
+        }
+        LoggerFactory.getLogger(getClass()).info("reliability_sources req={} citedIds={} documents={} sourceIds={}",
+            com.example.everme.common.Log.requestNumber(), citedIds, documents, sources.keySet());
+        return new ArrayList<>(sources.values());
+    }
+
   // 소유자의 최신 원문·삭제 상태·현재 등급을 다시 확인한 장기기억과 해석용 직전 문답만 반환한다.
   public List<Object> searchVerifiedArchivedMemories(String owner, String actor, String query, int level,
       KnowledgeToolSession session) {

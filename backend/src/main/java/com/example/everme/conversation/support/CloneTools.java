@@ -267,7 +267,7 @@ public class CloneTools {
     scope.put("viewerEmail", actor);
     scope.put("sessionId", sessionId); scope.put("knowledgeSession", session); scope.put("viewer", viewer);
     scope.put("knowledgeEnabled", retrieval.isKnowledgeSearchAvailable());
-    session.registerTool(budgeted(callback(owner, schemas.tool("searchOwnerRecords", "소유자 전체 대화방의 최신 100쌍 원문과 연결 문맥을 유사도 검색한다. 검색어는 현재 질문으로 서버가 생성한다. 첫 cursor는 빈 문자열. 다음 페이지는 이 도구가 반환한 nextCursor를 그대로 복사한다. ID나 검색어로 커서를 만들지 않는다. nextCursor가 없으면 다음 페이지를 요청하지 않는다.", Map.of("cursor", schemas.string())), scope,
+    session.registerTool(budgeted(callback(owner, schemas.tool("searchOwnerRecords", "소유자 전체 대화방의 최신 100쌍 원문과 연결 문맥을 유사도 검색한다. 완결된 질문은 원문을 사용하고 생략된 후속 질문만 서버가 문맥으로 보완한다. 첫 cursor는 빈 문자열. 다음 페이지는 이 도구가 반환한 nextCursor를 그대로 복사한다. ID나 검색어로 커서를 만들지 않는다. nextCursor가 없으면 다음 페이지를 요청하지 않는다.", Map.of("cursor", schemas.string())), scope,
         String.class), session, owner, actor, level));
     session.registerTool(budgeted(callback(owner, schemas.tool("readConversation", "검색 결과의 실제 문답 읽기. 처음에는 대상 문답과 필요한 직전 문맥만 읽고 생략·부정·후속 정정이 의심되면 범위를 확장한다. AI 발언은 질문 해석 문맥이며 사용자 사실이 아니다.",
         Map.of("messageId", schemas.string(), "beforePairs", schemas.integer(0, 5), "afterPairs", schemas.integer(0, 5))), scope,
