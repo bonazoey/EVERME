@@ -15,7 +15,6 @@ import org.springframework.ai.chat.prompt.Prompt;
 
 import com.example.everme.common.JsonUtils;
 import com.example.everme.exception.ApiException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 
 // Responses API의 추론·도구 호출 항목을 보존하는 Spring AI 모델 어댑터다.
 public final class ResponsesChatModel implements ChatModel {
@@ -23,37 +22,19 @@ public final class ResponsesChatModel implements ChatModel {
     public static final String RAW_RESPONSE = "everme.responses.raw";
     private final AiTransport transport;
 
-    // 생성자
-    // 요청 본문은 Map으로 만들어 RestClient의 Jackson 변환기가 직렬화하므로 ObjectMapper를 따로 쓰지 않는다.
-    public ResponsesChatModel(ObjectMapper json, AiTransport transport) {
+    // Responses 요청을 보낼 HTTP 처리 객체를 보관한다.
+    public ResponsesChatModel(AiTransport transport) {
         this.transport = transport;
     }
 
+    // 요청을 Responses 형식으로 보내고 답변·도구 호출·사용량을 Spring AI 형식으로 바꾼다.
     @Override
     public ChatResponse call(Prompt prompt) {
         if (!(prompt.getOptions() instanceof ResponsesOptions options)) {
             throw new IllegalArgumentException("Responses options required");
         }
-        Map<String, Object> body = JsonUtils.object();
-        body.put("model", options.getModel());
-        body.put("store", false);
-        if (!options.getEffort().isBlank()) {
-            JsonUtils.child(body, "reasoning").put("effort", options.getEffort());
-        }
-        body.put("instructions", prompt.getSystemMessage().getText());
-        body.put("input", options.getInput());
-        body.put(
-                "text",
-                Map.of(
-                        "format",
-                        Map.of(
-                                "type", "json_schema",
-                                "name", "everme",
-                                "strict", true,
-                                "schema", options.getSchema())));
-        body.put("tools", options.getTools());
-        body.put("parallel_tool_calls", false);
-        Map<String, Object> raw = transport.executeRequest("/responses", body);
+        Map<String, Object> raw = transport.executeRequest("/responses",
+                options.requestBody(prompt.getSystemMessage().getText(), false));
         if (raw == null || !"completed".equals(JsonUtils.text(raw.get("status")))) {
             throw ApiException.badGateway("모델 응답이 완료되지 않았습니다.");
         }

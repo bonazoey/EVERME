@@ -201,8 +201,8 @@ class AssessmentThresholdTests {
 
     @BeforeEach
     void setup() {
-      when(members.requireAuthenticatedEmail("Bearer viewer")).thenReturn("viewer");
-      when(members.requireAuthenticatedEmail(null)).thenThrow(new ApiException(401, "login"));
+      when(members.email("Bearer viewer")).thenReturn("viewer");
+      when(members.email(null)).thenThrow(new ApiException(401, "login"));
       when(access.requireParticipantConversationOwner("viewer", 1L)).thenReturn("owner");
       when(access.requireParticipantConversationOwner("viewer", 2L)).thenThrow(new ApiException(404, "missing"));
       when(access.requireCloneAccess("owner", "viewer")).thenReturn(2);
@@ -284,13 +284,13 @@ class AssessmentThresholdTests {
   @Test
   void manualRefreshRegistersPersistentWorkWithoutRunningModels() {
     ApiMemberContext members = mock(ApiMemberContext.class);
-    when(members.requireAuthenticatedEmail("Bearer test")).thenReturn("owner");
+    when(members.email("Bearer test")).thenReturn("owner");
     AnalysisService analysis = mock(AnalysisService.class);
     AssessmentService assessments = mock(AssessmentService.class);
     AnalysisJobService jobs = mock(AnalysisJobService.class);
     when(jobs.registerJob("owner")).thenReturn(java.util.Map.of("jobId", "1", "status", "running"));
     AnalysisController controller = new AnalysisController(members, analysis, jobs);
-    var response = controller.registerAnalysisJob("Bearer test");
+    var response = controller.createAnalysisJob("Bearer test");
     assertEquals(202, response.getStatusCode().value());
     assertEquals("1", response.getBody().get("jobId"));
     verify(jobs).registerJob("owner");
@@ -336,18 +336,23 @@ class AssessmentThresholdTests {
   }
   @ParameterizedTest
   @ValueSource(ints = {0, 1, 19})
-  void initialAssessmentSkipsFewerThanTwentyAnalyzedPairs(int count) {
+  void unassessedPairCountDoesNotTriggerAi(int count) {
     setup(count);
-    service.assessIfChanged("owner");
+    when(profiles.selectLatestCloneAssessment("owner")).thenReturn(null);
+    assertEquals(count, service.countUnassessedPairs("owner"));
     verifyNoInteractions(ai);
   }
 
   @Test
-  void twentiethPairAllowsInitialLlmAssessment() {
+  void queuedAssessmentUsesStoredInputAndPropagatesAiFailure() {
     setup(20);
     RuntimeException reachedLlm = new IllegalStateException("LLM boundary reached");
     when(ai.structured(anyString(), anyString(), anyMap(), any(), anyMap())).thenThrow(reachedLlm);
-    assertSame(reachedLlm, assertThrows(RuntimeException.class, () -> service.assessIfChanged("owner")));
+    Map<String, Object> snapshot = service.captureSnapshot("owner");
+    Runnable beforeSave = mock(Runnable.class);
+    assertSame(reachedLlm, assertThrows(RuntimeException.class,
+        () -> service.evaluateAndSaveSnapshot("owner", snapshot, 1L, beforeSave)));
+    verifyNoInteractions(beforeSave);
   }
 
   @Test
@@ -374,6 +379,7 @@ class AssessmentThresholdTests {
   class ManualAnalysisJobs {
     private final com.example.everme.clone.dao.AnalysisJobDao jobs = mock(com.example.everme.clone.dao.AnalysisJobDao.class);
     private final TransactionTemplate transaction = mock(TransactionTemplate.class);
+    private final com.example.everme.clone.support.AnalysisJobEvents events = mock(com.example.everme.clone.support.AnalysisJobEvents.class);
     private AnalysisJobService worker;
 
     @BeforeEach
@@ -393,7 +399,86 @@ class AssessmentThresholdTests {
       when(jobs.selectJob(1L, "owner")).thenReturn(job);
       when(jobs.selectCounts(1L)).thenReturn(Map.of());
       worker = new AnalysisJobService(jobs, mock(SessionDao.class), messages, analysis, service,
-          new ObjectMapper(), transaction);
+          new ObjectMapper(), transaction, events);
+    }
+
+    @Test
+    void progressNotificationWaitsForCommit() {
+      when(jobs.selectJobForUpdate(1L)).thenReturn(Map.of("status", "failed"));
+      when(events.hasSubscribers(1L)).thenReturn(true);
+      org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+      org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+      try {
+        worker.registerJob("owner");
+        verify(events, never()).publish(anyLong(), anyMap());
+        var callbacks = org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations();
+        for (var callback : callbacks) callback.afterCommit();
+        verify(events, timeout(3000)).publish(eq(1L), argThat(state -> "running".equals(state.get("status"))));
+      } finally {
+        org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+      }
+    }
+
+    @Test
+    void rollbackDoesNotPublishProgress() {
+      when(jobs.selectJobForUpdate(1L)).thenReturn(Map.of("status", "failed"));
+      org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(true);
+      org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+      try {
+        worker.registerJob("owner");
+        for (var callback : org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()) {
+          callback.afterCompletion(org.springframework.transaction.support.TransactionSynchronization.STATUS_ROLLED_BACK);
+        }
+        verifyNoInteractions(events);
+      } finally {
+        org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        org.springframework.transaction.support.TransactionSynchronizationManager.setActualTransactionActive(false);
+      }
+    }
+
+    @Test
+    void subscriptionRejectsAnotherOwnersJobBeforeRegisteringEmitter() {
+      when(jobs.selectJob(1L, "other")).thenReturn(null);
+      assertThrows(ApiException.class, () -> worker.subscribe("other", 1L));
+      verify(events, never()).subscribe(anyLong(), any());
+    }
+
+    @Test
+    void eventStreamBroadcastsChangesIgnoresOlderRevisionsAndRestoresCompletedState() throws Exception {
+      var broker = new com.example.everme.clone.support.AnalysisJobEvents();
+      var state = new java.util.concurrent.atomic.AtomicReference<Map<String, Object>>(
+          Map.of("jobId", "1", "revision", "2", "status", "running"));
+      var api = mock(AnalysisJobService.class);
+      var members = mock(ApiMemberContext.class);
+      when(members.email(any())).thenReturn("owner");
+      when(api.subscribe("owner", 1L)).thenAnswer(call -> broker.subscribe(1L, state::get));
+      var mvc = MockMvcBuilders.standaloneSetup(new AnalysisController(members, analysis, api)).build();
+      try {
+        var first = mvc.perform(MockMvcRequestBuilders.get("/api/analysis/jobs/1/events"))
+            .andExpect(MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        var second = mvc.perform(MockMvcRequestBuilders.get("/api/analysis/jobs/1/events")).andReturn();
+        broker.publish(1L, state.get());
+        broker.publish(1L, Map.of("jobId", "1", "revision", "1", "status", "failed"));
+        broker.keepAlive();
+        state.set(Map.of("jobId", "1", "revision", "3", "status", "completed"));
+        broker.publish(1L, state.get());
+        for (var response : List.of(first, second)) {
+          response.getAsyncResult(3000);
+          String body = response.getResponse().getContentAsString();
+          assertEquals(1, body.split("event:progress", -1).length - 1);
+          assertTrue(body.contains(":keep-alive"));
+          assertTrue(body.contains("event:done"));
+          assertTrue(body.contains("completed"));
+          assertFalse(body.contains("failed"));
+        }
+        assertFalse(broker.hasSubscribers(1L));
+        var reconnected = mvc.perform(MockMvcRequestBuilders.get("/api/analysis/jobs/1/events")).andReturn();
+        assertTrue(reconnected.getResponse().getContentAsString().contains("event:done"));
+        assertFalse(broker.hasSubscribers(1L));
+      } finally {
+        broker.close();
+      }
     }
 
     @org.junit.jupiter.api.AfterEach
@@ -477,7 +562,7 @@ class AssessmentThresholdTests {
     @BeforeEach
     void configure() {
       ApiMemberContext members = mock(ApiMemberContext.class);
-      when(members.requireAuthenticatedEmail(any())).thenReturn("owner");
+      when(members.email(any())).thenReturn("owner");
       mvc = MockMvcBuilders.standaloneSetup(new AnalysisController(members, analysis, jobs))
           .setControllerAdvice(new ApiErrorHandler()).build();
     }
@@ -489,7 +574,7 @@ class AssessmentThresholdTests {
           ApiException.notFound("missing"), ApiException.conflict("conflict"),
           ApiException.badGateway("upstream"), ApiException.serviceUnavailable("unavailable"))) {
         doThrow(exception).when(jobs).registerJob("owner");
-        mvc.perform(MockMvcRequestBuilders.post("/api/analysis/refresh"))
+        mvc.perform(MockMvcRequestBuilders.post("/api/analysis/jobs"))
             .andExpect(MockMvcResultMatchers.status().is(exception.status()))
             .andExpect(MockMvcResultMatchers.jsonPath("$.message").value(exception.getMessage()));
       }
@@ -497,10 +582,10 @@ class AssessmentThresholdTests {
 
     @Test
     void mvcBindingAndMethodErrorsKeepTheirStatusAndHeaders() throws Exception {
-      mvc.perform(MockMvcRequestBuilders.get("/api/analysis/jobs/not-a-number"))
+      mvc.perform(MockMvcRequestBuilders.get("/api/analysis/jobs/not-a-number/events"))
           .andExpect(MockMvcResultMatchers.status().isBadRequest())
           .andExpect(MockMvcResultMatchers.jsonPath("$.message").exists());
-      mvc.perform(MockMvcRequestBuilders.put("/api/analysis/refresh"))
+      mvc.perform(MockMvcRequestBuilders.put("/api/analysis/jobs"))
           .andExpect(MockMvcResultMatchers.status().isMethodNotAllowed())
           .andExpect(MockMvcResultMatchers.header().string("Allow", "POST"))
           .andExpect(MockMvcResultMatchers.jsonPath("$.message").exists());
@@ -509,7 +594,7 @@ class AssessmentThresholdTests {
     @Test
     void unexpectedErrorsDoNotExposeTheirDetailsOrBecomeBadRequests() throws Exception {
       when(jobs.registerJob("owner")).thenThrow(new IllegalArgumentException("secret SQL or token"));
-      mvc.perform(MockMvcRequestBuilders.post("/api/analysis/refresh"))
+      mvc.perform(MockMvcRequestBuilders.post("/api/analysis/jobs"))
           .andExpect(MockMvcResultMatchers.status().isInternalServerError())
           .andExpect(MockMvcResultMatchers.jsonPath("$.message").value("서버 오류가 발생했습니다. 잠시 후 다시 시도해 주세요."));
     }
@@ -517,13 +602,13 @@ class AssessmentThresholdTests {
     @Test
     void frameworkUploadAndMediaErrorsUseJsonWithoutLosingHeaders() throws Exception {
       when(jobs.registerJob("owner")).thenThrow(new org.springframework.web.multipart.MaxUploadSizeExceededException(10));
-      mvc.perform(MockMvcRequestBuilders.post("/api/analysis/refresh"))
+      mvc.perform(MockMvcRequestBuilders.post("/api/analysis/jobs"))
           .andExpect(MockMvcResultMatchers.status().is(413))
           .andExpect(MockMvcResultMatchers.jsonPath("$.message").exists());
       doAnswer(invocation -> { throw new org.springframework.web.HttpMediaTypeNotSupportedException(
           org.springframework.http.MediaType.TEXT_PLAIN, List.of(org.springframework.http.MediaType.APPLICATION_JSON));
       }).when(jobs).registerJob("owner");
-      mvc.perform(MockMvcRequestBuilders.post("/api/analysis/refresh"))
+      mvc.perform(MockMvcRequestBuilders.post("/api/analysis/jobs"))
           .andExpect(MockMvcResultMatchers.status().isUnsupportedMediaType())
           .andExpect(MockMvcResultMatchers.header().string("Accept", "application/json"));
     }

@@ -42,7 +42,7 @@ public class InvitationController {
     @PostMapping("")
     public ResponseEntity<?> sendInvitation(@RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody InvitationRequest request) {
-        String owner = members.requireAuthenticatedEmail(authorization);
+        String owner = members.email(authorization);
         return ResponseEntity.status(HttpStatus.CREATED).body(new ApiResponse(
                 service().sendInvitation(owner, request.getEmail(), request.getMaxAccessLevel(), request.getGroupId())));
     }
@@ -50,7 +50,7 @@ public class InvitationController {
     /** FR-073: 받은 초대 목록. 수가 많지 않아 전체를 최신순으로 반환한다. */
     @GetMapping("/viewer")
     public ResponseEntity<?> getReceivedInvitations(@RequestHeader(value = "Authorization", required = false) String authorization) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         return ResponseEntity.ok(new ApiResponse(service().getReceivedInvitations(viewer)));
     }
 
@@ -58,7 +58,7 @@ public class InvitationController {
     @PatchMapping("/viewer/{invitationId}")
     public ResponseEntity<?> respondToInvitation(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("invitationId") Long invitationId, @Valid @RequestBody InvitationResponseRequest request) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         return ResponseEntity.ok(new ApiResponse(service().respondToInvitation(viewer, invitationId, request.getDecision())));
     }
 }

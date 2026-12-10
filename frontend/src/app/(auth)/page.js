@@ -101,8 +101,8 @@ const LoginPage = () => {
   };
   return (
     <>
-      <h2>서비스 소개 및 로그인</h2>
-      <p className="ui-muted text-muted">나의 이야기를 이어가 볼까요?</p>
+      <h2>LOGIN</h2>
+      {/* <p className="ui-muted text-muted">나의 이야기를 이어가 볼까요?</p> */}
       {challenge && <form onSubmit={confirmCode} className="mt-11 space-y-5">
         <p>이메일로 받을 6자리 로그인 인증번호를 입력해 주세요. 메일 도착까지 잠시 걸릴 수 있어요.</p>
         <Field label="인증번호" name="code" value={code} onChange={(event) => setCode(event.target.value)}

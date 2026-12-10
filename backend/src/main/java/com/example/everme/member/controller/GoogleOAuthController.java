@@ -86,7 +86,7 @@ public class GoogleOAuthController {
     @GetMapping(value = "/connection", produces = MediaType.ALL_VALUE)
     public ResponseEntity<Map<String, Boolean>> getGoogleConnection(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(Map.of("connected", googleOAuthService.isConnected(email)));
     }
@@ -96,7 +96,7 @@ public class GoogleOAuthController {
     public ResponseEntity<Map<String, String>> startGoogleConnection(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             HttpServletRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         if (googleOAuthService.isConnected(email)) {
             return ResponseEntity.status(409).build();
         }
@@ -113,7 +113,7 @@ public class GoogleOAuthController {
     public ResponseEntity<Void> disconnectGoogleAccount(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody GoogleConnectionDeleteRequest body) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         Member login = new Member();
         login.setEmail(email);
         login.setPassword(body.getPassword());

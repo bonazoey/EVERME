@@ -6,7 +6,7 @@ import com.example.everme.member.service.MemberDataService;
 import com.example.everme.conversation.support.MessageWriter;
 import com.example.everme.conversation.support.ConversationTitles;
 import com.example.everme.clone.support.Catalog;
-import com.example.everme.clone.support.Validation;
+import com.example.everme.common.TextValidation;
 import com.example.everme.conversation.support.AnswerEvidence;
 import com.example.everme.conversation.support.KnowledgeToolSession;
 import com.example.everme.conversation.support.AnswerClaims;
@@ -467,7 +467,7 @@ public class CloneConversationService {
 
   private Map<String, Object> answerInternal(String user, String actor, Long sessionId, String question, int maxAccessLevel, ViewerAnswerControl control) {
     Instant receivedAt = Instant.now();
-    Validation.text(question, 4000, "질문");
+    TextValidation.text(question, 4000, "질문");
     if (maxAccessLevel < 1 || maxAccessLevel > ConversationAccessService.OWNER_LEVEL) {
       throw ApiException.badGateway("접근 등급이 올바르지 않습니다.");
     }

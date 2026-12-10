@@ -1,5 +1,7 @@
 package com.example.everme.conversation.service;
 
+import com.example.everme.common.TextValidation;
+
 import com.example.everme.access.service.ConversationAccessService;
 
 import java.util.ArrayList;
@@ -10,7 +12,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import java.time.Instant;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import jakarta.annotation.PreDestroy;
@@ -29,7 +30,6 @@ import java.util.LinkedHashSet;
 import com.example.everme.conversation.dao.EvidenceDao;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -45,7 +45,6 @@ import com.example.everme.conversation.dao.MessageDao;
 import com.example.everme.conversation.dao.SessionDao;
 import com.example.everme.exception.ApiException;
 import com.example.everme.conversation.support.MessageWriter;
-import com.example.everme.clone.support.Validation;
 
 // 장기기억 보관과 소유자·정보이용자 범위별 벡터 검색을 담당한다.
 @Service
@@ -142,7 +141,7 @@ public class ConversationKnowledgeService {
 
   // 선택한 소유자의 장기기억만 벡터 검색한다.
   public List<Document> searchArchivedMemories(String owner, String question, int maxAccessLevel) {
-    List<Object> activeIds = new ArrayList<>();
+    List<Object> activeIds = new java.util.ArrayList<>();
     for (String id : memoryDao.selectAllActiveArchivedMessageIds(owner))
       activeIds.add(id);
     if (activeIds.isEmpty())
@@ -160,7 +159,7 @@ public class ConversationKnowledgeService {
 
   // 삭제되지 않은 본인 대화의 사용자 발언만 답변의 참고 자료로 제공한다.
   public List<String> searchRelatedOwnerMessages(String owner, Long currentSession, String question) {
-    List<Document> found = new ArrayList<>(searchOwnerMessages(owner, null, question));
+    List<Document> found = new java.util.ArrayList<>(searchOwnerMessages(owner, null, question));
     List<Object> archivedIds = new ArrayList<>();
     archivedIds.addAll(memoryDao.selectAllActiveArchivedMessageIds(owner));
     if (!archivedIds.isEmpty()) {
@@ -263,7 +262,7 @@ public class ConversationKnowledgeService {
 
   // 재실행 가능한 원문 재임베딩·문맥 인덱싱. LLM 호출 중 DB 잠금을 유지하지 않는다.
   public void indexConversation(Long sessionId) {
-    String lease = UUID.randomUUID().toString();
+    String lease = java.util.UUID.randomUUID().toString();
     boolean acquired = Boolean.TRUE.equals(tx.execute(status -> {
       Map<String, Object> current = knowledge.selectSessionForUpdate(sessionId);
       if (current == null || !Boolean.TRUE.equals(current.get("is_active")))
@@ -375,7 +374,7 @@ public class ConversationKnowledgeService {
         level = Math.max(level, ((Number) pair.get("access_level")).intValue());
       }
       String content = JsonUtils.text(result.get("content"));
-      Validation.text(content, 12000, "검색 문장");
+      TextValidation.modelText(content, 12000, "검색 문장");
       ConversationSearchDocuments document = new ConversationSearchDocuments();
       document.setSessionId(sessionId);
       document.setSegmentNo(segment);
@@ -386,8 +385,8 @@ public class ConversationKnowledgeService {
       document.setStatus("READY");
       document.setIndexVersion(1);
       document.setSourceFingerprint(fingerprint(document.getSources()));
-      String raw = MessageWriter.formatConversationContent(JsonUtils.text(next.get("opening_question")),
-          String.valueOf(next.get("user_text")), String.valueOf(next.get("assistant_text")));
+      String raw = MessageWriter.formatConversationContent(String.valueOf(next.get("user_text")),
+          String.valueOf(next.get("assistant_text")));
       String rawEmbedding = "1".equals(next.get("raw_version")) ? null
           : Vectors.format(ai.embed(List.of(raw)).getFirst());
       long expectedThrough = through;
@@ -447,8 +446,8 @@ public class ConversationKnowledgeService {
         if ("1".equals(pair.get("raw_version")))
           continue;
         missing.add(pair);
-        texts.add(MessageWriter.formatConversationContent(JsonUtils.text(pair.get("opening_question")),
-            String.valueOf(pair.get("user_text")), String.valueOf(pair.get("assistant_text"))));
+        texts.add(MessageWriter.formatConversationContent(String.valueOf(pair.get("user_text")),
+            String.valueOf(pair.get("assistant_text"))));
       }
       if (texts.isEmpty())
         continue;
@@ -505,7 +504,7 @@ public class ConversationKnowledgeService {
         if (first != 0 || existing == 0)
           segment++;
         String content = JsonUtils.text(JsonUtils.path(value, "content"));
-        Validation.text(content, 12000, "검색 문장");
+        TextValidation.modelText(content, 12000, "검색 문장");
         List<Object> sources = new ArrayList<>();
         int level = 1, globalStart = start + first;
         for (Map<String, Object> pair : pairs.subList(Math.max(0, globalStart - 3), globalStart)) {
@@ -572,7 +571,7 @@ public class ConversationKnowledgeService {
     try {
       return HexFormat.of()
           .formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8)));
-    } catch (NoSuchAlgorithmException failure) {
+    } catch (java.security.NoSuchAlgorithmException failure) {
       throw new IllegalStateException(failure);
     }
   }
@@ -586,7 +585,7 @@ public class ConversationKnowledgeService {
   public List<Map<String, Object>> searchRecords(String owner, String actor, Long viewerSession, int level,
       String query, List<String> keywords, boolean recent, int offset) {
     requireAccess(owner, actor, level);
-    Validation.text(query, 1000, "검색어");
+    TextValidation.text(query, 1000, "검색어");
     if (offset < 0 || offset > 100)
       throw ApiException.badGateway("검색 범위를 확인해 주세요.");
     List<String> escaped = normalizeKeywordPatterns(keywords);

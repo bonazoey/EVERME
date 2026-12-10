@@ -55,8 +55,8 @@ SQL은 `src/main/resources/mybatis/mapper`에 있고 `mybatis_config.xml`에서 
 - `OwnerConversationService`: 대화 생성·저장, 기록·주제·정정·재생성 관리. 컨트롤러 기본 경로 `/api/owner`.
 - `OwnerConversationService`는 dev의 대화·스트리밍·음성 처리를 유지하고 저장 후 문맥 동기화를 비동기로 수행합니다. 분석 작업은 버튼 요청으로만 등록합니다. 분석·평가와 수동 작업 등록은 `AnalysisJobService`가 처리합니다.
 - `AnalysisService`: 대화 구간 분석, 프로필 조회·초기화·점수 병합·저장.
-- `AssessmentService`: 프로필 정보 충분성 평가, 전체·영역별 평가 저장, 평가·통계·추천 질문 조회. 최초 평가는 분석·반영된 대화가 20쌍 이상일 때, 이후 평가는 마지막 평가 이후 회원 전체에서 20쌍 이상 새로 반영됐을 때 실행합니다. 잔여 대화의 분석·저장은 유지하며, 평가 스냅샷에 반영 원문 ID를 저장해 다음 기준으로 사용합니다. 이전 스냅샷은 마지막 평가 근거 ID 이후 원문을 신규로 취급합니다.
-- `AnalysisController`: `/api/analysis/refresh` 수동 갱신, `/api/analysis/{domain}/elements` 영역별 요소 점수 조회.
+- `AssessmentService`: 작업에 저장된 입력으로 프로필 정보 충분성을 평가하고 전체·영역별 결과를 저장하며, 평가·통계·추천 질문을 조회합니다. 평가 시점은 `AnalysisJobService`가 최대 100쌍 단위로 정하고 마지막 20~99쌍도 평가하며, 20쌍 미만은 이월합니다. 평가 입력에는 반영 원문 ID를 보존하고, 이전 데이터에 전체 ID 기록이 없으면 마지막 평가 근거 ID 이후 원문을 신규로 취급합니다. 자세한 기준은 [분석·평가 작업](docs/ANALYSIS_JOBS.md)을 참고합니다.
+- `AnalysisController`: `/api/analysis/jobs` 수동 갱신, `/api/analysis/domains/{domain}/elements` 영역별 요소 점수 조회.
 - `CloneController`: `/api/clone` 대시보드 조회, `/api/viewer/clones` 이용 가능한 클론 목록 조회.
 - `InvitationService`: `/api/invitation`, `/api/invitation/viewer` 등록·조회·수락·거절. 수락과 권한 부여는 같은 트랜잭션.
 - `ConversationAccessService`: 활성 클론 권한·대화 참여자 확인.
@@ -96,4 +96,4 @@ SQL은 `src/main/resources/mybatis/mapper`에 있고 `mybatis_config.xml`에서 
 
 메소드는 조회(get), 검색(search), 생성·등록(create/register), 변경·저장(update/save), 검증(require/validate)을 구분합니다. DAO 메소드와 XML statement ID는 동일하게 유지합니다. 모델에 노출하는 도구 이름과 외부 인터페이스 메소드명은 유지했습니다.
 
-접근 이력은 `/api/access/history`, 변경사항 일괄 저장은 `/api/access/changes`, 개인·그룹 등급 변경은 `.../level`입니다. 음성 입력은 업로드 없이 `/api/owner/realtime`·`/api/viewer/realtime` 실시간 연결에서 전사하며, 요약·최근 문맥은 `/api/viewer/{conversationId}/context`입니다. Google 연동은 `/api/member/oauth/google/connection`에서 GET·POST·DELETE로 구분하며, 해제 요청의 비밀번호는 DELETE 본문으로 받습니다. 기존 분석 등록·구독 결합 경로 `/api/analysis/refresh/stream`은 호환용으로 유지하고 신규 호출에서는 등록과 구독을 나눕니다.
+접근 이력은 `/api/access/history`, 변경사항 일괄 저장은 `/api/access/changes`, 개인·그룹 등급 변경은 `.../level`입니다. 음성 입력은 업로드 없이 `/api/owner/realtime`·`/api/viewer/realtime` 실시간 연결에서 전사하며, 요약·최근 문맥은 `/api/viewer/{conversationId}/context`입니다. Google 연동은 `/api/member/oauth/google/connection`에서 GET·POST·DELETE로 구분하며, 해제 요청의 비밀번호는 DELETE 본문으로 받습니다. 분석은 `/api/analysis/jobs`로 등록하고 `/api/analysis/jobs/{jobId}/events`로 진행 상태를 구독합니다.

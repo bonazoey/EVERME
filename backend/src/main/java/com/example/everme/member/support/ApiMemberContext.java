@@ -23,7 +23,7 @@ public class ApiMemberContext {
   }
 
   // JWT 서명·만료와 DB 회원 활성 상태를 함께 확인한다.
-  public String requireAuthenticatedEmail(String authorization) {
+  public String email(String authorization) {
     if (authorization == null) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다.");
     }

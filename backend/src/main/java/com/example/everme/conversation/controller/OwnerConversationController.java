@@ -58,7 +58,7 @@ public class OwnerConversationController {
     @PostMapping(value = "/realtime", consumes = "application/sdp")
     public ResponseEntity<Map<String, String>> connectRealtime(
             @RequestHeader(value = "Authorization", required = false) String authorization, @RequestBody String sdp) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         return ResponseEntity.ok().header("Cache-Control", "no-store").body(audioService.connectRealtime(email, sdp));
     }
 
@@ -67,7 +67,7 @@ public class OwnerConversationController {
     public ResponseEntity<Void> disconnectRealtime(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("id") UUID id) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         audioService.disconnectRealtime(email, id);
         return ResponseEntity.noContent().build();
     }
@@ -77,7 +77,7 @@ public class OwnerConversationController {
     public ResponseEntity<List<QueryResponse.Session>> list(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @ModelAttribute ConversationListRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         int page = request.getPage();
         int size = request.getSize();
         List<QueryResponse.Session> sessions = conversationService.getConversations(email);
@@ -92,7 +92,7 @@ public class OwnerConversationController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @ModelAttribute ConversationStreamRequest options,
             @Valid @RequestBody MessageRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         return stream(email, null, options, request);
     }
 
@@ -103,7 +103,7 @@ public class OwnerConversationController {
             @PathVariable Long conversationId,
             @Valid @ModelAttribute ConversationStreamRequest options,
             @Valid @RequestBody MessageRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         return stream(email, conversationId, options, request);
     }
 
@@ -112,7 +112,7 @@ public class OwnerConversationController {
     public ResponseEntity<Void> stopStream(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable UUID requestId) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         if (!conversationService.cancelReplyGeneration(email, requestId)) {
             return ResponseEntity.notFound().build();
         }
@@ -124,7 +124,7 @@ public class OwnerConversationController {
     public ResponseEntity<QueryResponse.Detail> detail(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         QueryResponse.Detail detail = QueryResponse.Detail.from(conversationService.getConversation(email, conversationId));
         return ResponseEntity.ok(detail);
     }
@@ -135,7 +135,7 @@ public class OwnerConversationController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable Long conversationId,
             @Valid @RequestBody TitleRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         Sessions session = sessionEntity(conversationId);
         session.setTopic(request.getTitle());
         conversationService.rename(email, session);
@@ -147,7 +147,7 @@ public class OwnerConversationController {
     public ResponseEntity<Void> deactivate(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId) {
-        conversationService.deactivate(apiMemberContext.requireAuthenticatedEmail(authorization), conversationId);
+        conversationService.deactivate(apiMemberContext.email(authorization), conversationId);
         return ResponseEntity.noContent().build();
     }
 
@@ -157,7 +157,7 @@ public class OwnerConversationController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable Long conversationId,
             @PathVariable Long messageId) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         conversationService.getAssistantText(email, conversationId, messageId);
         audioService.cancelAudioGeneration(email, conversationId, messageId);
         return ResponseEntity.noContent().build();
@@ -171,7 +171,7 @@ public class OwnerConversationController {
             @PathVariable Long messageId,
             @Valid @ModelAttribute ConversationStreamRequest options,
             @Valid @RequestBody MessageRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         SessionMessages message = messageEntity(conversationId, messageId);
         message.setUserText(request.getContent());
         SseEmitter emitter = new SseEmitter(180_000L);
@@ -186,7 +186,7 @@ public class OwnerConversationController {
             @PathVariable Long conversationId,
             @PathVariable Long messageId,
             @Valid @ModelAttribute ConversationStreamRequest options) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         SseEmitter emitter = new SseEmitter(180_000L);
         return sse(emitter, conversationService.startRewriteStream(email, options.getRequestId(),
                 messageEntity(conversationId, messageId), true, new OwnerSseEvents(emitter)));
@@ -198,7 +198,7 @@ public class OwnerConversationController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable Long conversationId,
             @PathVariable Long messageId) {
-        boolean deleted = conversationService.deactivateMessage(apiMemberContext.requireAuthenticatedEmail(authorization),
+        boolean deleted = conversationService.deactivateMessage(apiMemberContext.email(authorization),
                 conversationId, messageId);
         return ResponseEntity.ok(Map.of("conversationDeleted", deleted));
     }
@@ -208,7 +208,7 @@ public class OwnerConversationController {
     public ResponseEntity<byte[]> previewVoice(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("voice") String voice) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
                 .cacheControl(CacheControl.noStore()).body(audioService.getVoicePreview(email, voice));
     }
@@ -220,7 +220,7 @@ public class OwnerConversationController {
             @PathVariable Long conversationId,
             @PathVariable Long messageId,
             @Valid @ModelAttribute MessageAudioRequest request) {
-        String email = apiMemberContext.requireAuthenticatedEmail(authorization);
+        String email = apiMemberContext.email(authorization);
         Integer segment = request.getSegment();
         String answer = conversationService.getAssistantText(email, conversationId, messageId);
         // segment가 없으면 답변 전체를 한 구간으로 읽는다. 음수는 MessageAudioRequest(@Min(0))에서 거절한다.
@@ -244,7 +244,7 @@ public class OwnerConversationController {
     @GetMapping("/topics")
     public ResponseEntity<?> getSuggestedTopics(
             @RequestHeader(value = "Authorization", required = false) String authorization) {
-        return ResponseEntity.ok(conversationService.getSuggestedQuestions(apiMemberContext.requireAuthenticatedEmail(authorization)));
+        return ResponseEntity.ok(conversationService.getSuggestedQuestions(apiMemberContext.email(authorization)));
     }
 
     // 경로의 대화방·메시지 ID로 서비스에 전달할 메시지 식별자를 구성한다.

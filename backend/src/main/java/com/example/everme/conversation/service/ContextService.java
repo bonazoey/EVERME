@@ -19,7 +19,7 @@ import com.example.everme.conversation.entity.Context;
 import com.example.everme.conversation.entity.ContextSummaries;
 import com.example.everme.exception.ApiException;
 import com.example.everme.clone.prompt.AnalysisPrompts;
-import com.example.everme.clone.support.Validation;
+import com.example.everme.common.TextValidation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /** 최근 20쌍 문맥을 JDBC에 보존하고 20쌍 단위 요약을 최근 5개로 제한한다. */
@@ -212,7 +212,7 @@ public class ContextService {
               request,
               schemas.object(Map.of("summary", schemas.string())));
       String summary = JsonUtils.text(result.data().get("summary"));
-      Validation.text(summary, 1000, "대화 요약");
+      TextValidation.modelText(summary, 1000, "대화 요약");
       tx.executeWithoutResult(
           status -> {
             String owner = sessionDao.selectSessionOwner(session);

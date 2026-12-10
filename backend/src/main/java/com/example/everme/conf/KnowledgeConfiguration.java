@@ -1,5 +1,13 @@
 package com.example.everme.conf;
 
+import com.example.everme.common.JsonUtils;
+
+import org.springframework.jdbc.core.ConnectionCallback;
+
+import java.util.HashMap;
+
+import java.util.Map;
+
 import org.apache.ibatis.mapping.BoundSql;
 
 import org.apache.ibatis.mapping.MappedStatement;
@@ -12,8 +20,6 @@ import java.io.InputStream;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.HashMap;
-import java.util.Map;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -23,11 +29,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.example.everme.conversation.dao.ConversationSearchDao;
-import com.example.everme.common.JsonUtils;
 import com.example.everme.conversation.service.ConversationKnowledgeService;
 import com.example.everme.conversation.service.CloneConversationService;
 import com.example.everme.conversation.service.OwnerConversationService;
@@ -39,7 +43,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
 public class KnowledgeConfiguration {
-    // 별도 웹 API 없이 관리자 CLI로 조사·마이그레이션·전체 이력 전환을 수행한다.
+    // knowledge.command가 있으면 지정한 관리 명령을 실행하고 서버를 종료한다. smoke는 실제 AI를 호출한다.
     @Bean
     @ConditionalOnProperty(name = "knowledge.command")
     CommandLineRunner knowledgeCommand(Environment environment, JdbcTemplate jdbc, TransactionTemplate tx,
@@ -163,7 +167,7 @@ public class KnowledgeConfiguration {
         };
     }
 
-    // 실행 계획의 소유자 필터·원문·벡터 값은 출력하지 않는다.
+    // 실행 계획에서 노드 종류·처리 행 수·반복 횟수를 출력한다. 원문과 필터 값은 출력하지 않는다.
     private static void printPlan(Map<String, Object> plan) {
         System.out.println("plan node=" + plan.get("Node Type") + " cte=" + plan.getOrDefault("CTE Name", "") + " rows="
                 + plan.get("Actual Rows") + " loops=" + plan.get("Actual Loops"));

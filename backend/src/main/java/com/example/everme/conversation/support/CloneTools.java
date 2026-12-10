@@ -24,7 +24,7 @@ import com.example.everme.clone.support.Catalog;
 import com.example.everme.conversation.service.ConversationKnowledgeService;
 import com.example.everme.clone.service.AnalysisService;
 
-import com.example.everme.clone.support.Validation;
+import com.example.everme.common.TextValidation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 // 서버가 선택한 소유자 범위를 도구에 고정하고 일반 기억·프로필 서비스를 호출한다.
@@ -110,7 +110,7 @@ public class CloneTools {
   public List<Object> searchViewerHistory(
       @ToolParam(description = "이전 대화 검색어") String query, ToolContext toolContext) {
     if (toolContext.getContext().containsKey("knowledgeSession")) return search(toolContext, query, List.of(), "ALL", "", true);
-    Validation.text(query, 1000, "검색어");
+    TextValidation.text(query, 1000, "검색어");
     String owner = owner(toolContext);
     if (!(toolContext.getContext().get("viewerEmail") instanceof String viewer)
         || !(toolContext.getContext().get("sessionId") instanceof Long session)) {
@@ -142,7 +142,7 @@ public class CloneTools {
       @ToolParam(description = "원문에 글자 그대로 들어 있을 만한 두 글자 이상 명사 1~5개") List<String> keywords,
       ToolContext toolContext) {
     String owner = owner(toolContext);
-    Validation.text(query, 1000, "검색어");
+    TextValidation.text(query, 1000, "검색어");
     int maxAccessLevel = maxAccessLevel(toolContext);
     // 답변 전 검색으로 이미 준 원문과 이번 도구 결과끼리 중복되지 않게 이미 실은 id를 모은다.
     Set<String> seen = knownSourceIds(toolContext);

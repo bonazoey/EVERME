@@ -41,7 +41,7 @@ class OwnerRequestBindingTest {
 
     @BeforeEach
     void setup() {
-        when(members.requireAuthenticatedEmail(any())).thenReturn("owner@example.test");
+        when(members.email(any())).thenReturn("owner@example.test");
         mvc = MockMvcBuilders.standaloneSetup(new OwnerConversationController(members, conversations, audio)).build();
     }
 

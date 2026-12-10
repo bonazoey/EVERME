@@ -92,14 +92,14 @@ public class ViewerConversationController {
     // FR-070
     @GetMapping("")
     public ResponseEntity<ApiResponse> getConversations(@RequestHeader(value = "Authorization", required = false) String authorization) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         return ResponseEntity.ok(new ApiResponse(conversations.getConversations(viewer)));
     }
 
     // 소유자 이메일로 대변인 세션을 시작한다. 이용자는 인증 회원으로 고정한다.
     @PostMapping("")
     public ResponseEntity<ApiResponse> createConversation(@RequestHeader(value = "Authorization", required = false) String authorization, @Valid @RequestBody ViewerConversationRequest request) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         if (request.getCloneId() != null) throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "클론 ID 조회는 아직 지원하지 않습니다. 소유자 이메일을 사용해 주세요.");
         String owner = request.getOwnerEmail();
         int accessLevel = checkAccess(owner, viewer, null, AccessHistoryService.CONVERSATION_START);
@@ -113,7 +113,7 @@ public class ViewerConversationController {
     // FR-070
     @GetMapping("/{conversationId}")
     public ResponseEntity<ApiResponse> getConversation(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         String owner = access.requireAccessibleConversationOwner(viewer, conversationId);
         int accessLevel = access.requireCloneAccess(owner, viewer);
         Map<String, Object> history = conversations.getConversationHistory(owner, viewer, conversationId, accessLevel);
@@ -130,7 +130,7 @@ public class ViewerConversationController {
     @PatchMapping("/{conversationId}")
     public ResponseEntity<Void> renameConversation(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @Valid @RequestBody TitleRequest request) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         String owner = access.requireParticipantConversationOwner(viewer, conversationId);
         Sessions session = new Sessions();
         session.setSessionId(conversationId);
@@ -143,7 +143,7 @@ public class ViewerConversationController {
     @DeleteMapping("/{conversationId}")
     public ResponseEntity<Void> deactivateConversation(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         conversations.deactivate(access.requireParticipantConversationOwner(viewer, conversationId), viewer, conversationId);
         return ResponseEntity.noContent().build();
     }
@@ -151,7 +151,7 @@ public class ViewerConversationController {
     /** FR-058,060~068,070: 대변인 질문 저장·RAG·응답 생성. 권한 검색·노출 검사·근거 저장은 후속 서비스 내부 작업. */
     @PostMapping("/{conversationId}/messages")
     public ResponseEntity<ApiResponse> sendMessage(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @Valid @RequestBody MessageRequest request) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         String owner = access.requireParticipantConversationOwner(viewer, conversationId);
         // 질문 시점의 활성 권한 등급으로 검색 범위와 답변 규칙을 정한다.
         int accessLevel = checkAndRecord(owner, viewer, conversationId, AccessHistoryService.MESSAGE_SEND);
@@ -169,7 +169,7 @@ public class ViewerConversationController {
     public ResponseEntity<SseEmitter> sendMessageStream(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @RequestParam("requestId") UUID requestId,
             @Valid @RequestBody MessageRequest request) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         String owner = access.requireParticipantConversationOwner(viewer, conversationId);
         int accessLevel = checkAndRecord(owner, viewer, conversationId, AccessHistoryService.MESSAGE_SEND);
         CloneConversationService service = conversations;
@@ -240,7 +240,7 @@ public class ViewerConversationController {
     @GetMapping("/{conversationId}/pending")
     public ResponseEntity<ApiResponse> getPendingReply(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         access.requireParticipantConversationOwner(viewer, conversationId);
         Map<String, Object> result = new LinkedHashMap<>();
         activeAnswers.values().stream()
@@ -261,7 +261,7 @@ public class ViewerConversationController {
     @PostMapping("/stream/{requestId}/stop")
     public ResponseEntity<Void> cancelReplyGeneration(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("requestId") UUID requestId) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         ViewerAnswerControl control = activeAnswers.get(requestId);
         if (control == null || !control.getViewerEmail().equals(viewer)) return ResponseEntity.notFound().build();
         control.cancel();
@@ -272,7 +272,7 @@ public class ViewerConversationController {
     @GetMapping(value = "/{conversationId}/messages/{messageId}/events", produces = {MediaType.TEXT_EVENT_STREAM_VALUE, MediaType.APPLICATION_JSON_VALUE})
     public ResponseEntity<SseEmitter> streamSavedAnswer(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         String owner = access.requireParticipantConversationOwner(viewer, conversationId);
         int level = checkAccess(owner, viewer, conversationId, AccessHistoryService.MESSAGE_READ);
         String answer;
@@ -301,7 +301,7 @@ public class ViewerConversationController {
     @PostMapping("/{conversationId}/messages/{messageId}/stop")
     public ResponseEntity<Void> stopMessageAudio(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         String owner = access.requireAccessibleConversationOwner(viewer, conversationId);
         // 음성 생성 작업은 audio()와 같은 키(소유자 이메일·대화·답변)로 등록돼 있다.
         audioService.cancelAudioGeneration(owner, conversationId, messageId);
@@ -312,7 +312,7 @@ public class ViewerConversationController {
     @DeleteMapping("/{conversationId}/messages/{messageId}")
     public ResponseEntity<Map<String, Boolean>> deleteMessage(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         boolean deleted = conversations.deactivateMessage(access.requireParticipantConversationOwner(viewer, conversationId), viewer, conversationId, messageId);
         return ResponseEntity.ok(Map.of("conversationDeleted", deleted));
     }
@@ -321,7 +321,7 @@ public class ViewerConversationController {
     @GetMapping("/{conversationId}/context")
     public ResponseEntity<ApiResponse> getConversationContext(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         String owner = access.requireParticipantConversationOwner(viewer, conversationId);
         Map<String, Object> result = conversations.prepareConversationContext(owner, viewer, conversationId);
         accessHistory.recordAllowedAccess(owner, viewer, conversationId, AccessHistoryService.SUMMARY_READ, null, null);
@@ -331,7 +331,7 @@ public class ViewerConversationController {
     // FR-064·069: 답변 근거의 원본 기록을 조회한다. 현재 활성 권한 등급으로 다시 확인해 등급 밖 출처는 가린다.
     @GetMapping("/{conversationId}/messages/{messageId}/evidence")
     public ResponseEntity<?> getAnswerEvidence(@RequestHeader(value = "Authorization", required = false) String authorization, @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         String owner = access.requireParticipantConversationOwner(viewer, conversationId);
         int accessLevel = checkAccess(owner, viewer, conversationId, AccessHistoryService.EVIDENCE_READ);
         Map<String, Object> evidence;
@@ -353,7 +353,7 @@ public class ViewerConversationController {
     public ResponseEntity<byte[]> getMessageAudio(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId,
             @RequestParam(value = "segment", required = false) Integer segment) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         String owner = access.requireParticipantConversationOwner(viewer, conversationId);
         int accessLevel = checkAccess(owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO);
         String speech;
@@ -382,7 +382,7 @@ public class ViewerConversationController {
     @PostMapping(value = "/realtime", consumes = "application/sdp")
     public ResponseEntity<Map<String, String>> connectRealtime(@RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestParam("ownerEmail") String ownerEmail, @RequestBody String sdp) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         checkAndRecord(ownerEmail, viewer, null, AccessHistoryService.VOICE_CONNECT);
         return ResponseEntity.ok().header("Cache-Control", "no-store").body(audioService.connectRealtime(viewer, sdp));
     }
@@ -391,7 +391,7 @@ public class ViewerConversationController {
     @DeleteMapping("/realtime/{id}")
     public ResponseEntity<Void> disconnectRealtime(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("id") UUID id) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         audioService.disconnectRealtime(viewer, id);
         return ResponseEntity.noContent().build();
     }
@@ -399,7 +399,7 @@ public class ViewerConversationController {
     // 선택한 클론과 로그인 이용자 사이의 최신 대화 이력을 조회한다.
     @GetMapping("/current")
     public ApiResponse getCurrentConversation(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestParam("ownerEmail") String ownerEmail) {
-        String viewer = members.requireAuthenticatedEmail(authorization);
+        String viewer = members.email(authorization);
         int accessLevel = access.requireCloneAccess(ownerEmail, viewer);
         return new ApiResponse(conversations.getCurrentConversationHistory(ownerEmail, viewer, accessLevel));
     }

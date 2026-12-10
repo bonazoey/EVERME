@@ -20,12 +20,6 @@ public class Validation {
         this.catalog = catalog;
     }
 
-    public static void text(String text, int max, String name) {
-        if (text == null || text.isBlank() || text.length() > max) {
-            throw ApiException.badRequest(name + "을 확인해 주세요.");
-        }
-    }
-
     public static BigDecimal score(Object value) {
         if (!JsonUtils.isNumber(value)
                 || JsonUtils.decimal(value).compareTo(BigDecimal.ZERO) < 0
@@ -49,16 +43,12 @@ public class Validation {
     }
 
     public void analysis(Map<String, Object> data, Set<String> allowed) {
-        analysis(data, allowed, 40);
-    }
-
-    public void analysis(Map<String, Object> data, Set<String> allowed, int maxMemories) {
         if (!JsonUtils.isList(data.get("observations")) || !JsonUtils.isList(data.get("memories"))) {
             throw ApiException.badGateway("분석 응답 형식 오류입니다.");
         }
         List<Object> observations = JsonUtils.list(data.get("observations"));
         List<Object> memories = JsonUtils.list(data.get("memories"));
-        if (observations.size() > 140 || memories.size() > maxMemories) {
+        if (observations.size() > 140 || memories.size() > 40) {
             throw ApiException.badGateway("분석 결과가 너무 많습니다.");
         }
         HashSet<String> seen = new HashSet<String>();

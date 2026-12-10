@@ -8,6 +8,7 @@ import com.example.everme.conversation.dao.MessageDao;
 import com.example.everme.conversation.dao.SessionDao;
 import com.example.everme.exception.ApiException;
 import com.example.everme.clone.support.AnalysisSegment;
+import com.example.everme.clone.support.AnalysisJobEvents;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import java.util.ArrayList;
@@ -25,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -43,6 +45,7 @@ public class AnalysisJobService {
     private final AssessmentService assessments;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
+    private final AnalysisJobEvents events;
     private final ExecutorService models = Executors.newFixedThreadPool(4, Thread.ofVirtual().factory());
     private final Map<String, Lease> active = new ConcurrentHashMap<>();
     private volatile boolean stopping;
@@ -52,12 +55,15 @@ public class AnalysisJobService {
         private final Long jobId;
         private final UUID token = UUID.randomUUID();
         private Thread worker;
+
+        // 실행할 작업 번호를 보관한다.
         private Lease(Long jobId) {
             this.jobId = jobId;
         }
     }
 
-    public AnalysisJobService(AnalysisJobDao jobs, SessionDao sessions, MessageDao messages, AnalysisService analysis, AssessmentService assessments, ObjectMapper json, TransactionTemplate tx) {
+    public AnalysisJobService(AnalysisJobDao jobs, SessionDao sessions, MessageDao messages, AnalysisService analysis,
+            AssessmentService assessments, ObjectMapper json, TransactionTemplate tx, AnalysisJobEvents events) {
         this.jobs = jobs;
         this.sessions = sessions;
         this.messages = messages;
@@ -65,14 +71,15 @@ public class AnalysisJobService {
         this.assessments = assessments;
         this.json = json;
         this.tx = tx;
+        this.events = events;
     }
 
-    // 분석할 대화를 등록할 때 정한다. 실패한 작업은 사용자가 다시 요청하면 재개한다.
+    // 새 분석·평가를 시작하고, 끝나지 않은 작업이 있으면 이어서 처리한다.
     public Map<String, Object> registerJob(String email) {
         // 회원 확인부터 작업 등록까지 함께 처리한다. 중간에 실패하면 DB 변경을 취소한다.
         Long id = tx.execute(status -> {
             // 같은 회원의 요청이 동시에 작업을 등록하지 않도록 회원 행을 잠근다.
-            if (jobs.selectOwnerForUpdate(email) == null){
+            if (jobs.selectOwnerForUpdate(email) == null) {
                 throw new ApiException(404, "회원을 찾을 수 없습니다.");
             }
             AnalysisJobs existing = jobs.selectIncompleteJob(email); // 완료되지 않은 작업이 있는지 확인
@@ -85,50 +92,11 @@ public class AnalysisJobService {
                         && !Boolean.TRUE.equals(lockedJob.get("analysis_live"))
                         && !Boolean.TRUE.equals(lockedJob.get("assessment_live"))) {
                     jobs.updateResume(existingId); // 실패 항목은 pending, 전체 작업은 running으로 되돌린다.
+                    notifyAfterCommit(email, existingId);
                 }
                 return existingId;
             }
-            // 분석은 했지만 아직 평가 항목에 포함하지 않은 대화 쌍 수를 이어받는다.
-            AnalysisJobs prevJob = jobs.selectLatestJob(email);
-            // 첫 작업이면 기존 분석·평가 기록에서 계산하고, 이전 작업이 있으면 저장된 이월값을 쓴다.
-            int remainder = prevJob == null ? assessments.countUnassessedPairs(email) : prevJob.getRemainder();
-            boolean baseline = remainder >= MIN_ASSESSMENT_PAIRS; // 구버전에서 처리한 자료는 당시 프로필을 복원할 수 없어 현재 프로필로 한 번 평가한다.
-            // 남은 분석 쌍이 20쌍 보다 많으면 0으로..
-            if (baseline)
-                remainder = 0;
-            List<Long> ids = new ArrayList<>();
-            // 회원의 모든 세션id를 담는다.
-            for (Map<String, Object> row : sessions.selectAllOwnerSessions(email))
-                ids.add(getLongValue(row, "id"));
-            List<AnalysisSegment> prepared = analysis.preparePendingSegments(email, ids);
-            // 남은 원문까지 최대 20쌍씩 나누고, 누적 100쌍 평가 시점을 넘지 않도록 맞춘다.
-            List<AnalysisSegment> segments = splitAnalysisSegments(prepared, remainder);
-            // 이번 분석 대상의 총 대화 쌍 수와 예상 평가 횟수를 계산한다.
-            int pairs = 0;
-            for (AnalysisSegment segment : segments)
-                pairs += segment.getTurns().size();
-            int evaluationCount = assessmentCount(remainder + pairs) + (baseline ? 1 : 0);
-            // 전체 작업을 만들고, 각 분석 구간을 처리 순서대로 저장한다.
-            Long jobId = jobs.insertJob(email, segments.size(), evaluationCount, remainder);
-            int plannedPairs = remainder;
-            for (int i = 0; i < segments.size(); i++) {
-                AnalysisSegment segment = segments.get(i);
-                plannedPairs += segment.getTurns().size();
-                // 누적 100쌍이 되거나 마지막에 20쌍 이상 남으면 이 구간 반영 후 평가한다.
-                boolean boundary = plannedPairs == MAX_ASSESSMENT_PAIRS || (i == segments.size() - 1 && plannedPairs >= MIN_ASSESSMENT_PAIRS);
-                Map<String, Object> payload = new LinkedHashMap<>(encodeSegment(segment));
-                // 재시도해도 같은 구간에서 평가하도록 입력에 표시해 둔다.
-                payload.put("assessmentBoundary", boundary);
-                jobs.insertAnalysisItem(jobId, i, JsonUtils.write(json, payload));
-                // 다음 평가 묶음은 다시 0쌍부터 센다.
-                if (boundary)
-                    plannedPairs = 0;
-            }
-            if (baseline)
-                jobs.insertAssessmentItem(jobId, 0, JsonUtils.write(json, assessments.captureSnapshot(email)));
-            log.info("analysis_job_registered jobId={} analysisTotal={} assessmentTotal={} pairs={} remainder={}",
-                    jobId, segments.size(), evaluationCount, pairs, remainder);
-            return jobId;
+            return createJob(email);
         });
         // DB 저장이 커밋된 뒤 분석과 대기 중인 평가를 시작한다.
         afterCommit(() -> {
@@ -139,23 +107,64 @@ public class AnalysisJobService {
         return getJobStatus(email, id);
     }
 
-    // 100쌍마다 평가한다. 남은 대화는 20쌍 이상일 때 평가한다.
+    // 아직 분석하지 않은 대화를 모아 처리 순서와 평가 시점을 정하고 DB에 저장한다.
+    private Long createJob(String email) {
+        AnalysisJobs prevJob = jobs.selectLatestJob(email);
+        // 첫 작업이면 기존 분석·평가 기록에서 계산하고, 이전 작업이 있으면 저장된 이월값을 쓴다.
+        int remainder = prevJob == null ? assessments.countUnassessedPairs(email) : prevJob.getRemainder();
+        boolean baseline = remainder >= MIN_ASSESSMENT_PAIRS; // 구버전에서 처리한 자료는 당시 프로필을 복원할 수 없어 현재 프로필로 한 번 평가한다.
+        // 이전 분석을 현재 프로필로 평가할 때는 이월 쌍 수를 새 작업에서 다시 세지 않는다.
+        if (baseline)
+            remainder = 0;
+        List<Long> ids = new ArrayList<>();
+        // 회원의 모든 세션id를 담는다.
+        for (Map<String, Object> row : sessions.selectAllOwnerSessions(email))
+            ids.add(getLongValue(row, "id"));
+        List<AnalysisSegment> prepared = analysis.preparePendingSegments(email, ids);
+        // 남은 원문까지 최대 20쌍씩 나누고, 누적 100쌍 평가 시점을 넘지 않도록 맞춘다.
+        List<AnalysisSegment> segments = splitAnalysisSegments(prepared, remainder);
+        // 이번 분석 대상의 총 대화 쌍 수와 예상 평가 횟수를 계산한다.
+        int pairs = 0;
+        for (AnalysisSegment segment : segments)
+            pairs += segment.getTurns().size();
+        int evaluationCount = assessmentCount(remainder + pairs) + (baseline ? 1 : 0);
+        // 전체 작업을 만들고, 각 분석 구간을 처리 순서대로 저장한다.
+        Long jobId = jobs.insertJob(email, segments.size(), evaluationCount, remainder);
+        int plannedPairs = remainder;
+        for (int i = 0; i < segments.size(); i++) {
+            AnalysisSegment segment = segments.get(i);
+            plannedPairs += segment.getTurns().size();
+            // 누적 100쌍이 되거나 마지막에 20쌍 이상 남으면 이 구간 반영 후 평가한다.
+            boolean boundary = plannedPairs == MAX_ASSESSMENT_PAIRS
+                    || (i == segments.size() - 1 && plannedPairs >= MIN_ASSESSMENT_PAIRS);
+            Map<String, Object> payload = new LinkedHashMap<>(encodeSegment(segment));
+            // 재시도해도 같은 구간에서 평가하도록 입력에 표시해 둔다.
+            payload.put("assessmentBoundary", boundary);
+            jobs.insertAnalysisItem(jobId, i, JsonUtils.write(json, payload));
+            // 다음 평가 묶음은 다시 0쌍부터 센다.
+            if (boundary)
+                plannedPairs = 0;
+        }
+        if (baseline)
+            jobs.insertAssessmentItem(jobId, 0, JsonUtils.write(json, assessments.captureSnapshot(email)));
+        log.info("analysis_job_registered jobId={} analysisTotal={} assessmentTotal={} pairs={} remainder={}",
+                jobId, segments.size(), evaluationCount, pairs, remainder);
+        return jobId;
+    }
+
+    // 대화 100쌍마다 한 번씩, 마지막에 20쌍 이상 남으면 한 번 더 평가하도록 횟수를 센다.
     static int assessmentCount(int pairs) {
         return pairs / MAX_ASSESSMENT_PAIRS + (pairs % MAX_ASSESSMENT_PAIRS >= MIN_ASSESSMENT_PAIRS ? 1 : 0);
     }
 
-    // 분석은 최대 20쌍씩 나누되, 100쌍마다 평가할 수 있도록 구간을 맞춘다.
+    // AI에 보낼 대화를 최대 20쌍씩 나누고, 평가할 100쌍 경계에서는 끊어 준다.
     static List<AnalysisSegment> splitAnalysisSegments(List<AnalysisSegment> source, int remainder) {
-        return splitAnalysisSegments(source, remainder, Integer.MAX_VALUE);
-    }
-
-    private static List<AnalysisSegment> splitAnalysisSegments(List<AnalysisSegment> source, int remainder, int limit) {
         List<AnalysisSegment> result = new ArrayList<>();
         int count = remainder;
         for (AnalysisSegment original : source) {
-            for (int offset = 0; offset < original.getTurns().size() && limit > 0;) {
+            for (int offset = 0; offset < original.getTurns().size();) {
                 int length = Math.min(Math.min(ANALYSIS_PAIRS, MAX_ASSESSMENT_PAIRS - count),
-                        Math.min(limit, original.getTurns().size() - offset));
+                        original.getTurns().size() - offset);
                 List<Map<String, Object>> turns = new ArrayList<>(original.getTurns().subList(offset, offset + length));
                 Set<String> ids = new HashSet<>();
                 for (Map<String, Object> turn : turns)
@@ -168,47 +177,63 @@ public class AnalysisJobService {
                         original.getStart() + offset + length, turns, ids, sources));
                 offset += length;
                 count = (count + length) % MAX_ASSESSMENT_PAIRS;
-                limit -= length;
             }
         }
         return result;
     }
 
+    // 사용자의 마지막 분석·평가 진행 상황을 가져오고, 작업이 없으면 빈 결과를 돌려준다.
     public Map<String, Object> getLatestJob(String owner) {
         AnalysisJobs job = jobs.selectLatestJob(owner);
         return job == null ? Map.of() : getJobStatus(owner, job.getId());
     }
 
-    // 응답에는 진행 상태만 담고, 대화 원문·평가 입력·실행 권한 토큰은 제외한다.
-    public Map<String, Object> getJobStatus(String owner, Long id) {
-        return tx.execute(s -> {
-            jobs.selectOwnerForUpdate(owner);
-            return readDetail(owner, id);
+    // 본인 작업인지 확인하고, 화면에서 현재 상태와 이후 진행 알림을 받을 수 있게 연결한다.
+    public SseEmitter subscribe(String owner, Long id) {
+        getJobStatus(owner, id);
+        return events.subscribe(id, () -> getJobStatus(owner, id));
+    }
+
+    // DB 저장이 확정되면 연결된 화면에 진행 상황을 보내고, 전송에 실패해도 분석은 계속한다.
+    private void notifyAfterCommit(String owner, Long id) {
+        afterCommit(() -> {
+            if (!events.hasSubscribers(id))
+                return;
+            try {
+                events.publish(id, getJobStatus(owner, id));
+            } catch (RuntimeException failure) {
+                log.warn("analysis_job_notification_failed jobId={}", id, failure);
+            }
         });
     }
 
-    private Map<String, Object> readDetail(String owner, Long id) {
-        Map<String, Object> job = jobs.selectJob(id, owner);
-        if (job == null)
-            throw new ApiException(404, "작업을 찾을 수 없습니다.");
-        Map<String, Object> counts = jobs.selectCounts(id);
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("jobId", id.toString());
-        result.put("status", job.get("status"));
-        result.put("resumable", "running".equals(job.get("status")) && Boolean.TRUE.equals(job.get("resumable")));
-        result.put("revision", getLongValue(job, "revision").toString());
-        result.put("analysis", buildLaneProgress(job, counts, "analysis"));
-        Map<String, Object> evaluation = buildLaneProgress(job, counts, "assessment");
-        Map<String, Object> a = JsonUtils.map(result.get("analysis"));
-        if (integer(a, "completed") + integer(a, "skipped") == integer(a, "total")) {
-            int created = integer(counts, "assessment_created");
-            evaluation.put("skipped",
-                    integer(evaluation, "skipped") + Math.max(0, integer(evaluation, "total") - created));
-        }
-        result.put("assessment", evaluation);
-        return result;
+    // 화면에 필요한 작업 상태와 분석·평가의 전체·완료·실패·건너뛴 개수를 가져온다.
+    private Map<String, Object> getJobStatus(String owner, Long id) {
+        return tx.execute(s -> {
+            jobs.selectOwnerForUpdate(owner);
+            Map<String, Object> job = jobs.selectJob(id, owner);
+            if (job == null)
+                throw new ApiException(404, "작업을 찾을 수 없습니다.");
+            Map<String, Object> counts = jobs.selectCounts(id);
+            Map<String, Object> result = new LinkedHashMap<>();
+            result.put("jobId", id.toString());
+            result.put("status", job.get("status"));
+            result.put("resumable", "running".equals(job.get("status")) && Boolean.TRUE.equals(job.get("resumable")));
+            result.put("revision", getLongValue(job, "revision").toString());
+            result.put("analysis", buildLaneProgress(job, counts, "analysis"));
+            Map<String, Object> evaluation = buildLaneProgress(job, counts, "assessment");
+            Map<String, Object> a = JsonUtils.map(result.get("analysis"));
+            if (integer(a, "completed") + integer(a, "skipped") == integer(a, "total")) {
+                int created = integer(counts, "assessment_created");
+                evaluation.put("skipped",
+                        integer(evaluation, "skipped") + Math.max(0, integer(evaluation, "total") - created));
+            }
+            result.put("assessment", evaluation);
+            return result;
+        });
     }
 
+    // 분석 또는 평가 한쪽의 전체·완료·실패·건너뛴 개수를 묶는다.
     private Map<String, Object> buildLaneProgress(Map<String, Object> job, Map<String, Object> counts, String lane) {
         Map<String, Object> value = new LinkedHashMap<>();
         value.put("total", integer(job, lane + "_total"));
@@ -217,7 +242,7 @@ public class AnalysisJobService {
         return value;
     }
 
-    // 버튼 요청이나 분석 결과 저장 후에만 실행한다. 시작 트랜잭션이 롤백되면 실행하지 않는다.
+    // DB 저장이 확정된 뒤 다음 일을 실행하고, 저장이 취소되면 실행하지 않는다.
     private void afterCommit(Runnable action) {
         if (TransactionSynchronizationManager.isActualTransactionActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -231,8 +256,10 @@ public class AnalysisJobService {
         }
     }
 
+    // 기다리는 평가가 있고 이미 실행 중인 평가가 없으면 평가를 시작한다.
     private synchronized void launchPendingAssessment(Long id, String owner) {
-        if (stopping || active.containsKey(id + ":assessment")) return;
+        if (stopping || active.containsKey(id + ":assessment"))
+            return;
         Map<String, Object> job = jobs.selectJob(id, owner);
         if (job != null && "running".equals(job.get("status"))
                 && !jobs.selectAllAssessmentItems(id).isEmpty()) {
@@ -240,14 +267,17 @@ public class AnalysisJobService {
         }
     }
 
+    // 10초마다 실행 권한을 연장해 오래 걸리는 작업도 계속 처리할 수 있게 한다.
     @Scheduled(fixedDelay = 10000)
     public void renewActiveLeases() {
         for (Lease lease : active.values())
             jobs.updateHeartbeat(lease.jobId, lease.token);
     }
 
+    // 같은 작업이 중복 실행되지 않게 확인한 뒤 분석 또는 평가를 별도 스레드에서 실행한다.
     private void launch(Long id, String owner, boolean evaluation) {
-        if (stopping) return;
+        if (stopping)
+            return;
         String key = id + (evaluation ? ":assessment" : ":analysis");
         Lease lease = new Lease(id);
         if (active.putIfAbsent(key, lease) != null)
@@ -259,6 +289,7 @@ public class AnalysisJobService {
                 active.remove(key, lease);
                 return;
             }
+            notifyAfterCommit(owner, id);
             lease.worker = Thread.ofVirtual().name("analysis-job-" + key).unstarted(() -> {
                 try {
                     if (evaluation)
@@ -271,12 +302,14 @@ public class AnalysisJobService {
                         tx.executeWithoutResult(s -> {
                             requireCurrentLeaseForUpdate(owner, lease, evaluation);
                             jobs.updateFailed(id);
+                            notifyAfterCommit(owner, id);
                         });
                         log.error("analysis_job_failed jobId={} lane={}", id, evaluation ? "assessment" : "analysis",
                                 failure);
                     }
                 } finally {
                     jobs.updateRelease(id, lease.token);
+                    notifyAfterCommit(owner, id);
                     active.remove(key, lease);
                     launchPendingAssessment(id, owner);
                 }
@@ -288,6 +321,7 @@ public class AnalysisJobService {
         }
     }
 
+    // AI 분석을 최대 4개씩 동시에 요청하고, 받은 결과는 원래 순서대로 프로필에 반영한다.
     private void analyze(String owner, Lease lease) throws Exception {
         List<AnalysisJobItems> items = jobs.selectAllAnalysisItems(lease.jobId);
         // AI 분석은 최대 4개를 동시에 실행하고 결과를 DB에 저장한다. 프로필에는 등록 순서대로 반영한다.
@@ -312,6 +346,7 @@ public class AnalysisJobService {
                             tx.executeWithoutResult(s -> {
                                 requireCurrentLeaseForUpdate(owner, lease, false);
                                 jobs.updateAnalysisStatus(item.getId(), "failed", "analysis_failed");
+                                notifyAfterCommit(owner, lease.jobId);
                             });
                         throw failure;
                     }
@@ -329,6 +364,7 @@ public class AnalysisJobService {
                         tx.executeWithoutResult(s -> {
                             requireCurrentLeaseForUpdate(owner, lease, false);
                             jobs.updateAnalysisStatus(item.getId(), "failed", "apply_failed");
+                            notifyAfterCommit(owner, lease.jobId);
                         });
                         throw failure;
                     }
@@ -341,27 +377,14 @@ public class AnalysisJobService {
         }
     }
 
+    // 대화가 바뀌지 않았으면 분석 결과를 프로필에 반영하고, 평가할 때가 되면 평가를 등록한다.
     private boolean applyAnalysisItem(String owner, Lease lease, AnalysisJobItems item) {
         boolean appliedResult = Boolean.TRUE.equals(tx.execute(s -> {
             Map<String, Object> job = requireCurrentLeaseForUpdate(owner, lease, false);
             if (!"running".equals(job.get("status")))
                 throw ApiException.conflict("작업이 중단되었습니다.");
             AnalysisSegment segment = decodeSegment(item.getPayload());
-            Map<String, Object> session = sessions.selectOwnerSession(owner, segment.getSessionId());
-            boolean valid = session != null;
-            List<Map<String, Object>> current = valid ? messages.selectAllSessionMessages(segment.getSessionId())
-                    : List.of();
-            if (segment.getEnd() > current.size())
-                valid = false;
-            if (valid) {
-                for (int i = 0; i < segment.getTurns().size(); i++) {
-                    Map<String, Object> before = segment.getTurns().get(i), now = current.get(segment.getStart() + i);
-                    if (!before.get("id").toString().equals(now.get("id").toString())
-                            || !before.get("user_text").equals(now.get("user_text")))
-                        valid = false;
-                }
-            }
-            boolean applied = valid
+            boolean applied = isSegmentUnchanged(owner, segment)
                     && analysis.applySegment(owner, segment, JsonUtils.parseMap(json, item.getResult()));
             jobs.updateAnalysisStatus(item.getId(), applied ? "completed" : "skipped",
                     applied ? null : "source_changed_or_already_applied");
@@ -387,12 +410,31 @@ public class AnalysisJobService {
                 jobs.updateRemainingSkipped(lease.jobId);
                 log.warn("analysis_job_replan_required jobId={} reason=source_changed_or_already_applied", lease.jobId);
             }
+            notifyAfterCommit(owner, lease.jobId);
             return applied;
         }));
         afterCommit(() -> launchPendingAssessment(lease.jobId, owner));
         return appliedResult;
     }
 
+    // AI가 분석한 대화가 그동안 삭제되거나 내용·순서가 바뀌지 않았는지 확인한다.
+    private boolean isSegmentUnchanged(String owner, AnalysisSegment segment) {
+        if (sessions.selectOwnerSession(owner, segment.getSessionId()) == null)
+            return false;
+        List<Map<String, Object>> current = messages.selectAllSessionMessages(segment.getSessionId());
+        if (segment.getEnd() > current.size())
+            return false;
+        for (int i = 0; i < segment.getTurns().size(); i++) {
+            Map<String, Object> before = segment.getTurns().get(i);
+            Map<String, Object> now = current.get(segment.getStart() + i);
+            if (!before.get("id").toString().equals(now.get("id").toString())
+                    || !before.get("user_text").equals(now.get("user_text")))
+                return false;
+        }
+        return true;
+    }
+
+    // 등록된 평가를 순서대로 처리하고, 이미 결과가 저장된 평가는 AI에 다시 요청하지 않는다.
     private void evaluate(String owner, Lease lease) {
         for (AnalysisJobItems item : jobs.selectAllAssessmentItems(lease.jobId)) {
             if ("failed".equals(item.getStatus()))
@@ -408,19 +450,21 @@ public class AnalysisJobService {
                 tx.executeWithoutResult(s -> {
                     requireCurrentLeaseForUpdate(owner, lease, true);
                     jobs.updateAssessmentStatus(itemId, "completed", null);
+                    notifyAfterCommit(owner, lease.jobId);
                 });
                 log.info("assessment_job_completed jobId={} itemId={}", lease.jobId, itemId);
             } catch (RuntimeException failure) {
                 tx.executeWithoutResult(s -> {
                     requireCurrentLeaseForUpdate(owner, lease, true);
                     jobs.updateAssessmentStatus(itemId, "failed", "assessment_failed");
+                    notifyAfterCommit(owner, lease.jobId);
                 });
                 throw failure;
             }
         }
     }
 
-    // 저장할 때는 회원 행, 작업 행 순서로 잠근다. 실행 권한이 만료된 작업은 저장하지 못하게 한다.
+    // 다른 실행자와 저장이 겹치지 않게 DB 행을 잠그고, 지금 실행자가 결과를 저장해도 되는지 확인한다.
     private Map<String, Object> requireCurrentLeaseForUpdate(String owner, Lease lease, boolean evaluation) {
         jobs.selectOwnerForUpdate(owner);
         Map<String, Object> job = jobs.selectJobForUpdate(lease.jobId);
@@ -432,21 +476,25 @@ public class AnalysisJobService {
         return job;
     }
 
+    // 분석·평가에 남은 항목이 없으면 작업을 완료로 바꾸고 화면에 알린다.
     private void completeJobIfReady(String owner, Lease lease) {
         tx.executeWithoutResult(s -> {
             jobs.selectOwnerForUpdate(owner);
             jobs.selectJobForUpdate(lease.jobId);
             if (jobs.updateCompleted(lease.jobId) == 1) {
+                notifyAfterCommit(owner, lease.jobId);
                 log.info("analysis_job_completed jobId={}", lease.jobId);
             }
         });
     }
 
+    // 나중에 다시 실행할 수 있도록 분석할 대화 묶음을 DB에 넣을 형태로 바꾼다.
     private Map<String, Object> encodeSegment(AnalysisSegment segment) {
         return Map.of("sessionId", segment.getSessionId(), "start", segment.getStart(), "end", segment.getEnd(),
                 "turns", segment.getTurns(), "sources", segment.getSources());
     }
 
+    // DB에 저장해 둔 입력을 읽어 AI 분석에 사용할 대화 묶음으로 되돌린다.
     private AnalysisSegment decodeSegment(Object payload) {
         Map<String, Object> value = JsonUtils.parseMap(json, payload);
         List<Map<String, Object>> turns = new ArrayList<>();
@@ -455,18 +503,22 @@ public class AnalysisJobService {
             turns.add(JsonUtils.map(turn));
             ids.add(JsonUtils.text(JsonUtils.path(turn, "id")));
         }
-        return new AnalysisSegment(getLongValue(value, "sessionId"), integer(value, "start"), integer(value, "end"), turns,
+        return new AnalysisSegment(getLongValue(value, "sessionId"), integer(value, "start"), integer(value, "end"),
+                turns,
                 ids, JsonUtils.list(value.get("sources")));
     }
 
+    // 조회 결과에서 작업 번호 같은 필수 숫자를 Long으로 꺼낸다.
     private static Long getLongValue(Map<String, Object> value, String key) {
         return ((Number) value.get(key)).longValue();
     }
 
+    // 조회 결과에서 개수를 정수로 꺼내고, 숫자가 없으면 0으로 본다.
     private static int integer(Map<String, Object> value, String key) {
         return value.get(key) instanceof Number n ? n.intValue() : 0;
     }
 
+    // 서버가 종료될 때 실행 중인 작업에 중단을 요청하고 AI 분석 실행기도 닫는다.
     @PreDestroy
     public void close() {
         stopping = true;

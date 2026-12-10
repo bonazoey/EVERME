@@ -2,7 +2,7 @@
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { AuthContext } from "./AuthContext";
-import { getCurrentAnalysisJob, refreshMyAnalysis, subscribeAnalysisJob } from "@/app/apis/profileApi";
+import { getLatestAnalysisJob, createAnalysisJob, subscribeAnalysisJobEvents } from "@/app/apis/profileApi";
 
 const AnalysisRefreshContext = createContext(null);
 
@@ -43,7 +43,7 @@ function MemberAnalysisRefreshProvider({ children, jwt }) {
         const controller = new AbortController();
         async function restore() {
             try {
-                const { data } = await getCurrentAnalysisJob(jwt, controller.signal);
+                const { data } = await getLatestAnalysisJob(jwt, controller.signal);
                 if (!controller.signal.aborted) receive(data);
             } catch (error) {
                 if (!controller.signal.aborted) console.error("[analysis refresh] restore failed", error);
@@ -59,7 +59,7 @@ function MemberAnalysisRefreshProvider({ children, jwt }) {
         let timer;
         async function connect() {
             try {
-                const result = await subscribeAnalysisJob(jwt, jobId, controller.signal, receive);
+                const result = await subscribeAnalysisJobEvents(jwt, jobId, controller.signal, receive);
                 if (!controller.signal.aborted) receive(result);
             } catch (error) {
                 if (!controller.signal.aborted) {
@@ -78,7 +78,7 @@ function MemberAnalysisRefreshProvider({ children, jwt }) {
         setSubmitting(true);
         try {
             console.info("[analysis refresh] registering");
-            const { data } = await refreshMyAnalysis(jwt);
+            const { data } = await createAnalysisJob(jwt);
             receive(data);
         } catch (error) {
             console.error("[analysis refresh] registration failed", error);

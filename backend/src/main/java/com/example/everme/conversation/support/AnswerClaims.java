@@ -1,6 +1,6 @@
 package com.example.everme.conversation.support;
 
-import com.example.everme.clone.support.Validation;
+import com.example.everme.common.TextValidation;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -100,7 +100,7 @@ public final class AnswerClaims {
     boolean hasFact = false, hasInference = false;
     for (Object raw : rawClaims) {
       String text = JsonUtils.text(JsonUtils.path(raw, "text")).trim();
-      Validation.text(text, 2000, "답변 문장");
+      TextValidation.modelText(text, 2000, "답변 문장");
       String type = JsonUtils.text(JsonUtils.path(raw, "type"));
       if (!CLAIM_TYPES.contains(type)) throw ApiException.badGateway("답변 문장 유형이 올바르지 않습니다.");
       List<Object> ids = JsonUtils.array();
@@ -150,8 +150,8 @@ public final class AnswerClaims {
       String text = JsonUtils.text(JsonUtils.path(value, "answer")).trim();
       String reasoning = JsonUtils.text(JsonUtils.path(value, "reasoning")).trim();
       if (text.isEmpty()) continue;
-      Validation.text(text, 300, "판단 후보");
-      if (!reasoning.isEmpty()) Validation.text(reasoning, 600, "판단 후보 이유");
+      TextValidation.modelText(text, 300, "판단 후보");
+      if (!reasoning.isEmpty()) TextValidation.modelText(reasoning, 600, "판단 후보 이유");
       List<Object> ids = JsonUtils.array();
       for (Object idValue : JsonUtils.list(JsonUtils.path(value, "evidenceIds"))) {
         String id = JsonUtils.text(idValue);
@@ -198,7 +198,7 @@ public final class AnswerClaims {
       String note = JsonUtils.text(JsonUtils.path(rawConflict, "note")).trim();
       // 서로 비교할 기록이 두 개 이상 확인된 충돌만 화면에 보여준다.
       if (ids.size() < 2 || note.isEmpty()) continue;
-      Validation.text(note, 500, "기록 충돌 설명");
+      TextValidation.modelText(note, 500, "기록 충돌 설명");
       Map<String, Object> conflict = JsonUtils.object();
       conflict.put("evidenceIds", ids);
       conflict.put("note", note);
@@ -219,7 +219,7 @@ public final class AnswerClaims {
     // 추론·충돌·근거 부족 같은 이유가 하나라도 있으면 '확실'로 보여주지 않는다.
     if (!reasons.isEmpty() && "CERTAIN".equals(level)) level = "MODERATE";
     String note = JsonUtils.text(raw.get("note")).trim();
-    if (!note.isEmpty()) Validation.text(note, 500, "불확실성 설명");
+    if (!note.isEmpty()) TextValidation.modelText(note, 500, "불확실성 설명");
     Map<String, Object> result = JsonUtils.object();
     result.put("level", level);
     result.put("reasons", REASONS.stream().filter(reasons::contains).map(reason -> (Object) reason).toList());

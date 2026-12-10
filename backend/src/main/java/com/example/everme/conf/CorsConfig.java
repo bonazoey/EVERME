@@ -26,8 +26,7 @@ public class CorsConfig implements WebMvcConfigurer {
     @Value("${app.cors.additional-origins:}")
     private String additionalOrigins;
 
-    // 브라우저에서 다른 출처의 API를 호출할 때 적용할 접근 허용 규칙입니다.
-    // 출처(origin)는 프로토콜, 호스트, 포트의 조합입니다.
+    // 허용한 프런트엔드 주소에서 쿠키·인증 정보를 포함해 API를 호출할 수 있게 한다.
     @Override
     public void addCorsMappings(CorsRegistry registry) {
         // 모든 요청 경로에 CORS 규칙을 적용합니다.
@@ -43,6 +42,7 @@ public class CorsConfig implements WebMvcConfigurer {
                 .maxAge(3600);
     }
 
+    // 설정된 허용 주소를 모은다. localhost 개발 설정일 때만 현재 PC의 내부 IPv4 주소도 추가한다.
     private String[] allowedOrigins() {
         Set<String> origins = new LinkedHashSet<>();
         origins.add(frontendUrl);
