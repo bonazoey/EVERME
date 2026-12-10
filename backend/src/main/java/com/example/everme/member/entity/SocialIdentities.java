@@ -21,7 +21,4 @@ public class SocialIdentities {
   private String providerUserId;
 
   private OffsetDateTime createdAt;
-
-  // 해당 소셜 계정으로 마지막 로그인한 시각. 이력이 없으면 NULL
-  private OffsetDateTime lastLoginAt;
 }

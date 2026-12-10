@@ -470,7 +470,6 @@ CREATE TABLE "social_identities" (
   "provider" varchar(40) NOT NULL,
   "provider_user_id" varchar(255) NOT NULL,
   "created_at" timestamptz NOT NULL DEFAULT (now()),
-  "last_login_at" timestamptz,
   PRIMARY KEY ("member_email", "provider")
 );
 
