@@ -214,6 +214,9 @@ public class OwnerConversationService {
       contextService.correctMessage(messageId, content, reply);
       memberDataService.updateRequestedMemory(email, messageId, requestedMemory(result),
           JsonUtils.text(classification.get("level")));
+      // 저장 도중 취소됐으면 커밋하지 않고 롤백한다.
+      if (cancelled.getAsBoolean())
+        throw new CancellationException();
     });
     return getConversation(email, sessionId);
   }
@@ -343,7 +346,7 @@ public class OwnerConversationService {
       timing.mark("validate_turns");
       if (cancelled.getAsBoolean())
         throw new CancellationException();
-      Long batch = storeTurns(user, topic, existing, target, original, turns, receivedAt, Instant.now());
+      Long batch = storeTurns(user, topic, existing, target, original, turns, receivedAt, Instant.now(), cancelled);
       timing.mark("store_turns_including_topic");
       Map<String, Object> response = getConversation(user, batch);
       response.put("metrics", AiUsage.metrics(result));
@@ -362,7 +365,8 @@ public class OwnerConversationService {
       List<Map<String, Object>> original,
       List<Object> turns,
       Instant receivedAt,
-      Instant answeredAt) {
+      Instant answeredAt,
+      BooleanSupplier cancelled) {
     try (Log.Timing timing = Log.timing("dialogue.store")) {
       String resolvedTopic = topic;
       String topicSource = "";
@@ -431,6 +435,9 @@ public class OwnerConversationService {
         throw ApiException.badGateway("대화 임베딩 개수가 다릅니다.");
       final String storedTopic = resolvedTopic;
       final String storedTopicSource = topicSource;
+      // 제목·임베딩을 준비하는 동안 취소됐으면 저장을 시작하지 않는다.
+      if (cancelled.getAsBoolean())
+        throw new CancellationException();
       Long batch = existing == null ? memberDataService.getNextSequenceValue("sessions", "session_id") : existing;
       tx.executeWithoutResult(
           s -> {
@@ -511,6 +518,9 @@ public class OwnerConversationService {
               counted.put("topicSource", storedTopicSource);
             sessionDao.updateSessionAnalysis(batch, JsonUtils.write(json, counted));
             conversationKnowledgeService.archiveOverflowOwnerMessages(user, user, "owner");
+            // 저장 도중 취소됐으면 커밋하지 않고 롤백한다. 스레드를 interrupt하지 않으므로 DB 연결은 정상으로 남는다.
+            if (cancelled.getAsBoolean())
+              throw new CancellationException();
           });
       timing.mark("db_transaction");
       timing.success();
@@ -601,7 +611,7 @@ public class OwnerConversationService {
         activeStreams.remove(requestId);
       }
     });
-    ActiveConversationStream active = new ActiveConversationStream(email, cancelled, worker);
+    ActiveConversationStream active = new ActiveConversationStream(email, cancelled);
     if (activeStreams.putIfAbsent(requestId, active) != null)
       throw ApiException.conflict("이미 진행 중인 요청입니다.");
     worker.start();
@@ -700,13 +710,13 @@ public class OwnerConversationService {
     long waitingAt = System.nanoTime();
     byte[] wav;
     try {
-      wav = prepared.finish(segments.getFirst());
+      wav = prepared.finish(segments.getFirst(), cancelled::get);
     } catch (ExecutionException | IllegalStateException failure) {
       if (!cancelled.get())
         events.audioError("답변 음성을 준비하지 못했습니다. 대화 화면에서 다시 재생해 주세요.");
       return;
     }
-    if (cancelled.get())
+    if (wav == null || cancelled.get())
       return;
     events.audio(wav, segments.size());
     log.info("owner_audio_prepared requestId={} preparationMs={} waitAfterSaveMs={}",

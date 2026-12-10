@@ -83,7 +83,7 @@ class OwnerRequestBindingTest {
     @Test
     void streamCombinesQueryOptionsWithEntityForBothNewAndExistingConversation() throws Exception {
         when(conversations.startReplyStream(anyString(), any(UUID.class), any(SessionMessages.class), any(), anyBoolean(), any()))
-            .thenReturn(new ActiveConversationStream("owner@example.test", new AtomicBoolean(), new Thread()));
+            .thenReturn(new ActiveConversationStream("owner@example.test", new AtomicBoolean()));
         String requestId = UUID.randomUUID().toString();
         mvc.perform(post("/api/owner/stream").param("requestId", requestId).param("conversationId", "999")
             .contentType("application/json").content("{\"content\":\"Hello\"}"))
