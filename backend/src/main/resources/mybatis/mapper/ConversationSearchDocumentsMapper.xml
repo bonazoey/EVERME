@@ -45,7 +45,7 @@
       m.metadata->>'knowledge_raw_version' AS raw_version,<include refid="fingerprint"/> AS fingerprint
     FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
     WHERE m.session_id=#{sessionId} AND s.is_active AND m.metadata->>'deleted_at' IS NULL
-      AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false ORDER BY m.pair_no
+      AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false ORDER BY m.pair_no, m.id
   </select>
   <select id="selectAllSearchResults" resultType="map">
     WITH scope AS MATERIALIZED (
@@ -53,7 +53,7 @@
       WHERE s.owner_email=#{ownerEmail} AND s.is_active AND m.metadata->>'deleted_at' IS NULL
         AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
         <choose><when test="viewerEmail != null">AND s.conversation_type='viewer' AND s.viewer_email=#{viewerEmail} AND s.session_id=#{sessionId}</when><otherwise>AND s.conversation_type='owner'</otherwise></choose>
-      ORDER BY m.sequence_no DESC <if test="recent">LIMIT 100</if>
+      ORDER BY m.sequence_no DESC, m.id DESC <if test="recent">LIMIT 100</if>
     ), candidates AS MATERIALIZED (
       SELECT * FROM scope WHERE access_level &lt;= #{maxAccessLevel}
     ), results AS (
@@ -102,10 +102,10 @@
     SELECT m.id,m.session_id,m.pair_no,m.user_text,m.assistant_text,m.access_level,
       (m.metadata->>'deleted_at' IS NOT NULL OR COALESCE((m.metadata->>'synthetic')::boolean,false)) AS excluded
     FROM session_messages m JOIN anchor a ON m.session_id=a.session_id
-    WHERE m.pair_no BETWEEN a.pair_no-#{beforePairs} AND a.pair_no+#{afterPairs} ORDER BY m.pair_no
+    WHERE m.pair_no BETWEEN a.pair_no-#{beforePairs} AND a.pair_no+#{afterPairs} ORDER BY m.pair_no, m.id
   </select>
   <!-- 인용된 원문이 속한 문서만 따라간다. 새 유사도 검색이나 연쇄 문서 확장은 하지 않는다. -->
-  <select id="selectAllReliabilityContextRecords" resultType="map">
+  <select id="selectAllLinkedContextRecords" resultType="map">
     WITH linked AS MATERIALIZED (
       SELECT d.id AS document_id, d.session_id, d.sources,
         (anchor->>'message_id')::bigint AS anchor_id

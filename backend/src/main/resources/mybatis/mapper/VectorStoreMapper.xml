@@ -18,7 +18,7 @@
     SELECT m.id FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
     WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner'
       AND s.is_active=true AND m.metadata->>'deleted_at' IS NULL
-    ORDER BY m.sequence_no DESC OFFSET 100
+    ORDER BY m.sequence_no DESC, m.id DESC OFFSET 100
   ]]></select>
 
 

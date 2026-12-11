@@ -34,8 +34,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -350,10 +352,195 @@ public class CloneConversationService {
     return copy;
   }
 
-  // 종합 신뢰성을 판정한다. 질문·답변 문장·인용 출처(검색 유사도 제외)를 ViewerPrompts.ANSWER_RELIABILITY 기준으로 별도 호출에 넘긴다.
-  // 반환: score(0~100)·level(서버가 score로 정함: 75 이상 HIGH, 50 이상 MEDIUM, 그 밖 LOW)·summary·claims(문장별 verdict·note).
-  // 사실·추론 문장이 없으면(안내만 한 답) 판정하지 않고, 판정 호출이 실패해도 답변은 그대로 저장한다(score가 null).
-  // tokens[0]·[1]에 판정 호출의 입력·출력 토큰을 더한다.
+    // 초안과 보완 답변에 같은 사실·인용·근거 단계 검증을 적용한다.
+    private Map<String, Object> validateViewerAnswer(Map<String, Object> answer, AnswerEvidence evidence, Set<String> allowed, Set<String> memoryIds, Set<String> profileIds, boolean memoryUsed, boolean profileUsed, Long sessionId) {
+        answer = AnswerClaims.normalize(JsonUtils.copy(answer), evidence);
+        String stage = JsonUtils.text(answer.get("stage"));
+        List<Object> evidenceIds = JsonUtils.list(answer.get("evidenceIds"));
+        // 근거 없이 안내(NOTE)만 한 답을 모델이 예전 단계명 CONTEXT로 표시하는 경우가 있다("너 나 알아?" → 이름 안내).
+        // 인용이 없으니 대화 문맥 단계(CHAT_CONTEXT)와 같으므로 그 단계로 맞춘다. 근거를 인용한 CONTEXT는 그대로 검증한다.
+        if ("CONTEXT".equals(stage) && evidenceIds.isEmpty() && AnswerEvidence.containsOnlyNotes(answer)) {
+            stage = "CHAT_CONTEXT";
+            answer.put("stage", stage);
+        }
+        if (("MEMORY".equals(stage) && !memoryUsed)
+                || ("PROFILE".equals(stage) && (!profileUsed || !JsonUtils.bool(answer.get("inferred"))))) {
+            throw ApiException.badGateway("답변의 근거 단계가 올바르지 않습니다.");
+        }
+        if (!JsonUtils.isList(answer.get("evidenceIds"))
+                || (!"INSUFFICIENT".equals(stage) && evidenceIds.isEmpty()
+                        && !("CHAT_CONTEXT".equals(stage) && AnswerEvidence.containsOnlyNotes(answer)))) {
+            log.warn("viewer_answer_rejected reason=no_evidence sessionId={} stage={} notesOnly={}",
+                    sessionId, stage, AnswerEvidence.containsOnlyNotes(answer));
+            throw ApiException.badGateway("답변 근거가 없습니다.");
+        }
+        for (Object id : evidenceIds) {
+            if (!allowed.contains(JsonUtils.text(id))) {
+                throw ApiException.badGateway("답변이 제공되지 않은 근거를 참조했습니다.");
+            }
+        }
+        boolean citesMemory = false, citesProfile = false;
+        for (Object id : evidenceIds) {
+            citesMemory |= memoryIds.contains(JsonUtils.text(id));
+            citesProfile |= profileIds.contains(JsonUtils.text(id));
+        }
+        // MEMORY 단계는 장기기억 저장소에서 검증해 제공한 자료를 실제 인용해야 한다.
+        if (("CONTEXT".equals(stage) && (citesMemory || citesProfile))
+                || ("MEMORY".equals(stage) && (!citesMemory || citesProfile))
+                || ("PROFILE".equals(stage) && !citesProfile)) {
+            throw ApiException.badGateway("답변 단계와 실제 인용 근거가 일치하지 않습니다.");
+        }
+        if (JsonUtils.text(answer.get("answer")).isBlank()) {
+            throw ApiException.badGateway("빈 답변입니다.");
+        }
+        evidence.buildProvenance(answer);
+        return answer;
+    }
+
+    // 제공한 전체 원문으로 누락을 검토하고, 유효한 수정 지시가 있을 때만 한 번 보완한다.
+    private Map<String, Object> reviewViewerAnswer(String owner, String actor, int level, String question,
+            Map<String, Object> draft, AnswerEvidence evidence, Map<String, Object> conversationContext,
+            Map<String, Object> request, Set<String> memoryIds, Set<String> profileIds,
+            boolean memoryUsed, boolean profileUsed, Long sessionId, ViewerAnswerControl control, long[] tokens) {
+        long started = System.nanoTime();
+        requireNotCancelled(control);
+        List<Object> snapshots = evidence.snapshotSources();
+        // 재검사 오류와 초안 근거 무효화는 모델 호출 실패의 초안 유지 처리 밖에서 전파한다.
+        List<Object> sources = memory.revalidateReliabilitySources(owner, actor, level, snapshots);
+        Set<String> available = sourceIds(sources);
+        requireCurrentAnswerSources(draft, evidence, available);
+        boolean ownerRecords = sources.stream().anyMatch(source ->
+            List.of("SESSION_RAG", "MEMORY").contains(JsonUtils.text(JsonUtils.path(source, "type"))));
+        if (!ownerRecords) {
+            log.info("answer_review req={} outcome=skipped reason=no_owner_records elapsedMs={}",
+                Log.requestNumber(), (System.nanoTime() - started) / 1_000_000);
+            requireNotCancelled(control);
+            return draft;
+        }
+        log.info("answer_review req={} outcome=start draftHash={} sourceIds={} citedIds={}",
+            Log.requestNumber(), Log.fingerprint(JsonUtils.write(json, draft)), available, draft.get("evidenceIds"));
+        Map<String, Object> selected = draft;
+        boolean attempted = false;
+        try {
+            requireNotCancelled(control);
+            Map<String, Object> reviewInput = JsonUtils.object();
+            reviewInput.put("question", question);
+            reviewInput.put("draft", draft);
+            reviewInput.put("conversationContext", conversationContext);
+            reviewInput.put("sources", sources);
+            Ai.Result reviewed = ai.structured("answer", ViewerPrompts.ANSWER_REVIEW, reviewInput, schemas.answerReview());
+            tokens[0] += reviewed.inputTokens();
+            tokens[1] += reviewed.outputTokens();
+            requireNotCancelled(control);
+            List<Object> issues = validateReviewIssues(reviewed.data(), draft, sources);
+            log.info("answer_review req={} outcome=reviewed issueCount={} evidenceIds={}",
+                Log.requestNumber(), issues.size(), issues.stream().map(issue -> JsonUtils.path(issue, "evidenceIds")).toList());
+            if (!issues.isEmpty()) {
+                attempted = true;
+                log.info("answer_revision req={} outcome=start issueCount={}", Log.requestNumber(), issues.size());
+                Map<String, Object> revisionInput = JsonUtils.copy(reviewInput);
+                revisionInput.put("issues", issues);
+                for (String key : List.of("cloneName", "accessLevel", "viewerName", "persona")) {
+                    if (request.containsKey(key)) revisionInput.put(key, request.get(key));
+                }
+                requireNotCancelled(control);
+                Ai.Result revised = ai.structured("answer", ViewerPrompts.KNOWLEDGE_ANSWER + "\n"
+                    + KnowledgePrompts.FIXED_SEARCH + "\n" + ViewerPrompts.ANSWER_REVISION,
+                    revisionInput, schemas.answer());
+                tokens[0] += revised.inputTokens();
+                tokens[1] += revised.outputTokens();
+                requireNotCancelled(control);
+                Map<String, Object> candidate = validateViewerAnswer(revised.data(), evidence, available,
+                    memoryIds, profileIds, memoryUsed, profileUsed, sessionId);
+                requireCurrentAnswerSources(candidate, evidence, available);
+                selected = candidate;
+            }
+        } catch (CancellationException cancelled) {
+            throw cancelled;
+        } catch (RuntimeException failure) {
+            // 전송 예외로 감싸진 취소도 초안 유지로 처리하지 않는다.
+            requireNotCancelled(control);
+            if (Thread.currentThread().isInterrupted()) throw new CancellationException("답변 생성을 중지했습니다.");
+            for (Throwable cause = failure.getCause(); cause != null && cause != cause.getCause(); cause = cause.getCause()) {
+                if (cause instanceof CancellationException cancelled) throw cancelled;
+            }
+            log.warn("answer_review req={} outcome=fallback revisionAttempted={} failureType={}",
+                Log.requestNumber(), attempted, failure.getClass().getSimpleName());
+        }
+        requireNotCancelled(control);
+        // 검토·재작성 도중 바뀐 출처는 초안 유지 시에도 저장할 수 없다.
+        List<Object> current = memory.revalidateReliabilitySources(owner, actor, level, sources);
+        requireCurrentAnswerSources(selected, evidence, sourceIds(current));
+        requireNotCancelled(control);
+        log.info("answer_revision req={} attempted={} adopted={} finalHash={} citedIds={} elapsedMs={}",
+            Log.requestNumber(), attempted, selected != draft, Log.fingerprint(JsonUtils.write(json, selected)),
+            selected.get("evidenceIds"), (System.nanoTime() - started) / 1_000_000);
+        return selected;
+    }
+
+    // 모델의 수정 지시도 실제 제공한 근거와 유효한 문장 번호 안에서만 허용한다.
+    private List<Object> validateReviewIssues(Map<String, Object> review, Map<String, Object> draft, List<Object> sources) {
+        if (!(review.get("needsRevision") instanceof Boolean)
+                || !(review.get("issues") instanceof List<?>)) {
+            throw new IllegalArgumentException("검토 결과 형식이 올바르지 않습니다.");
+        }
+        List<Object> issues = JsonUtils.list(review.get("issues"));
+        if (issues.size() > 12 || JsonUtils.bool(review.get("needsRevision")) != !issues.isEmpty()) {
+            throw new IllegalArgumentException("검토 결과와 수정 항목이 일치하지 않습니다.");
+        }
+        Map<String, String> types = new LinkedHashMap<>();
+        for (Object source : sources) {
+            types.put(JsonUtils.text(JsonUtils.path(source, "id")), JsonUtils.text(JsonUtils.path(source, "type")));
+        }
+        for (Object issue : issues) {
+            String type = JsonUtils.text(JsonUtils.path(issue, "type"));
+            Object rawIndex = JsonUtils.path(issue, "claimIndex");
+            if (!(rawIndex instanceof Number number) || number.doubleValue() != number.intValue()) {
+                throw new IllegalArgumentException("수정 대상 문장 번호가 올바르지 않습니다.");
+            }
+            int index = number.intValue();
+            boolean missing = "MISSING_FACT".equals(type) || "MISSING_INFERENCE".equals(type);
+            if ((!missing && !"UNSUPPORTED_CLAIM".equals(type))
+                    || (missing && index != 0)
+                    || ("UNSUPPORTED_CLAIM".equals(type) && (index < 1 || index > JsonUtils.list(draft.get("claims")).size()))) {
+                throw new IllegalArgumentException("수정 대상이 올바르지 않습니다.");
+            }
+            TextValidation.modelText(JsonUtils.text(JsonUtils.path(issue, "description")), 2000, "수정 설명");
+            if (!(JsonUtils.path(issue, "evidenceIds") instanceof List<?>)) {
+                throw new IllegalArgumentException("수정 근거 형식이 올바르지 않습니다.");
+            }
+            List<Object> ids = JsonUtils.list(JsonUtils.path(issue, "evidenceIds"));
+            if (ids.isEmpty() || ids.size() > 128) throw new IllegalArgumentException("수정 근거가 없습니다.");
+            boolean ownerFact = false;
+            for (Object id : ids) {
+                if (!(id instanceof String) || !types.containsKey(id)) {
+                    throw new IllegalArgumentException("제공되지 않은 수정 근거입니다.");
+                }
+                ownerFact |= List.of("SESSION_RAG", "MEMORY").contains(types.get(id))
+                        || ("MISSING_INFERENCE".equals(type) && "PROFILE".equals(types.get(id)));
+            }
+            if (!ownerFact) throw new IllegalArgumentException("수정 근거에 소유자 원문 또는 허용된 추론 프로필이 없습니다.");
+        }
+        return issues;
+    }
+
+    private Set<String> sourceIds(List<Object> sources) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (Object source : sources) ids.add(JsonUtils.text(JsonUtils.path(source, "id")));
+        return ids;
+    }
+
+    // 삭제·권한 변경·내용 변경으로 인용 또는 해석 근거가 사라지면 저장을 중단한다.
+    private void requireCurrentAnswerSources(Map<String, Object> answer, AnswerEvidence evidence, Set<String> available) {
+        for (Object source : JsonUtils.list(evidence.buildProvenance(answer).get("sources"))) {
+            if (!available.contains(JsonUtils.text(JsonUtils.path(source, "id")))) {
+                throw ApiException.conflict("답변 근거가 변경되었습니다. 다시 질문해 주세요.");
+            }
+        }
+    }
+
+  // 최종 답변의 문장별 근거와 종합 신뢰성을 평가하며, 실패 시 점수는 미확인으로 남긴다.
+  // tokens[0]·[1]에 평가 호출의 입력·출력 토큰을 더한다.
   private Map<String, Object> evaluateAnswerReliability(String owner, String actor, int level, String question, Map<String, Object> answer, Map<String, Object> provenance, long[] tokens) {
     Map<String, Object> result = JsonUtils.object();
     List<Object> claims = JsonUtils.array();
@@ -377,13 +564,13 @@ public class CloneConversationService {
       return result;
     }
     try {
-    List<Object> verified = memory.completeReliabilitySources(owner, actor, level,
-        JsonUtils.list(provenance.get("sources")), JsonUtils.list(answer.get("evidenceIds")));
+    List<Object> verified = memory.revalidateReliabilitySources(owner, actor, level,
+        JsonUtils.list(provenance.get("sources")));
     Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
     for (Object value : verified) byId.put(JsonUtils.text(JsonUtils.path(value, "id")), JsonUtils.map(value));
     for (Object value : claims) {
         Map<String, Object> claim = JsonUtils.map(value);
-        java.util.Set<String> evaluationIds = new java.util.LinkedHashSet<>();
+        Set<String> evaluationIds = new LinkedHashSet<>();
         for (Object idValue : JsonUtils.list(claim.get("evidenceIds"))) {
             String id = JsonUtils.text(idValue);
             Map<String, Object> source = byId.get(id);
@@ -649,48 +836,15 @@ public class CloneConversationService {
     requireNotCancelled(control);
     control.status("checking");
     // 문장별 사실·추론과 불확실성을 검증하고 answer·evidenceIds·inferred를 계산한 뒤 기존 단계 검증을 적용한다.
-    finalAnswer = AnswerClaims.normalize(finalAnswer, evidence);
+    finalAnswer = validateViewerAnswer(finalAnswer, evidence, allowed, memoryIds, profileIds, memoryUsed, profileUsed, sessionId);
+    long[] reviewTokens = new long[2];
+    finalAnswer = reviewViewerAnswer(user, actor, maxAccessLevel, question, finalAnswer, evidence,
+        conversationContext, request, memoryIds, profileIds, memoryUsed, profileUsed, sessionId, control, reviewTokens);
+    inTokens += reviewTokens[0];
+    outTokens += reviewTokens[1];
     knowledgeResults.log(JsonUtils.list(finalAnswer.get("evidenceIds")).size());
     knowledgeTools.logSummary();
     log.info("answer_evidence req={} mode=viewer sessionId={} ids={}", Log.requestNumber(), sessionId, finalAnswer.get("evidenceIds"));
-    String stage = JsonUtils.text(finalAnswer.get("stage"));
-    List<Object> evidenceIds = JsonUtils.list(finalAnswer.get("evidenceIds"));
-    // 근거 없이 안내(NOTE)만 한 답을 모델이 예전 단계명 CONTEXT로 표시하는 경우가 있다("너 나 알아?" → 이름 안내).
-    // 인용이 없으니 대화 문맥 단계(CHAT_CONTEXT)와 같으므로 그 단계로 맞춘다. 근거를 인용한 CONTEXT는 그대로 검증한다.
-    if ("CONTEXT".equals(stage) && evidenceIds.isEmpty() && AnswerEvidence.containsOnlyNotes(finalAnswer)) {
-      stage = "CHAT_CONTEXT";
-      finalAnswer.put("stage", stage);
-    }
-    if (("MEMORY".equals(stage) && !memoryUsed)
-        || ("PROFILE".equals(stage) && (!profileUsed || !JsonUtils.bool(finalAnswer.get("inferred"))))) {
-      throw ApiException.badGateway("답변의 근거 단계가 올바르지 않습니다.");
-    }
-    if (!JsonUtils.isList(finalAnswer.get("evidenceIds"))
-        || (!"INSUFFICIENT".equals(stage) && evidenceIds.isEmpty()
-            && !("CHAT_CONTEXT".equals(stage) && AnswerEvidence.containsOnlyNotes(finalAnswer)))) {
-      log.warn("viewer_answer_rejected reason=no_evidence sessionId={} stage={} notesOnly={}",
-          sessionId, stage, AnswerEvidence.containsOnlyNotes(finalAnswer));
-      throw ApiException.badGateway("답변 근거가 없습니다.");
-    }
-    for (Object id : evidenceIds) {
-      if (!allowed.contains(JsonUtils.text(id))) {
-        throw ApiException.badGateway("답변이 제공되지 않은 근거를 참조했습니다.");
-      }
-    }
-    boolean citesMemory = false, citesProfile = false;
-    for (Object id : evidenceIds) {
-      citesMemory |= memoryIds.contains(JsonUtils.text(id));
-      citesProfile |= profileIds.contains(JsonUtils.text(id));
-    }
-    // MEMORY 단계는 장기기억 저장소에서 검증해 제공한 자료를 실제 인용해야 한다.
-    if (("CONTEXT".equals(stage) && (citesMemory || citesProfile))
-        || ("MEMORY".equals(stage) && (!citesMemory || citesProfile))
-        || ("PROFILE".equals(stage) && !citesProfile)) {
-      throw ApiException.badGateway("답변 단계와 실제 인용 근거가 일치하지 않습니다.");
-    }
-    if (JsonUtils.text(finalAnswer.get("answer")).isBlank()) {
-      throw ApiException.badGateway("빈 답변입니다.");
-    }
     Map<String, Object> result = JsonUtils.copy(finalAnswer);
     result.put("accessLevel", maxAccessLevel);
     result.put("provenance", evidence.buildProvenance(finalAnswer));
@@ -725,6 +879,10 @@ public class CloneConversationService {
     // 화면이 출처 원문(FR-069)을 다시 조회할 수 있도록 저장 전에 답변 ID를 정해 응답에 싣는다.
     Long messageId = records.getNextSequenceValue("session_messages", "id");
     result.put("messageId", messageId.toString());
+    requireNotCancelled(control);
+    List<Object> finalSources = JsonUtils.list(evidence.buildProvenance(finalAnswer).get("sources"));
+    requireCurrentAnswerSources(finalAnswer, evidence,
+        sourceIds(memory.revalidateReliabilitySources(user, actor, maxAccessLevel, finalSources)));
     // 여기서부터는 중지 요청을 받지 않는다. 이미 중지됐으면 질문·답변을 저장하지 않고 끝낸다.
     if (!control.beginSave()) throw new CancellationException("답변 생성을 중지했습니다.");
     memory.requireAccess(user, actor, maxAccessLevel);

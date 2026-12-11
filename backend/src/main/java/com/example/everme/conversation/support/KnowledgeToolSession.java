@@ -156,7 +156,10 @@ public final class KnowledgeToolSession {
       if (id.isBlank()) continue;
       ids.add(id);
       String sourceId = JsonUtils.text(JsonUtils.path(item, "messageId"));
-      if (!sourceId.isBlank()) seenSources.putIfAbsent(sourceId, id);
+      if (!sourceId.isBlank()) {
+          seenSources.putIfAbsent(sourceId, id);
+          ids.add(id.startsWith("viewer:") ? "viewer:" + sourceId : sourceId);
+      }
     }
     Set<String> completed = new HashSet<>();
     for (Map.Entry<String, Set<String>> entry : pendingReads.entrySet()) {

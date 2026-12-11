@@ -41,6 +41,17 @@ public final class AnswerEvidence {
     sources.put(id, source);
   }
 
+    // 인용 여부와 관계없이 이번 요청에서 제공한 전체 출처를 독립된 복사본으로 반환한다.
+    public List<Object> snapshotSources() {
+        List<Object> snapshot = new ArrayList<>();
+        for (Map<String, Object> source : sources.values()) {
+            if (!JsonUtils.bool(source.get("requiresRead")) && !JsonUtils.bool(source.get("truncated"))) {
+                snapshot.add(JsonUtils.copy(source));
+            }
+        }
+        return snapshot;
+    }
+
   // 인용 ID·단계를 검증하고 화면용 출처 스냅샷을 만드는 메소드
   public Map<String, Object> buildProvenance(Map<String, Object> answer) {
     String stage = JsonUtils.text(answer.get("stage"));
