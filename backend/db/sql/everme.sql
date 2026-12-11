@@ -385,7 +385,7 @@ CREATE TABLE "member" (
   "profile_image" bytea,
   "profile_image_content_type" varchar(20),
   "two_factor_enabled" boolean NOT NULL DEFAULT false,
-  "infomation" jsonb,
+  "information" jsonb,
   "profile_version" bigint NOT NULL DEFAULT 0,
   "created_at" timestamp NOT NULL DEFAULT (now())
 );
@@ -1070,7 +1070,7 @@ COMMENT ON COLUMN "public"."profile_expression"."personal_examples" IS '개인 �
 
 COMMENT ON COLUMN "public"."profile_expression"."metadata" IS 'weight / sourceIds / reason';
 
-COMMENT ON TABLE "member" IS 'infomation은 원문을 대체하지 않는 재구성 가능한 사용자 메모리다. 합성 인물 정답을 이 컬럼으로 옮기지 않는다.
+COMMENT ON TABLE "member" IS 'information은 원문을 대체하지 않는 재구성 가능한 사용자 메모리다. 합성 인물 정답을 이 컬럼으로 옮기지 않는다.
 항목별 출처·조건·시점을 보존하고 수정·삭제·반대 근거 발생 시 갱신 또는 무효화한다. 항목 수·길이에 상한을 둔다.
 정보이용자에게 제공할 때는 현재 접근 권한을 검사한다. 메모리 캐시 갱신·RAG 보완은 후속 Java 구현 대상이다.
 profile_version을 유지한다. viewer 대화 처리로 다른 사람의 프로필 버전을 올리지 않는다.
@@ -1081,7 +1081,7 @@ viewer_context는 제거한다. 정보이용자 채팅은 sessions/session_messa
 
 COMMENT ON COLUMN "member"."name" IS '표시 이름';
 
-COMMENT ON COLUMN "member"."infomation" IS '사용자 overview 메모리 캐시: 기본정보·핵심정보·핵심기억·반복 언급 내용과 출처·조건·시점·갱신 시각. 근거가 충분하면 이 캐시에서 확인하고 부족한 내용만 RAG로 보완. 미생성 시 NULL';
+COMMENT ON COLUMN "member"."information" IS '사용자 overview 메모리 캐시: 기본정보·핵심정보·핵심기억·반복 언급 내용과 출처·조건·시점·갱신 시각. 근거가 충분하면 이 캐시에서 확인하고 부족한 내용만 RAG로 보완. 미생성 시 NULL';
 
 COMMENT ON COLUMN "member"."profile_version" IS '소유자 프로필 반영 시 증가. 낙관적 충돌 검사와 사용자 행 잠금을 함께 사용';
 
