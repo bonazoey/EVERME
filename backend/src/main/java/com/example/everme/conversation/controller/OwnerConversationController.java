@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -28,7 +30,6 @@ import com.example.everme.conversation.dto.QueryResponse;
 import com.example.everme.conversation.dto.TitleRequest;
 import com.example.everme.conversation.dto.ConversationListRequest;
 import com.example.everme.conversation.dto.ConversationStreamRequest;
-import com.example.everme.conversation.dto.MessageAudioRequest;
 import com.example.everme.conversation.entity.SessionMessages;
 import com.example.everme.conversation.entity.Sessions;
 import com.example.everme.conversation.service.OwnerAudioService;
@@ -219,11 +220,10 @@ public class OwnerConversationController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable Long conversationId,
             @PathVariable Long messageId,
-            @Valid @ModelAttribute MessageAudioRequest request) {
+            @RequestParam(value = "segment", required = false) @Min(0) Integer segment) {
         String email = apiMemberContext.email(authorization);
-        Integer segment = request.getSegment();
         String answer = conversationService.getAssistantText(email, conversationId, messageId);
-        // segment가 없으면 답변 전체를 한 구간으로 읽는다. 음수는 MessageAudioRequest(@Min(0))에서 거절한다.
+        // segment가 없으면 답변 전체를 한 구간으로 읽는다. 음수는 @Min(0) 파라미터 검증에서 거절한다.
         int segmentCount = 1;
         String speech = answer;
         if (segment != null) {

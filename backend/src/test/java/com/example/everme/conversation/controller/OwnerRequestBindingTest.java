@@ -53,7 +53,7 @@ class OwnerRequestBindingTest {
     }
 
     @Test
-    void audioDtoCombinesPathAndQueryAndPassesEntity() throws Exception {
+    void audioPathAndSegmentParamReachService() throws Exception {
         when(conversations.getAssistantText("owner@example.test", 12L, 34L)).thenReturn("answer");
         when(audio.splitAnswerIntoAudioSegments("answer")).thenReturn(List.of("first", "second"));
         when(audio.getOrGenerateAnswerAudio("owner@example.test", 12L, 34L, "second")).thenReturn(new byte[]{1, 2});
