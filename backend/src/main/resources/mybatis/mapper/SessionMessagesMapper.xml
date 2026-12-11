@@ -152,8 +152,8 @@
           AND s.is_active=true
         AND m.metadata->>'deleted_at' IS NULL
           AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
-      ORDER BY m.sequence_no DESC LIMIT 100) r
-    ORDER BY sequence_no
+      ORDER BY m.sequence_no DESC, m.id DESC LIMIT 100) r
+    ORDER BY sequence_no, id
   ]]></select>
 
     <select id="selectAllOwnerSearchMessageIds" resultType="long">

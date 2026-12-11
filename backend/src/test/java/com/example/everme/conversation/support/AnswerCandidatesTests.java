@@ -5,11 +5,60 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
+import java.util.ArrayList;
+import com.example.everme.conversation.service.ConversationKnowledgeService;
+import com.example.everme.conversation.service.CloneConversationService;
+import org.springframework.ai.document.Document;
+import org.springframework.test.util.ReflectionTestUtils;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.mock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 // 예측 질문의 판단 후보가 합 100의 추정 비율로 정리되고, 제공하지 않은 근거는 지워지는지 확인한다.
 class AnswerCandidatesTests {
+  @Test
+  void stabilizesArchivedCandidatesBeforeContextExpansion() {
+    Document missing = Document.builder().id("1").text("missing").build();
+    Document ten = Document.builder().id("10").text("ten").score(0.8).build();
+    Document two = Document.builder().id("2").text("two").score(0.8).build();
+    Document best = Document.builder().id("3").text("best").score(0.9).build();
+    for (int i = 0; i < 4; i++) {
+      List<Document> records = new ArrayList<>(i % 2 == 0
+          ? List.of(missing, ten, best, two) : List.of(two, best, ten, missing));
+      ReflectionTestUtils.invokeMethod(ConversationKnowledgeService.class, "sortArchivedCandidates", records);
+      assertEquals(List.of(best, two, ten, missing), records);
+    }
+  }
+
+  @Test
+  void preservesFirstPositionWhileReplacingDuplicateWithCompleteRecord() {
+    KnowledgeResults records = new KnowledgeResults();
+    records.add(List.of(Map.of("id", "1", "truncated", true, "content", "short"),
+        Map.of("id", "2", "content", "other")), null);
+    records.add(List.of(Map.of("id", "1", "content", "complete")), null);
+    assertEquals(List.of(Map.of("id", "1", "content", "complete"),
+        Map.of("id", "2", "content", "other")), records.getRecords());
+  }
+
+  @Test
+  void validatesMissingInferenceAgainstProvidedOwnerEvidence() {
+    CloneConversationService service = mock(CloneConversationService.class);
+    Map<String, Object> draft = Map.of("claims", List.of());
+    List<Object> sources = List.of(Map.of("id", "1", "type", "SESSION_RAG"));
+    Map<String, Object> issue = Map.of("type", "MISSING_INFERENCE", "claimIndex", 0,
+        "description", "조건부 판단 누락", "evidenceIds", List.of("1"));
+    Map<String, Object> review = Map.of("needsRevision", true, "issues", List.of(issue));
+    assertEquals(List.of(issue), ReflectionTestUtils.invokeMethod(service, "validateReviewIssues", review, draft, sources));
+    assertThrows(IllegalArgumentException.class, () ->
+        ReflectionTestUtils.invokeMethod(service, "validateReviewIssues", review, draft, List.of()));
+    Map<String, Object> wrongIndex = new java.util.LinkedHashMap<>(issue);
+    wrongIndex.put("claimIndex", 1);
+    assertThrows(IllegalArgumentException.class, () ->
+        ReflectionTestUtils.invokeMethod(service, "validateReviewIssues",
+            Map.of("needsRevision", true, "issues", List.of(wrongIndex)), draft, sources));
+  }
+
   private AnswerEvidence evidence;
 
   @BeforeEach

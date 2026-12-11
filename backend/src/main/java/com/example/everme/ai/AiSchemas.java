@@ -182,6 +182,16 @@ public class AiSchemas {
         return object(Map.of("observations", array(element), "memories", array(memory)));
     }
 
+    // 답변에 필요한 사실의 누락과 근거 없는 주장을 수정 항목으로 받는다.
+    public Map<String, Object> answerReview() {
+        Map<String, Object> issue = object(Map.of(
+                "type", enumeration(List.of("MISSING_FACT", "MISSING_INFERENCE", "UNSUPPORTED_CLAIM")),
+                "claimIndex", integer(0, 12),
+                "description", string(),
+                "evidenceIds", array(string(), 1, 128)));
+        return object(Map.of("needsRevision", Map.of("type", "boolean"), "issues", array(issue, 0, 12)));
+    }
+
     // 답변의 문장별 근거 판정과 전체 신뢰도 점수를 받는 형식을 만든다.
     public Map<String, Object> reliability() {
         Map<String, Map<String, Object>> claim = new LinkedHashMap<>();

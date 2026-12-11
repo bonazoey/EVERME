@@ -343,6 +343,7 @@ public class CloneTools {
     List<Object> visible = new ArrayList<>();
     for (Object item : items) if (!session.excludes(JsonUtils.path(item, "sessionId"))) visible.add(item);
     items = visible;
+    items = completeOwnerToolSources(context, items, null);
     for (Object item : items) {
       String id = JsonUtils.text(JsonUtils.path(item, "messageId"));
       if (!id.isBlank()) session.allow(id, false);
@@ -368,6 +369,9 @@ public class CloneTools {
     KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
     List<Object> items = retrieval.searchVerifiedArchivedMemories(owner(context),
         (String) context.getContext().get("actorEmail"), session.searchPlan().query(), maxAccessLevel(context), session);
+    List<String> anchors = items.stream().map(item -> JsonUtils.text(JsonUtils.path(item, "id")))
+        .filter(id -> id.startsWith("memory:")).toList();
+    items = completeOwnerToolSources(context, items, anchors);
     session.read(items);
     return items;
   }
@@ -520,6 +524,7 @@ public class CloneTools {
     }
     List<Object> items = retrieval.getConversationWindow(owner(context), (String) context.getContext().get("actorEmail"), viewer,
         maxAccessLevel(context), Long.valueOf(id), Math.max(1, beforePairs), afterPairs);
+    if (!viewer) items = completeOwnerToolSources(context, items, List.of(id));
     for (Object item : items) {
       String nextId = JsonUtils.text(JsonUtils.path(item, "messageId"));
       if (!nextId.isEmpty()) session.allow(nextId, viewer);
@@ -531,6 +536,81 @@ public class CloneTools {
         items.stream().filter(item -> JsonUtils.bool(JsonUtils.path(item, "restricted"))).count());
     return items;
   }
+
+    // 검색·읽기 결과를 모델에 반환하기 전에 실제 문맥 원문을 보완하고 인용 가능한 ID로 등록한다.
+    private List<Object> completeOwnerToolSources(ToolContext context, List<Object> items, List<String> anchorIds) {
+        KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
+        List<Object> snapshots = new ArrayList<>();
+        List<Object> anchors = new ArrayList<>();
+        Map<String, String> aliases = new LinkedHashMap<>();
+        for (Object value : items) {
+            String id = JsonUtils.text(JsonUtils.path(value, "id"));
+            String sourceId = JsonUtils.text(JsonUtils.path(value, "messageId"));
+            if (id.isBlank() || sourceId.isBlank() || id.startsWith("viewer:")
+                || JsonUtils.bool(JsonUtils.path(value, "requiresRead")) || session.excludes(JsonUtils.path(value, "sessionId")))
+                continue;
+            String canonical = session.seen(sourceId) ? session.canonicalId(sourceId) : id;
+            aliases.put(id, canonical);
+            aliases.put(sourceId, canonical);
+            Map<String, Object> source = JsonUtils.copy(JsonUtils.map(value));
+            source.put("id", canonical);
+            source.put("type", canonical.startsWith("memory:") ? "MEMORY" : "SESSION_RAG");
+            snapshots.add(source);
+            if (anchorIds == null || anchorIds.contains(id) || anchorIds.contains(sourceId)) anchors.add(canonical);
+        }
+        if (snapshots.isEmpty()) return items;
+        for (Object value : snapshots) {
+            Map<String, Object> source = JsonUtils.map(value);
+            List<Object> related = new ArrayList<>();
+            for (Object idValue : JsonUtils.list(source.get("contextIds"))) {
+                String id = JsonUtils.text(idValue);
+                related.add(aliases.getOrDefault(id, session.canonicalId(id)));
+            }
+            source.put("contextIds", related);
+            String contextOf = JsonUtils.text(source.get("contextOf"));
+            if (!contextOf.isBlank()) source.put("contextOf", aliases.getOrDefault(contextOf, session.canonicalId(contextOf)));
+        }
+        List<Object> completed = retrieval.completeSearchSources(owner(context),
+            (String) context.getContext().get("actorEmail"), maxAccessLevel(context), snapshots, anchors);
+        Map<String, Object> byId = new LinkedHashMap<>();
+        for (Object value : completed) {
+            Map<String, Object> source = JsonUtils.map(value);
+            String sourceId = JsonUtils.text(JsonUtils.path(value, "messageId"));
+            String id = JsonUtils.text(source.get("id"));
+            String canonical = session.seen(sourceId) ? session.canonicalId(sourceId) : id;
+            aliases.put(id, canonical);
+            source.put("id", canonical);
+            source.put("type", canonical.startsWith("memory:") ? "MEMORY" : "SESSION_RAG");
+            if (!sourceId.isBlank()) session.allow(sourceId, false);
+            byId.put(canonical, value);
+        }
+        for (Object value : byId.values()) {
+            Map<String, Object> source = JsonUtils.map(value);
+            Set<String> related = new java.util.LinkedHashSet<>();
+            for (Object idValue : JsonUtils.list(source.get("contextIds"))) {
+                String id = JsonUtils.text(idValue);
+                String canonical = aliases.getOrDefault(id, session.canonicalId(id));
+                if (!canonical.equals(source.get("id"))) related.add(canonical);
+            }
+            source.put("contextIds", new ArrayList<>(related));
+            String contextOf = JsonUtils.text(source.get("contextOf"));
+            if (!contextOf.isBlank()) source.put("contextOf", aliases.getOrDefault(contextOf, session.canonicalId(contextOf)));
+        }
+        List<Object> result = new ArrayList<>();
+        for (Object value : items) {
+            String id = JsonUtils.text(JsonUtils.path(value, "id"));
+            String canonical = aliases.getOrDefault(id, id);
+            Object verified = byId.remove(canonical);
+            if (verified != null) result.add(verified);
+            else if (!aliases.containsKey(id)) result.add(value);
+        }
+        result.addAll(byId.values());
+        session.read(completed);
+        log.info("knowledge_tool_sources req={} anchors={} inputCount={} outputCount={} sourceIds={}",
+            com.example.everme.common.Log.requestNumber(), anchors, items.size(), result.size(),
+            completed.stream().map(item -> JsonUtils.text(JsonUtils.path(item, "id"))).toList());
+        return result;
+    }
 
   public Map<String, Object> descriptor(ToolCallback callback) {
     ToolDefinition definition = callback.getToolDefinition();

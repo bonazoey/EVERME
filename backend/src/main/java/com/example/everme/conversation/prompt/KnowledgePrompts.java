@@ -40,6 +40,8 @@ public final class KnowledgePrompts {
       searchOwnerRecords는 전체 소유자 대화방의 최신 100쌍 원문과 연결 문맥을 유사도로 검색한다.
       추가 세션 검색은 같은 조건의 페이지 커서로 수행한다. requiresRead=true인 후보는 readConversation으로 확인한다.
       짧은 대답은 그 대답을 이끈 직전 AI 질문과 함께 읽어 해석한다. 실제 읽은 문답의 contextIds 관계도 유지한다.
+      서버가 함께 제공한 관련 원문도 답변 근거로 확인한다. contextIds는 같은 문맥의 원문 ID이며 문맥 생성 본문은 사실 근거가 아니다.
+      질문에 답하는 구체적인 일상·활동이 관련 원문에 있으면 그 원문을 인용한다. 첫 검색 결과의 짧은 발언만으로 근거 부족을 단정하지 않는다.
       필요한 원문을 확인한 뒤에도 근거가 부족하면 requestLongTermMemory(reason)으로 전환을 요청한다.
       세션 결과가 0건이면 서버가 자동으로 장기기억 단계를 연다.
       허용된 뒤에만 searchLongTermMemory로 기존 장기기억 저장소를 검색한다. 처음부터 장기기억을 검색하지 않는다.

@@ -154,14 +154,27 @@ public class ConversationKnowledgeService {
     if (activeIds.isEmpty())
       return List.of();
     FilterExpressionBuilder builder = new FilterExpressionBuilder();
-    return memory.similaritySearch(
+    List<Document> candidates = new ArrayList<>(memory.similaritySearch(
         SearchRequest.builder()
             .query(question)
             .topK(8)
             .similarityThreshold(0.35)
             .filterExpression(withAccessLevel(
                 builder.and(scope(owner, owner, "owner"), builder.in("message_id", activeIds)), maxAccessLevel).build())
-            .build());
+            .build()));
+    sortArchivedCandidates(candidates);
+    return candidates;
+  }
+
+  // 문맥 확장 전 동점 후보의 순서를 고정하고 점수가 없는 자료는 마지막에 둔다.
+  private static void sortArchivedCandidates(List<Document> candidates) {
+    candidates.sort((left, right) -> {
+      Double leftScore = left.getScore(), rightScore = right.getScore();
+      int scoreOrder = leftScore == null ? (rightScore == null ? 0 : 1)
+          : rightScore == null ? -1 : Double.compare(rightScore, leftScore);
+      if (scoreOrder != 0) return scoreOrder;
+      return Long.compare(Long.parseLong(left.getId()), Long.parseLong(right.getId()));
+    });
   }
 
   // 삭제되지 않은 본인 대화의 사용자 발언만 답변의 참고 자료로 제공한다.
@@ -626,8 +639,17 @@ public class ConversationKnowledgeService {
     return result;
   }
 
-    // 평가 직전에 기존 출처를 재검사하고 인용 원문이 속한 문맥 문서의 관련 원문만 보완한다.
-    public List<Object> completeReliabilitySources(String owner, String actor, int level, List<Object> snapshots, List<Object> citedIds) {
+    // 검색 도구가 답변 모델에 반환하기 전에 관련 문맥 원문을 보완한다.
+    public List<Object> completeSearchSources(String owner, String actor, int level, List<Object> snapshots, List<Object> anchorIds) {
+        return prepareOwnerSources(owner, actor, level, snapshots, anchorIds, true);
+    }
+
+    // 평가에서는 답변 모델에 이미 제공한 자료만 재검사하며 새로운 원문을 추가하지 않는다.
+    public List<Object> revalidateReliabilitySources(String owner, String actor, int level, List<Object> snapshots) {
+        return prepareOwnerSources(owner, actor, level, snapshots, List.of(), false);
+    }
+
+    private List<Object> prepareOwnerSources(String owner, String actor, int level, List<Object> snapshots, List<Object> anchorIds, boolean expand) {
         requireAccess(owner, actor, level);
         Map<String, Map<String, Object>> sources = new LinkedHashMap<>();
         Map<Long, String> canonical = new LinkedHashMap<>();
@@ -645,6 +667,10 @@ public class ConversationKnowledgeService {
                     ? ((Number) record.get("session_record_id")).longValue() : Long.valueOf(id);
                 List<Object> current = getConversationWindow(owner, actor, false, level, messageId, 0, 0);
                 if (current.isEmpty() || JsonUtils.bool(JsonUtils.path(current.getFirst(), "restricted"))) continue;
+                // 답변 생성 이후 원문이 바뀌었다면 새 내용으로 평가 근거를 대체하지 않는다.
+                if (!expand && (!JsonUtils.text(source.get("userText")).equals(JsonUtils.text(JsonUtils.path(current.getFirst(), "userText")))
+                    || !JsonUtils.text(source.get("assistantText")).equals(JsonUtils.text(JsonUtils.path(current.getFirst(), "assistantText")))))
+                    continue;
                 List<Object> contextIds = new ArrayList<>(JsonUtils.list(source.get("contextIds")));
                 source.putAll(JsonUtils.map(current.getFirst()));
                 source.put("contextIds", contextIds);
@@ -656,20 +682,21 @@ public class ConversationKnowledgeService {
         }
 
         List<Long> anchors = new ArrayList<>();
-        for (Object cited : citedIds) {
+        for (Object cited : anchorIds) {
             Map<String, Object> source = sources.get(JsonUtils.text(cited));
             if (source == null || !List.of("SESSION_RAG", "MEMORY").contains(JsonUtils.text(source.get("type")))) continue;
             Long id = Long.valueOf(JsonUtils.text(source.get("messageId")));
             if (!anchors.contains(id)) anchors.add(id);
         }
         Set<Long> documents = new LinkedHashSet<>();
-        if (!anchors.isEmpty() && isKnowledgeSearchAvailable()) {
-            for (Map<String, Object> record : knowledge.selectAllReliabilityContextRecords(owner, level, anchors)) {
-                Long anchorId = ((Number) record.get("anchor_id")).longValue();
+        Map<Long, Set<String>> documentSources = new LinkedHashMap<>();
+        if (expand && !anchors.isEmpty() && isKnowledgeSearchAvailable()) {
+            for (Map<String, Object> record : knowledge.selectAllLinkedContextRecords(owner, level, anchors)) {
                 Long messageId = ((Number) record.get("id")).longValue();
-                String anchorKey = canonical.get(anchorId);
                 String id = canonical.computeIfAbsent(messageId, ignored -> messageId.toString());
-                documents.add(((Number) record.get("document_id")).longValue());
+                Long documentId = ((Number) record.get("document_id")).longValue();
+                documents.add(documentId);
+                documentSources.computeIfAbsent(documentId, ignored -> new LinkedHashSet<>()).add(id);
                 if (!sources.containsKey(id)) {
                     Map<String, Object> source = JsonUtils.object();
                     source.put("id", id);
@@ -682,12 +709,15 @@ public class ConversationKnowledgeService {
                     source.put("assistantText", record.get("assistant_text"));
                     sources.put(id, source);
                 }
-                if (!id.equals(anchorKey)) {
-                    Map<String, Object> anchor = sources.get(anchorKey);
-                    List<Object> contextIds = new ArrayList<>(JsonUtils.list(anchor.get("contextIds")));
-                    if (!contextIds.contains(id)) contextIds.add(id);
-                    anchor.put("contextIds", contextIds);
-                }
+            }
+        }
+        // 보완된 원문 자체가 답변에 인용돼도 같은 문맥의 원문을 평가 근거로 연결한다.
+        for (Set<String> group : documentSources.values()) {
+            for (String id : group) {
+                Map<String, Object> source = sources.get(id);
+                Set<Object> contextIds = new LinkedHashSet<>(JsonUtils.list(source.get("contextIds")));
+                for (String related : group) if (!id.equals(related)) contextIds.add(related);
+                source.put("contextIds", new ArrayList<>(contextIds));
             }
         }
         // 현재 조회 가능한 같은 대화방의 관련 원문만 평가 묶음에 남긴다.
@@ -700,8 +730,8 @@ public class ConversationKnowledgeService {
             }
             source.put("contextIds", valid);
         }
-        LoggerFactory.getLogger(getClass()).info("reliability_sources req={} citedIds={} documents={} sourceIds={}",
-            com.example.everme.common.Log.requestNumber(), citedIds, documents, sources.keySet());
+        LoggerFactory.getLogger(getClass()).info("knowledge_source_context req={} phase={} anchorIds={} documents={} sourceIds={}",
+            com.example.everme.common.Log.requestNumber(), expand ? "search" : "reliability_recheck", anchorIds, documents, sources.keySet());
         return new ArrayList<>(sources.values());
     }
 
