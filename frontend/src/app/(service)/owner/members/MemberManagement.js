@@ -550,7 +550,7 @@ export default function MemberManagement() {
           <div>
             <h1>내 이야기를 나눌 사람들</h1>
             <p className="ui-muted text-muted">
-              그룹별로 정보이용자와 접근 등급을 함께 관리하세요.
+              내 클론을 이용할 수 있는 정보이용자를 관리합니다.
             </p>
           </div>
           <Button
@@ -594,9 +594,6 @@ export default function MemberManagement() {
               <h2>
                 전체 {members.length}명 · 그룹 {groups.length}개
               </h2>
-              <p className="ui-muted text-muted">
-                그룹을 펼쳐 구성원을 확인하고 권한을 변경한 뒤 저장하세요.
-              </p>
             </div>
             <div className="flex shrink-0 gap-3">
               <Button

@@ -7,10 +7,10 @@ export default function ClonePage() {
       <header className="flex items-center justify-between gap-6 mb-8 [@media(max-width:_760px)]:flex-col [@media(max-width:_760px)]:items-start">
         <div>
           <h1 className="mb-3 [@media(max-width:_760px)]:text-[24px]">
-            대화 속 나를 이해하는 AI 클론
+            자기 분석 현황
           </h1>
           <p className="text-muted m-0">
-            쌓여가는 기억과 선호를 통해, 나를 닮은 클론을 만들어가요.
+            대화 내용을 분석해, 나와 닮은 클론을 만들어갑니다.
           </p>
         </div>
       </header>

@@ -69,7 +69,7 @@ export default function InvitationsPage() {
       );
       setActionMessage(
         decision === "ACCEPT"
-          ? `${data.ownerName}님의 초대를 수락했어요. 이용 가능 클론에서 대화할 수 있어요.`
+          ? `${data.ownerName}님의 초대를 수락했어요. 이용 가능 클론에서 대화를 시작해 보세요.`
           : `${data.ownerName}님의 초대를 거절했어요.`,
       );
     } catch (error) {
@@ -88,9 +88,9 @@ export default function InvitationsPage() {
   return (
     <>
       <main className="p-[34px_40px_48px] max-w-400 m-[0_auto] [&_>_p.ui-muted]:mb-8 [@media(max-width:_1100px)]:p-[28px_24px] [@media(max-width:_760px)]:p-[24px_20px] [@media(max-width:_760px)]:[&_h1]:text-[23px]">
-        <h1>함께 이야기를 이어갈 초대</h1>
+        <h1>받은 초대</h1>
         <p className="ui-muted text-muted">
-          초대를 수락하면 AI 클론과 대화할 수 있어요.
+          나를 초대한 사람의 AI 클론과 대화할 수 있어요.
         </p>
         {actionMessage && (
           <p
@@ -106,7 +106,7 @@ export default function InvitationsPage() {
               role={loadError ? "alert" : "status"}
               className="m-0 text-center text-muted"
             >
-              {loadError || "초대를 불러오는 중이에요..."}
+              {loadError || "초대 목록을 불러오고 있어요."}
             </p>
           </Card>
         ) : (
@@ -114,7 +114,7 @@ export default function InvitationsPage() {
             {pending.length === 0 ? (
               <Card>
                 <p className="m-0 text-center text-muted">
-                  응답을 기다리는 초대가 없어요.
+                  새로 받은 초대가 없어요.
                 </p>
               </Card>
             ) : (
@@ -126,14 +126,14 @@ export default function InvitationsPage() {
                       {invitation.ownerName?.[0] ?? "?"}
                     </span>
                     <div>
-                      <h2>{invitation.ownerName}님이 초대했어요</h2>
+                      <h2>{invitation.ownerName}님이 대화에 초대했어요</h2>
                       <p className="ui-muted text-muted">
                         {formatDate(invitation.createdAt)} · {invitation.ownerEmail}
                       </p>
                     </div>
                   </div>
                   <p className="text-[13px] text-muted">
-                    {formatDate(invitation.expiresAt)}까지 응답할 수 있어요.
+                    {formatDate(invitation.expiresAt)}까지 수락하거나 거절해 주세요.
                   </p>
                   <div className="flex gap-3">
                     <Button
@@ -161,9 +161,9 @@ export default function InvitationsPage() {
               </section>
             )}
             <Card ref={previousRef} className="scroll-mt-6">
-              <h2>이전 초대</h2>
+              <h2>초대 내역</h2>
               {previous.length === 0 ? (
-                <p className="m-0 text-muted">이전 초대가 없어요.</p>
+                <p className="m-0 text-muted">아직 초대 내역이 없어요.</p>
               ) : (
                 <table>
                   <thead>
@@ -193,7 +193,7 @@ export default function InvitationsPage() {
               <Pagination
                 paged={previousPaged}
                 pageSize={PREVIOUS_PAGE_SIZE}
-                label="이전 초대 페이지"
+                label="초대 내역 페이지"
                 onPageChange={() => previousRef.current?.scrollIntoView({ block: "start" })}
               />
             </Card>
@@ -201,13 +201,13 @@ export default function InvitationsPage() {
         )}
       </main>
       {declining && (
-        <Modal title="초대를 거절하시겠어요?" onClose={closeModal}>
+        <Modal title="초대를 거절할까요?" onClose={closeModal}>
           <p className="ui-muted text-muted">
-            {declining.ownerName}님의 AI 클론을 이용하려면 다시 초대받아야 해요.
+            나중에 {declining.ownerName}님의 AI 클론과 대화하려면 새 초대가 필요해요.
           </p>
           <div className="flex gap-3 mt-9 [&_.ui-button]:flex-1">
             <Button onClick={closeModal} variant="secondary">
-              취소
+              돌아가기
             </Button>
             <Button
               variant="danger"
