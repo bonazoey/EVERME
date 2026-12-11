@@ -21,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import com.example.everme.member.dao.AuthSessionDao;
+import com.example.everme.member.dao.AuthSessionsDao;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
@@ -39,15 +39,15 @@ public class JwtService {
     private static final long REFRESH_SECONDS = 14 * 24 * 60 * 60;
     private static final String DEVICE_ATTRIBUTE = JwtService.class.getName() + ".deviceId";
     private final SecretKey secretKey;
-    private final AuthSessionDao authSessionDao;
+    private final AuthSessionsDao authSessionsDao;
     private final boolean secureCookie;
 
-    public JwtService(@Value("${jwt.secret.key}") String jwtSecretKey, AuthSessionDao authSessionDao,
+    public JwtService(@Value("${jwt.secret.key}") String jwtSecretKey, AuthSessionsDao authSessionsDao,
             @Value("${server.servlet.session.cookie.secure:false}") boolean secureCookie) throws Exception {
         byte[] bytes = (jwtSecretKey).getBytes("UTF-8");
 
         secretKey = Keys.hmacShaKeyFor(bytes);
-        this.authSessionDao = authSessionDao;
+        this.authSessionsDao = authSessionsDao;
         this.secureCookie = secureCookie;
     }
 
@@ -65,10 +65,10 @@ public class JwtService {
             ip = Objects.requireNonNullElse(request.getRemoteAddr(), "");
             deviceId = browserDeviceId(request, attributes.getResponse());
         }
-        if (authSessionDao.selectMemberEmailForUpdate(email) == null) {
+        if (authSessionsDao.selectMemberEmailForUpdate(email) == null) {
             throw new JwtException("로그인할 수 없는 회원입니다.");
         }
-        if (deviceId != null) authSessionDao.updateRevokeDeviceSessions(email, deviceId);
+        if (deviceId != null) authSessionsDao.updateRevokeDeviceSessions(email, deviceId);
         AuthSessions session = new AuthSessions();
         session.setId(sessionId);
         session.setMemberEmail(email);
@@ -76,7 +76,7 @@ public class JwtService {
         session.setUserAgent(agent.substring(0, Math.min(agent.length(), 500)));
         session.setIpAddress(ip.substring(0, Math.min(ip.length(), 45)));
         session.setExpiresAt(OffsetDateTime.ofInstant(expiresAt, ZoneOffset.UTC));
-        if (authSessionDao.insertSession(session) != 1) {
+        if (authSessionsDao.insertSession(session) != 1) {
             throw new IllegalStateException("Failed to create login session");
         }
         writeRefreshCookie(buildSignedToken(email, sessionId, "refresh", expiresAt), REFRESH_SECONDS);
@@ -101,8 +101,8 @@ public class JwtService {
         Claims claims = parseToken(refreshToken, "refresh");
         String email = claims.getSubject();
         UUID id = UUID.fromString(claims.getId());
-        if (authSessionDao.selectMemberEmailForUpdate(email) == null
-                || !authSessionDao.selectSessionActive(id, email) || authSessionDao.deleteSession(id, email) != 1) {
+        if (authSessionsDao.selectMemberEmailForUpdate(email) == null
+                || !authSessionsDao.selectSessionActive(id, email) || authSessionsDao.deleteSession(id, email) != 1) {
             throw new JwtException("종료된 로그인 세션입니다.");
         }
         return createSessionAndIssueTokens(email);
@@ -160,7 +160,7 @@ public class JwtService {
             throw new JwtException("유효하지 않은 인증 정보입니다.");
         }
         Claims claims = parseToken(authorization.substring(7), "access");
-        if (!authSessionDao.selectSessionActive(UUID.fromString(claims.getId()), claims.getSubject())) {
+        if (!authSessionsDao.selectSessionActive(UUID.fromString(claims.getId()), claims.getSubject())) {
             throw new JwtException("종료된 로그인 세션입니다.");
         }
         return claims;
@@ -194,15 +194,15 @@ public class JwtService {
     }
 
     public List<AuthSessions> getActiveSessions(String email) {
-        return authSessionDao.selectAllActiveSessions(email);
+        return authSessionsDao.selectAllActiveSessions(email);
     }
 
     public boolean revokeSession(String email, UUID id) {
-        return authSessionDao.deleteSession(id, email) == 1;
+        return authSessionsDao.deleteSession(id, email) == 1;
     }
 
     public void revokeAllSessions(String email) {
-        authSessionDao.deleteAllSessions(email);
+        authSessionsDao.deleteAllSessions(email);
     }
     public boolean revokeSession(AuthSessions session) {
         return revokeSession(session.getMemberEmail(), session.getId());

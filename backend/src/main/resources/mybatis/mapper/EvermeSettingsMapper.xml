@@ -15,9 +15,9 @@
     <!-- update -->
     <update id="updateEvermeSettings">
         UPDATE everme_settings SET
-            voice_code = #{voiceCode},
+            voice_code = #{settings.voiceCode},
             updated_at = CURRENT_TIMESTAMP
-        WHERE member_email = #{memberEmail}
+        WHERE member_email = #{settings.memberEmail}
     </update>
 
     <!-- select -->

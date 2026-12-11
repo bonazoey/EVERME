@@ -5,16 +5,18 @@ import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import com.example.everme.conversation.entity.Sessions;
+
 
 @Mapper
-public interface SessionDao {
+public interface SessionsDao {
 
   // ------------------------------------------------------------------------------------------------------------------
   // insert
   // ------------------------------------------------------------------------------------------------------------------
 
   // 사용자와 주제를 지정해 소유자 대화 세션을 생성한다.
-  void insertOwnerSession(@Param("sessionId") Long sessionId, @Param("ownerEmail") String ownerEmail, @Param("topic") String topic);
+  void insertOwnerSession(@Param("session") Sessions session);
 
   // 소유자와 정보이용자를 지정해 대변인 대화 세션을 생성한다.
   void insertViewerSession(@Param("sessionId") Long sessionId, @Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail, @Param("analysis") String analysis);
@@ -27,10 +29,10 @@ public interface SessionDao {
   int updateSessionAnalysis(@Param("sessionId") Long sessionId, @Param("analysis") String analysis);
 
   // 본인 소유자 대화의 빈 제목 또는 임시 제목만 자동 제목으로 변경한다.
-  int updateOwnerSessionAutoTopic(@Param("ownerEmail") String ownerEmail, @Param("sessionId") Long sessionId, @Param("topic") String topic);
+  int updateOwnerSessionAutoTopic(@Param("session") Sessions session);
 
   // 본인 소유의 대화 세션 제목만 변경한다.
-  int updateOwnerSessionTopic(@Param("ownerEmail") String ownerEmail, @Param("sessionId") Long sessionId, @Param("topic") String topic);
+  int updateOwnerSessionTopic(@Param("session") Sessions session);
 
   // 본인 대변인 대화 제목을 수동 변경한다.
   int updateViewerSessionTopic(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail, @Param("sessionId") Long sessionId, @Param("topic") String topic);
@@ -49,9 +51,9 @@ public interface SessionDao {
   int deleteEmptyViewerSession(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail, @Param("sessionId") Long sessionId);
 
   // 논리 삭제: 본인 소유 대화 세션의 삭제 시각을 기록한다.
-  int deleteOwnerSession(@Param("ownerEmail") String ownerEmail, @Param("sessionId") Long sessionId);
+  int deleteOwnerSession(@Param("session") Sessions session);
 
-  int deleteEmptyOwnerSession(@Param("ownerEmail") String ownerEmail, @Param("sessionId") Long sessionId);
+  int deleteEmptyOwnerSession(@Param("session") Sessions session);
 
   // ------------------------------------------------------------------------------------------------------------------
   // select

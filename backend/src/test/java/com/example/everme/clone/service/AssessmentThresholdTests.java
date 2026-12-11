@@ -23,9 +23,9 @@ import com.example.everme.conversation.entity.Context;
 import com.example.everme.conversation.entity.ContextSummaries;
 import com.example.everme.conversation.dao.ConversationSearchDao;
 import com.example.everme.conversation.dao.EvidenceDao;
-import com.example.everme.conversation.dao.MessageDao;
+import com.example.everme.conversation.dao.SessionMessagesDao;
 import com.example.everme.clone.dao.ProfileDao;
-import com.example.everme.conversation.dao.SessionDao;
+import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.clone.entity.CloneAssessments;
 import com.example.everme.exception.ApiErrorHandler;
 import com.example.everme.exception.ApiException;
@@ -77,7 +77,7 @@ class AssessmentThresholdTests {
   void bothSearchRoutesNormalizeAndEscapeIdenticalKeywords() {
     var knowledge = mock(ConversationSearchDao.class);
     var evidence = mock(EvidenceDao.class);
-    var turns = mock(MessageDao.class);
+    var turns = mock(SessionMessagesDao.class);
     var access = mock(ConversationAccessService.class);
     var model = mock(Ai.class);
     when(access.requireCloneAccess("owner", "viewer")).thenReturn(2);
@@ -98,8 +98,8 @@ class AssessmentThresholdTests {
   }
   @Nested
   class ViewerRecords {
-    private final SessionDao sessions = mock(SessionDao.class);
-    private final MessageDao turns = mock(MessageDao.class);
+    private final SessionsDao sessions = mock(SessionsDao.class);
+    private final SessionMessagesDao turns = mock(SessionMessagesDao.class);
     private final MemberDataService records = mock(MemberDataService.class);
     private final ContextService contexts = mock(ContextService.class);
     private final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
@@ -152,8 +152,8 @@ class AssessmentThresholdTests {
 
   @Nested
   class ContextSnapshots {
-    private final SessionDao sessions = mock(SessionDao.class);
-    private final MessageDao turns = mock(MessageDao.class);
+    private final SessionsDao sessions = mock(SessionsDao.class);
+    private final SessionMessagesDao turns = mock(SessionMessagesDao.class);
     private final ContextDao contextDao = mock(ContextDao.class);
     private final Ai model = mock(Ai.class);
     private final ContextService contexts = new ContextService(sessions, turns, contextDao, mock(MemberDataService.class),
@@ -345,7 +345,7 @@ class AssessmentThresholdTests {
   }
   private final AnalysisService analysis = mock(AnalysisService.class);
   private final ProfileDao profiles = mock(ProfileDao.class);
-  private final MessageDao messages = mock(MessageDao.class);
+  private final SessionMessagesDao messages = mock(SessionMessagesDao.class);
   private final Ai ai = mock(Ai.class);
   private final Catalog catalog = mock(Catalog.class);
   private final AssessmentService service = new AssessmentService(analysis, profiles, messages,
@@ -468,7 +468,7 @@ class AssessmentThresholdTests {
       when(jobs.selectJobForUpdate(1L)).thenReturn(job);
       when(jobs.selectJob(1L, "owner")).thenReturn(job);
       when(jobs.selectCounts(1L)).thenReturn(Map.of());
-      worker = new AnalysisJobService(jobs, mock(SessionDao.class), messages, analysis, service,
+      worker = new AnalysisJobService(jobs, mock(SessionsDao.class), messages, analysis, service,
           new ObjectMapper(), transaction, events);
     }
 
