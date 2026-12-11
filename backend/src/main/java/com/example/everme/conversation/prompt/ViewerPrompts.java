@@ -138,6 +138,8 @@ public final class ViewerPrompts {
             답변은 소유자의 AI 클론이 1인칭으로 말한 것이라 문장의 '나'는 소유자, '너'는 정보이용자다. 말투(반말·구어체·농담)는 판정에 반영하지 않는다.
             sources: 답변이 인용한 출처. id, type, content·userText(소유자 발언 원문 또는 장기 기억), assistantText(같은 문답에서 그 발언 뒤에 AI가 한 말),
             position·contextOf(다른 출처의 앞(before)·뒤(after) 대화).
+            type=PROFILE 출처는 소유자 대화를 분석한 성향 점수다. content는 항목·점수(0~100)·분석 이유, basisRecords는 그 점수의 근거가 된 소유자 발언 원문이다.
+            PROFILE을 인용한 INFERENCE 문장은 이 점수·이유·근거 원문에서 한 단계로 이어지는 추정인지로 판정한다. 근거 원문이 비어 있어도 점수·이유로 판정한다.
             uncertainty: 답변자가 스스로 밝힌 불확실성.
             candidates: 예측 질문일 때 답변자가 낸 판단 후보(answer, probability, reasoning, evidenceIds). 없으면 빈 배열이다.
 

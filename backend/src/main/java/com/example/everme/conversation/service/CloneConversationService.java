@@ -344,6 +344,8 @@ public class CloneConversationService {
           source.put("hidden", true);
           return source;
         }
+        // 분석 점수가 근거로 삼은 소유자 원문을 함께 보여 준다(분석 이유는 저장된 value.reason에 있다).
+        source.putAll(profileBasis(owner, JsonUtils.path(stored, "value", "sourceIds"), maxAccessLevel));
       }
       default -> {
         // CHAT_CONTEXT·SUMMARY·VIEWER_RAG는 정보이용자 본인의 대화라 저장 내용을 그대로 보여준다.
@@ -352,6 +354,44 @@ public class CloneConversationService {
     Map<String, Object> copy = JsonUtils.copy(stored);
     copy.putAll(source);
     return copy;
+  }
+
+  // 성향 분석 점수 한 항목이 근거로 삼은 소유자 원문(value.sourceIds)을 현재 접근 등급으로 다시 확인한다.
+  // 반환: basisRecords(최대 PROFILE_BASIS_LIMIT건, 원문 id·content·recordedAt) · hiddenBasisCount(등급 밖이거나 찾을 수 없는 원문 수).
+  static final int PROFILE_BASIS_LIMIT = 5;
+
+  private Map<String, Object> profileBasis(String owner, Object sourceIds, int maxAccessLevel) {
+    List<Object> records = JsonUtils.array();
+    int hidden = 0;
+    for (Object value : JsonUtils.list(sourceIds)) {
+      if (records.size() >= PROFILE_BASIS_LIMIT) break;
+      String id = JsonUtils.text(value);
+      Map<String, Object> record = ownerRecord(owner, id.startsWith("memory:") ? "MEMORY" : "SESSION_RAG", id);
+      if (record == null || !levelVisible(record.get("access_level"), maxAccessLevel)) {
+        hidden++;
+        continue;
+      }
+      Map<String, Object> item = JsonUtils.object();
+      item.put("id", id);
+      item.put("content", JsonUtils.text(record.get("user_text")));
+      item.put("recordedAt", record.get("recorded_at"));
+      records.add(item);
+    }
+    Map<String, Object> basis = JsonUtils.object();
+    basis.put("basisRecords", records);
+    basis.put("hiddenBasisCount", hidden);
+    return basis;
+  }
+
+  // 판정 입력에 넣을 성향 출처 설명: 항목 이름·점수·분석 이유. 점수는 0~100.
+  private static String profileSummary(Object source) {
+    String label = JsonUtils.text(JsonUtils.path(source, "definition", "label"));
+    Object score = JsonUtils.path(source, "value", "score");
+    String reason = JsonUtils.text(JsonUtils.path(source, "value", "reason"));
+    StringBuilder text = new StringBuilder(label.isBlank() ? JsonUtils.text(JsonUtils.path(source, "id")) : label);
+    if (score instanceof Number number) text.append(": 점수 ").append(number.longValue()).append("/100");
+    if (!reason.isBlank()) text.append(". 분석 이유: ").append(reason);
+    return text.toString();
   }
 
   // 판정 대기 표시. 답변을 먼저 저장·응답하고, 판정은 completeReliability가 저장 뒤에 채운다.
@@ -489,6 +529,14 @@ public class CloneConversationService {
       for (String key : List.of("id", "type", "content", "userText", "assistantText", "position", "contextOf", "contextIds")) {
         Object field = JsonUtils.path(value, key);
         if (field != null) source.put(key, field);
+      }
+      // 성향 출처는 저장 형태(definition·value)에 본문이 없어, 항목·점수·분석 이유와 점수 근거 원문을 넣는다.
+      if ("PROFILE".equals(JsonUtils.text(source.get("type")))) {
+        source.put("content", profileSummary(value));
+        List<Object> basis = JsonUtils.array();
+        for (Object record : JsonUtils.list(profileBasis(owner, JsonUtils.path(value, "value", "sourceIds"), level).get("basisRecords")))
+          basis.add(JsonUtils.text(JsonUtils.path(record, "content")));
+        source.put("basisRecords", basis);
       }
       sources.add(source);
     }
