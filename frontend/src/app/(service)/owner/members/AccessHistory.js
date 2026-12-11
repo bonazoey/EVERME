@@ -223,10 +223,6 @@ export default function AccessHistory() {
         <div className="flex items-center justify-between gap-4 mb-5 [@media(max-width:_760px)]:flex-col [@media(max-width:_760px)]:items-start [&_h2]:m-0">
           <div>
             <h2>접근 이력</h2>
-            <p className="text-[13px] text-muted mt-2 mb-0">
-              정보이용자별 최근 접근이에요. 이름을 누르면 질문과 거부된 접근
-              기록을 볼 수 있어요.
-            </p>
           </div>
         </div>
         {(!loaded || error || viewers.items.length === 0) && (
@@ -385,10 +381,6 @@ export default function AccessHistory() {
             </Button>
           </div>
         )}
-        <p className="text-[12px] text-muted mt-5 mb-0">
-          원하지 않는 이용이 있다면 위 목록에서 접근 권한을 변경하거나 이용자를
-          삭제할 수 있어요.
-        </p>
       </Card>
     </div>
   );

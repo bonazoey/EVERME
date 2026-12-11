@@ -1523,7 +1523,7 @@ function ChatView({
           <small className="ui-muted text-muted">
             {viewer
               ? `질문 내용은 ${ownerName}님이 볼 수 있어요. AI 답변은 참고용이며, 본인의 의사결정이나 동의를 대신하지 않습니다.`
-              : "AI가 잘못 이해할 수 있어요. 나의 발언은 언제든 정정할 수 있어요."}
+              : "AI가 내용을 잘못 이해하거나 부정확하게 답할 수 있어요."}
           </small>
         </div>
       </div>

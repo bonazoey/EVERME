@@ -11,6 +11,7 @@ import AnalysisProgressRing from "./AnalysisProgressRing";
 import AnalysisProgressTooltip from "./AnalysisProgressTooltip";
 import ProfileElementTooltip from "./ProfileElementTooltip";
 import { analysisProgress } from "./analysisProgress.mjs";
+import useChartAnimation from "./useChartAnimation";
 
 const profileDomains = [
     ["emotion", "정서·자극 반응"],
@@ -164,14 +165,23 @@ export default function CloneDashboard() {
     const isReady = Boolean(jwt && currentProfile && !currentProfile.error);
     const elementsLoading = !isInitialized || (elementsPending && !currentElements);
     const placeholder = isLoading ? "불러오는 중" : "—";
+    const animatedCompleteness = useChartAnimation([completeness ?? 0], `${authRevision}:${retryCount}`, 1500)[0];
+    const animatedStatistics = useChartAnimation(
+        [statistics?.userMessageCount ?? 0, statistics?.completedAssessmentCount ?? 0],
+        `${authRevision}:${retryCount}`, 1200);
+    const animatedInformation = useChartAnimation(information.map(([, value]) => value ?? 0), `${authRevision}:${retryCount}`, 900);
+    const animatedElements = useChartAnimation(
+        (currentElements?.elements ?? []).map((element) => element.score === null ? 0 : (element.score - 50) * 2),
+        `${authRevision}:${currentElements?.domain}:${currentElements?.key}`, 750);
+    const formatAnimated = (value) => Math.round(value * 100) / 100;
 
     return (
         <>
             {isLoading && <p role="status" className="sr-only">대시보드를 불러오고 있어요.</p>}
             <div className="grid grid-cols-4 gap-x-8 gap-y-2 mb-8 [&_>_.ui-card]:m-0 [@media(max-width:_1100px)]:grid-cols-2 [@media(max-width:_760px)]:gap-3">
                 {[
-                    ["누적 대화 수", isReady ? `${statistics.userMessageCount.toLocaleString("ko-KR")}건` : placeholder],
-                    ["누적 평가 수", isReady ? `${statistics.completedAssessmentCount.toLocaleString("ko-KR")}회` : placeholder,],
+                    ["누적 대화 수", isReady ? `${Math.floor(animatedStatistics[0]).toLocaleString("ko-KR")}건` : placeholder],
+                    ["누적 평가 수", isReady ? `${Math.floor(animatedStatistics[1]).toLocaleString("ko-KR")}회` : placeholder,],
                     ["발견한 키워드", isReady ? (keywords[0]?.label ?? "발견 전") : placeholder],
                     [
                         "최근 업데이트",
@@ -266,7 +276,7 @@ export default function CloneDashboard() {
                                     strokeWidth="12"
                                     strokeLinecap="round"
                                     pathLength="100"
-                                    strokeDasharray={`${completeness ?? 0} ${100 - (completeness ?? 0)}`}
+                                    strokeDasharray={`${animatedCompleteness} ${100 - animatedCompleteness}`}
                                     className="stroke-green"
                                 />
                             </svg>
@@ -274,9 +284,9 @@ export default function CloneDashboard() {
                                 className="absolute inset-0 flex flex-col items-center justify-center gap-2"
                                 aria-hidden="true"
                             >
-                                <strong className="text-[34px] leading-none text-green tabular-nums">
-                                    {completeness ?? "—"}
-                                    {completeness !== null && <span className="text-[17px]">%</span>}
+                                <strong className="grid -translate-x-[4px] grid-cols-[100px_18px] items-baseline gap-1 text-[30px] leading-none text-green tabular-nums">
+                                    <span className="text-right">{completeness === null ? "—" : formatAnimated(animatedCompleteness)}</span>
+                                    <span className="text-left text-[16px]">{completeness !== null ? "%" : ""}</span>
                                 </strong>
                             </div>
                         </div>
@@ -348,7 +358,8 @@ export default function CloneDashboard() {
                                     className={`grid w-full grid-cols-[110px_minmax(0,1fr)_56px] items-center gap-3 rounded-lg p-2 text-left text-[13px] cursor-pointer hover:bg-green-light focus-visible:outline-2 focus-visible:outline-green [@media(max-width:_760px)]:grid-cols-[96px_minmax(0,1fr)_48px] [@media(max-width:_760px)]:gap-2 ${displayedDomain === profileDomains[index][0] ? "bg-green-light ring-1 ring-green" : ""}`}>
                                     <span className="font-medium break-keep">{label}</span>
                                     {value !== null ? <progress
-                                        value={value}
+                                        value={animatedInformation[index] ?? 0}
+                                        aria-valuenow={value}
                                         max="100"
                                         aria-label={`${label} 정보 충분성`}
                                         className="block w-full min-w-0"
@@ -356,7 +367,7 @@ export default function CloneDashboard() {
                                         {value} / 100
                                     </progress> : <div className="h-2 rounded-full bg-green-light" aria-hidden="true" />}
                                     <span className="text-right text-muted tabular-nums whitespace-nowrap">
-                                        {value === null ? "평가 전" : <>{value}<span className="text-[11px]"> %</span></>}
+                                        {value === null ? "평가 전" : <>{formatAnimated(animatedInformation[index] ?? 0)}<span className="text-[11px]"> %</span></>}
                                     </span>
                                 </button>
                                 {/* {domain && (domain.explanation || Object.keys(domain.criteria ?? {}).length > 0 || domain.missingInformation?.length > 0 || domain.suggestedQuestions?.length > 0) && (
@@ -388,7 +399,7 @@ export default function CloneDashboard() {
                 <section id="profile-elements-card" aria-labelledby="profile-elements-title" className="mt-5">
                     <Card>
                         <div className="flex items-center justify-between gap-4 mb-3">
-                            <h2 id="profile-elements-title" className="m-0">{activeDomainLabel} · 세부 성향</h2>
+                            <h2 id="profile-elements-title" className="m-0">세부 성향 ㅡ {activeDomainLabel}</h2>
                         </div>
                         {elementsPending && <p role="status" className="sr-only">성향 요소를 불러오고 있어요.</p>}
                         {isInitialized && !authenticated && <p className="text-muted">로그인 후 세부 성향을 확인할 수 있어요.</p>}
@@ -402,9 +413,9 @@ export default function CloneDashboard() {
                                     <span className="absolute right-2 top-3/4 -translate-y-1/2">-50%</span>
                                     <span className="absolute right-2 bottom-0 translate-y-1/2">-100%</span>
                                 </div>
-                                {/* 넓은 화면에서는 20개 요소를 스크롤 없이 한 번에 보여 준다. 좁은 화면(1100px 이하)에서만 좌우로 넘긴다. */}
-                                <div className="min-w-0 flex-1 overflow-x-auto pb-3 pt-4 -mt-4" tabIndex={0} role="region" aria-label={`${activeDomainLabel} 20개 요소 세로 막대그래프`}>
-                                    <div className="relative grid min-w-0 grid-cols-20 [@media(max-width:_1100px)]:min-w-[900px]">
+                                {/* 기존 그래프 너비를 유지하며 넘치는 지표명은 스크롤 영역 없이 표시한다. */}
+                                <div className="min-w-0 flex-1 overflow-visible pb-3 pt-6 -mt-6" role="region" aria-label={`${activeDomainLabel} 20개 요소 세로 막대그래프`}>
+                                    <div className="relative mr-24 grid min-w-[1040px] grid-cols-20">
                                         <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-80 border-l border-line">
                                             <div className="absolute inset-x-0 top-0 border-t border-line" />
                                             <div className="absolute inset-x-0 top-1/4 border-t border-line" />
@@ -413,23 +424,32 @@ export default function CloneDashboard() {
                                             <div className="absolute inset-x-0 bottom-0 border-t border-line" />
                                         </div>
                                         {elementsLoading ? Array.from({ length: 20 }, (_, index) => <div key={index} aria-hidden="true" className="relative min-w-0 px-2 text-center">
-                                            <div className="relative mx-auto h-80 w-8"><Skeleton className="absolute inset-x-0 top-1/4 h-1/2" /></div>
-                                            <div className="mt-3 flex min-h-[58px] flex-col items-center gap-2"><Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-3/4" /><Skeleton className="h-3 w-1/2" /></div>
+                                            <div className="relative mx-auto h-80 w-8"><span className="pointer-events-none absolute bottom-0 left-1/2 top-1/2 -translate-x-1/2 border-l border-dashed border-muted/25" /><Skeleton className="absolute inset-x-0 top-1/4 h-1/2" /><span className="absolute bottom-0 left-1/2 h-5 w-px -translate-x-1/2 translate-y-full bg-muted/35" /></div>
+                                            <div className="relative mt-5 h-24"><span className="absolute left-1/2 top-0 w-28 -translate-y-full origin-bottom-left rotate-[35deg] border-b border-muted/35 pb-1"><Skeleton className="h-3 w-full" /></span></div>
                                             <Skeleton className="mx-auto mt-1 h-4 w-9" />
-                                        </div>) : currentElements.elements.map((element) => {
+                                        </div>) : currentElements.elements.map((element, index) => {
                                             const percentage = element.score === null ? null : Math.round((element.score - 50) * 200) / 100;
                                             const text = percentage === null ? "미확인" : `${percentage > 0 ? "+" : ""}${percentage}%`;
+                                            const animatedPercentage = animatedElements[index] ?? 0;
                                             return <ProfileElementTooltip key={element.code} element={element} text={text}>
                                                 <div role={percentage === null ? "img" : "meter"} aria-label={percentage === null ? `${element.label} 미확인` : element.label}
                                                     aria-valuemin={percentage === null ? undefined : -100} aria-valuemax={percentage === null ? undefined : 100}
                                                     aria-valuenow={percentage ?? undefined} aria-valuetext={text}
                                                     className="relative mx-auto h-80 w-6">
-                                                    {percentage !== null && percentage !== 0 && <span className={`absolute inset-x-0 ${percentage < 0 ? "bg-muted" : "bg-green"}`}
-                                                        style={{ top: `${percentage > 0 ? 50 - percentage / 2 : 50}%`, height: `${Math.abs(percentage) / 2}%` }} />}
+                                                    <span aria-hidden="true" className="pointer-events-none absolute bottom-0 left-1/2 top-1/2 -translate-x-1/2 border-l border-dashed border-muted/25" />
+                                                    <span aria-hidden="true" className="absolute bottom-0 left-1/2 h-5 w-px -translate-x-1/2 translate-y-full bg-muted/35" />
+                                                    {percentage !== null && percentage !== 0 && <span className={`absolute inset-x-0 ${percentage < 0 ? "bg-muted saturate-50 brightness-[0.85]" : "bg-green"}`}
+                                                        style={{ top: `${percentage > 0 ? 50 - animatedPercentage / 2 : 50}%`, height: `${Math.abs(animatedPercentage) / 2}%` }} />}
                                                     {percentage === 0 && <span className="absolute left-1/2 top-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-green" />}
+                                                    <span aria-hidden="true"
+                                                        className={`absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[11px] leading-4 tabular-nums text-muted ${percentage !== null && percentage < 0 ? "mt-1" : "-translate-y-full -mt-1"}`}
+                                                        style={{ top: `${percentage === null ? 50 : 50 - animatedPercentage / 2}%` }}>
+                                                        {percentage === null ? text : `${animatedPercentage > 0 ? "+" : ""}${formatAnimated(animatedPercentage)}%`}
+                                                    </span>
                                                 </div>
-                                                <span className="mt-3 block break-keep text-[12px] leading-snug [overflow-wrap:anywhere]">{element.label}</span>
-                                                <span className="mt-1 block text-[11px] tabular-nums text-muted">{text}</span>
+                                                <span className="relative mt-5 block h-24" title={element.label}>
+                                                    <span className="absolute left-1/2 top-0 w-max -translate-y-full origin-bottom-left rotate-[35deg] whitespace-nowrap border-b border-muted/35 pb-1 pr-1 text-left text-[12px] leading-[14px]">{element.label}</span>
+                                                </span>
                                             </ProfileElementTooltip>;
                                         })}
                                     </div>

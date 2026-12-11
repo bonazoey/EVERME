@@ -18,7 +18,7 @@ import { deleteOwnerConversation, renameOwnerConversation } from "@/app/apis/con
 import { deleteViewerConversation, renameViewerConversation } from "@/app/apis/viewerApi";
 import { getMemberProfileImage } from "@/app/apis/memberApi";
 const historyItemClasses =
-  "h-[32px] flex items-center justify-between relative gap-1 rounded-md px-[5px] text-[14px] text-green-light [&.ui-appsidebar-selected]:bg-sidebar-selected [&.ui-appsidebar-selected]:font-bold [&_>_a]:overflow-hidden [&_>_a]:text-ellipsis [&_>_a]:whitespace-nowrap [&_.ui-history-menu-trigger]:opacity-0 [&:hover_.ui-history-menu-trigger]:opacity-100 [&:focus-within_.ui-history-menu-trigger]:opacity-100 [&_.ui-history-menu-trigger[aria-expanded=true]]:opacity-100 [@media(hover:_none)]:[&_.ui-history-menu-trigger]:opacity-100";
+  "h-[32px] flex items-center justify-between relative gap-1 rounded-none px-[5px] text-[14px] text-green-light [&.ui-appsidebar-selected]:bg-sidebar-selected [&.ui-appsidebar-selected]:font-bold [&_>_a]:overflow-hidden [&_>_a]:text-ellipsis [&_>_a]:whitespace-nowrap [&_.ui-history-menu-trigger]:opacity-0 [&:hover_.ui-history-menu-trigger]:opacity-100 [&:focus-within_.ui-history-menu-trigger]:opacity-100 [&_.ui-history-menu-trigger[aria-expanded=true]]:opacity-100 [@media(hover:_none)]:[&_.ui-history-menu-trigger]:opacity-100";
 
 export default function AppSidebar({ viewer, active, chat }) {
   const { logout, user, jwt, profileImageVersion } = useContext(AuthContext);
@@ -232,21 +232,21 @@ export default function AppSidebar({ viewer, active, chat }) {
     <>
       <aside
         data-collapsed={collapsed || undefined}
-        className="[--line:var(--green-light)] w-full min-w-0 h-dvh sticky top-0 self-start [&_svg]:shrink-0 [&_nav]:min-w-0 [&_nav_>_div]:min-w-0 [&_>_*]:shrink-0 p-[24px_16px] flex flex-col bg-green [background-image:var(--sidebar-gradient)] text-green-light [&_button:focus-visible]:outline-green-light [&_a:focus-visible]:outline-green-light [scrollbar-width:none] [&::-webkit-scrollbar]:hidden z-10 overflow-x-hidden overflow-y-auto [@media(max-width:_760px)]:static [@media(max-width:_760px)]:w-full [@media(max-width:_760px)]:h-auto [@media(max-width:_760px)]:p-5 [@media(max-width:_760px)]:[&_nav]:flex [@media(max-width:_760px)]:[&_nav]:gap-1.5 [@media(max-width:_760px)]:[&_nav]:overflow-visible [@media(max-width:_760px)]:[&_nav]:flex-wrap data-collapsed:px-2 [@media(max-width:_760px)]:data-collapsed:flex-row [@media(max-width:_760px)]:data-collapsed:flex-wrap [@media(max-width:_760px)]:data-collapsed:items-center [@media(max-width:_760px)]:data-collapsed:gap-2 [@media(max-width:_760px)]:data-collapsed:py-2"
+        className="[--line:var(--green-light)] whitespace-nowrap w-full min-w-0 h-dvh transition-[padding] duration-300 ease-in-out motion-reduce:transition-none sticky top-0 self-start [&_svg]:shrink-0 [&_nav]:min-w-0 [&_nav_>_div]:min-w-0 [&_>_*]:shrink-0 p-[24px_16px] flex flex-col bg-green [background-image:var(--sidebar-gradient)] text-green-light [&_button:focus-visible]:outline-green-light [&_a:focus-visible]:outline-green-light [scrollbar-width:none] [&::-webkit-scrollbar]:hidden z-10 overflow-x-hidden overflow-y-auto [@media(max-width:_760px)]:static [@media(max-width:_760px)]:w-full [@media(max-width:_760px)]:h-auto [@media(max-width:_760px)]:p-5 [@media(max-width:_760px)]:[&_nav]:flex [@media(max-width:_760px)]:[&_nav]:gap-1.5 [@media(max-width:_760px)]:[&_nav]:overflow-visible [@media(max-width:_760px)]:[&_nav]:flex-wrap data-collapsed:px-2 [@media(max-width:_760px)]:data-collapsed:flex-row [@media(max-width:_760px)]:data-collapsed:flex-wrap [@media(max-width:_760px)]:data-collapsed:items-center [@media(max-width:_760px)]:data-collapsed:gap-2 [@media(max-width:_760px)]:data-collapsed:py-2"
       >
         <div className={`flex items-center gap-1 ${collapsed ? "flex-col gap-y-2 [@media(max-width:_760px)]:flex-row" : "justify-between"}`}>
-          <Link
-            className={`flex min-w-0 items-center gap-2.5 text-[clamp(22px,2.4vw,32px)] [font-family:'Trebuchet_MS',Verdana,sans-serif] font-semibold tracking-[1.5px] text-green-light leading-[1.2] rounded-lg hover:bg-sidebar-hover active:bg-sidebar-pressed ${collapsed ? "size-11 justify-center" : ""}`}
+          {!collapsed && <Link
+            className={`flex min-w-0 items-center gap-2.5 text-[clamp(22px,2.4vw,32px)] [font-family:'Trebuchet_MS',Verdana,sans-serif] font-semibold tracking-[1.5px] text-green-light leading-[1.2] rounded-none hover:bg-sidebar-hover active:bg-sidebar-pressed ${collapsed ? "size-11 justify-center" : ""}`}
             href={viewer ? "/viewer/clones" : "/owner/chat"}
           >
             <span className="size-9 shrink-0">
               <EvermeMascot animated={false} />
             </span>
             <span className={collapsed ? "sr-only" : "truncate"}>EVERME</span>
-          </Link>
+          </Link>}
           <button
             type="button"
-            className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-sidebar-hover active:bg-sidebar-pressed"
+            className={`flex shrink-0 cursor-pointer items-center justify-center rounded-none transition-[background-color,scale] duration-200 ease-out hover:bg-sidebar-hover active:scale-95 active:bg-sidebar-pressed motion-reduce:transition-none motion-reduce:active:scale-100 ${collapsed ? "size-11" : "size-9"}`}
             aria-label={toggleLabel}
             aria-expanded={!collapsed}
             aria-controls="app-sidebar-content"
@@ -257,41 +257,41 @@ export default function AppSidebar({ viewer, active, chat }) {
               setHistoryMenu(null);
             }}
           >
-            <span className={collapsed ? "rotate-90" : "-rotate-90"}>
+            <span className={`transition-transform duration-300 ease-in-out motion-reduce:transition-none ${collapsed ? "rotate-90" : "-rotate-90"}`}>
               <Icon name="chevron-up" />
             </span>
           </button>
         </div>
         <div id="app-sidebar-content" className="contents">
           <p hidden={collapsed} className="text-[12px] text-green-light m-[24px_6px_8px] pt-4 [border-top:1px_solid_var(--line)] [@media(max-width:_760px)]:m-[4px_0_16px]">
-            현재 이용 모드 <strong className="ml-2">{viewer ? "정보이용자 모드" : "사용자 모드"}</strong>
+            현재 모드 <strong className="ml-2">{viewer ? "정보이용자 모드" : "사용자 모드"}</strong>
           </p>
           <Link
-            className={`flex min-w-0 items-center rounded-lg font-bold text-green-light hover:bg-sidebar-hover active:bg-sidebar-pressed ${collapsed ? "min-h-14 w-16 self-center flex-col justify-center gap-1 px-1 py-1.5 text-center text-[11px] leading-tight" : "m-[0_4px_16px] justify-start gap-2.5 p-[15px] [@media(max-width:_760px)]:m-0 [@media(max-width:_760px)]:w-fit [@media(max-width:_760px)]:p-2.5 [@media(max-width:_760px)]:text-[13px]"}`}
+            className={`relative block shrink-0 cursor-pointer overflow-hidden rounded-full border border-green-light/50 bg-sidebar-selected font-bold text-green-light transition-[background-color,box-shadow] duration-300 ease-in-out hover:bg-sidebar-hover hover:shadow-sm active:bg-sidebar-pressed motion-reduce:transition-none ${collapsed ? "h-9 w-16 self-center" : "m-[0_4px_16px] h-12 text-[14px] [@media(max-width:_760px)]:m-0 [@media(max-width:_760px)]:w-56 [@media(max-width:_760px)]:text-[13px]"}`}
             href={viewer ? "/owner/chat" : "/viewer/clones"}
             aria-label={viewer ? "내 이야기 기록하기로 전환" : "AI 대변인에게 묻기로 전환"}
             title={viewer ? "내 이야기 기록하기로 전환" : "AI 대변인에게 묻기로 전환"}
           >
-            <Icon name={collapsed ? "switch-mode" : "user"} size={18} />
-            <span>{collapsed ? "모드 전환" : viewer ? "AI 대변인에게 묻기" : "내 이야기 기록하기"}</span>
-            {!collapsed && <span className="ml-auto"><Icon name="switch-mode" size={16} /></span>}
+            <span aria-hidden="true"
+              className={`absolute top-1/2 z-10 -translate-y-1/2 rounded-full bg-green-light shadow-sm transition-[left,width,height] duration-300 ease-in-out motion-reduce:transition-none ${collapsed ? `size-7 ${viewer ? "left-[calc(100%-32px)]" : "left-1"}` : `size-9 ${viewer ? "left-[calc(100%-40px)]" : "left-1"}`}`} />
+            <span aria-hidden="true" className={`absolute inset-0 flex items-center justify-center whitespace-nowrap px-3 text-center transition-[transform,opacity] duration-300 ease-in-out motion-reduce:transition-none ${collapsed ? "invisible" : viewer ? "-translate-x-full opacity-0" : "translate-x-0 opacity-100"}`}>
+              내 이야기 기록하기
+            </span>
+            <span aria-hidden="true" className={`absolute inset-0 flex items-center justify-center whitespace-nowrap px-3 text-center transition-[transform,opacity] duration-300 ease-in-out motion-reduce:transition-none ${collapsed ? "invisible" : viewer ? "translate-x-0 opacity-100" : "translate-x-full opacity-0"}`}>
+              AI 대변인에게 묻기
+            </span>
+            <span className="sr-only">{viewer ? "정보이용자 모드" : "사용자 모드"}</span>
           </Link>
           <nav
-            className={collapsed ? "mt-4 grid justify-items-center gap-2 [@media(max-width:_760px)]:mt-0" : "min-w-0 shrink-0 border-t border-green-light pt-4"}
+            className={collapsed ? "mt-4 grid justify-items-center gap-2 [@media(max-width:_760px)]:mt-0" : "flex min-h-0 min-w-0 flex-1 flex-col mb-4 border-t border-green-light pt-4 [@media(max-width:_760px)]:flex-none [@media(max-width:_760px)]:flex-row [@media(max-width:_760px)]:mb-0"}
             aria-label="주 메뉴"
           >
             {links.map(([key, label, icon, href]) => (
-              <div key={key}>
+              <div key={key} className={key === "chat" && !collapsed ? "flex min-h-0 flex-1 flex-col [@media(max-width:_760px)]:flex-none" : "shrink-0"}>
                 {key === "chat" && !collapsed ? (
                   <div
-                    className={`relative flex items-center rounded-lg min-h-12 mb-2 font-bold text-green-light has-[:active]:bg-sidebar-pressed [@media(max-width:_760px)]:m-0 [@media(max-width:_760px)]:min-h-10 [@media(max-width:_760px)]:text-[12px] ${active === key ? "bg-sidebar-selected" : "hover:bg-sidebar-hover"}`}
+                    className={`relative flex shrink-0 items-center rounded-none min-h-12 mb-2 font-bold text-green-light has-[:active]:bg-sidebar-pressed [@media(max-width:_760px)]:m-0 [@media(max-width:_760px)]:min-h-10 [@media(max-width:_760px)]:text-[12px] ${active === key ? "bg-sidebar-selected shadow-[inset_5px_0_0_var(--green-light)]" : "hover:bg-sidebar-hover"}`}
                   >
-                    {active === key && (
-                      <span
-                        className="absolute inset-y-0 left-0 w-[5px] rounded-full bg-green-light"
-                        aria-hidden="true"
-                      />
-                    )}
                     <button
                       type="button"
                       className="border-0 bg-transparent [color:inherit] cursor-pointer flex items-center gap-3.5 flex-1 min-w-0 p-[12px_0_12px_16px] text-left break-words [@media(max-width:_760px)]:gap-1.5 [@media(max-width:_760px)]:p-2 [@media(max-width:_760px)]:[&_svg]:w-4"
@@ -306,38 +306,34 @@ export default function AppSidebar({ viewer, active, chat }) {
                     {!viewer && (
                       <button
                         type="button"
-                        className="border border-green-light bg-transparent text-green-light cursor-pointer w-6 h-6 shrink-0 mr-1.5 rounded-full flex items-center justify-center text-[24px] leading-none hover:bg-sidebar-hover active:bg-sidebar-pressed"
+                        className="border border-green-light bg-transparent text-green-light cursor-pointer w-6 h-6 shrink-0 mr-1.5 rounded-full flex items-center justify-center text-[24px] leading-none transition-[background-color,border-color,scale] duration-200 ease-out hover:border-white hover:bg-sidebar-hover hover:scale-105 active:bg-sidebar-pressed active:scale-95 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
                         aria-label="새 대화 생성"
                         title="새 대화"
                         onClick={createConversation}
                       >
-                        +
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" aria-hidden="true">
+                          <path d="M12 5v14M5 12h14" />
+                        </svg>
                       </button>
                     )}
                   </div>
                 ) : (
                   <Link
-                    className={`relative flex items-center rounded-lg font-bold text-green-light active:bg-sidebar-pressed ${collapsed ? "min-h-14 w-16 flex-col justify-center gap-1 px-1 py-1.5 text-center text-[11px] leading-tight" : "gap-3.5 min-h-12 p-[12px_16px] break-words mb-2 [@media(max-width:_760px)]:text-[12px] [@media(max-width:_760px)]:gap-1.5 [@media(max-width:_760px)]:p-2 [@media(max-width:_760px)]:min-h-10 [@media(max-width:_760px)]:m-0 [@media(max-width:_760px)]:[&_svg]:w-4"} ${active === key ? "bg-sidebar-selected" : "hover:bg-sidebar-hover"}`}
+                    className={`relative flex items-center rounded-none font-bold text-green-light active:bg-sidebar-pressed ${collapsed ? "min-h-14 w-16 flex-col justify-center gap-1 px-1 py-1.5 text-center text-[11px] leading-tight" : "gap-3.5 min-h-12 p-[12px_16px] break-words mb-2 [@media(max-width:_760px)]:text-[12px] [@media(max-width:_760px)]:gap-1.5 [@media(max-width:_760px)]:p-2 [@media(max-width:_760px)]:min-h-10 [@media(max-width:_760px)]:m-0 [@media(max-width:_760px)]:[&_svg]:w-4"} ${active === key ? "bg-sidebar-selected shadow-[inset_5px_0_0_var(--green-light)]" : "hover:bg-sidebar-hover"}`}
                     href={href}
                     title={collapsed ? label : undefined}
                     aria-current={active === key ? "page" : undefined}
                   >
-                    {active === key && (
-                      <span
-                        className="absolute inset-y-0 left-0 w-[5px] rounded-full bg-green-light"
-                        aria-hidden="true"
-                      />
-                    )}
                     <Icon name={icon} />
-                    <span className={collapsed ? "w-full break-words text-balance" : undefined}>{label}</span>
+                    <span className={collapsed ? "w-full whitespace-normal break-words text-balance" : undefined}>{label}</span>
                   </Link>
                 )}
                 {key === "chat" && historyOpen && !collapsed && (
                   <div
-                    className="pl-6 pr-3 mb-2 [&_>_small]:text-green-light [&_>_small]:block [&_>_small]:p-[0_4px] [&_>_small]:mb-3"
+                    className="flex min-h-0 flex-1 flex-col pl-6 pr-3 [&_>_small]:text-green-light [&_>_small]:block [&_>_small]:p-[0_4px] [&_>_small]:mb-3 [@media(max-width:_760px)]:flex-none"
                     id="recent-conversations"
                   >
-                    <div className="max-h-[404px] min-w-0 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                    <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [@media(max-width:_760px)]:max-h-[404px] [@media(max-width:_760px)]:flex-none">
                       {datedConversations.map((conversation, i) => {
                         const conversationPath = conversation.path ?? base + "/chat";
                         const isSelected =
@@ -358,7 +354,7 @@ export default function AppSidebar({ viewer, active, chat }) {
                               key={conversation.id}
                             >
                               <Link
-                                className="flex min-w-0 flex-1 items-center gap-2 rounded-md active:bg-sidebar-pressed"
+                                className="flex min-w-0 flex-1 items-center gap-2 rounded-none active:bg-sidebar-pressed"
                                 aria-current={isSelected ? "page" : undefined}
                                 href={
                                   conversationPath +
@@ -371,7 +367,7 @@ export default function AppSidebar({ viewer, active, chat }) {
                                   aria-hidden="true"
                                 >
                                   {isSelected ? (
-                                    <span className="h-4 w-[3px] rounded-full bg-green-light" />
+                                    <span className="h-4 w-[3px] rounded-none bg-green-light" />
                                   ) : (
                                     "·"
                                   )}
@@ -387,7 +383,7 @@ export default function AppSidebar({ viewer, active, chat }) {
                                 )}
                               </Link>
                               <button
-                                className="ui-history-menu-trigger shrink-0 cursor-pointer text-[18px] leading-none rounded-md hover:bg-sidebar-hover active:bg-sidebar-pressed aria-expanded:bg-sidebar-selected"
+                                className="ui-history-menu-trigger shrink-0 cursor-pointer text-[18px] leading-none rounded-none hover:bg-sidebar-hover active:bg-sidebar-pressed aria-expanded:bg-sidebar-selected"
                                 type="button"
                                 aria-label={conversation.title + " 메뉴"}
                                 aria-haspopup="menu"
@@ -439,7 +435,7 @@ export default function AppSidebar({ viewer, active, chat }) {
                 </Link>
                 <button
                   type="button"
-                  className="flex w-full items-center gap-2.5 rounded-md p-[10px_12px] text-left text-[13px] text-green hover:bg-sidebar-hover hover:text-green-light focus-visible:bg-sidebar-selected focus-visible:text-green-light"
+                  className="flex w-full items-center gap-2.5 rounded-none p-[10px_12px] text-left text-[13px] text-green hover:bg-sidebar-hover hover:text-green-light focus-visible:bg-sidebar-selected focus-visible:text-green-light"
                   onClick={() => {
                     logout();
                     setProfileOpen(false);
@@ -452,7 +448,7 @@ export default function AppSidebar({ viewer, active, chat }) {
               </div>
             )}
             <button
-              className="w-full border-0 bg-transparent rounded-lg px-3 py-2 text-green-light text-left flex items-center gap-3 cursor-pointer list-none text-[13px] [&_>_span:last-child]:text-green-light [&_>_span:last-child]:ml-auto hover:bg-sidebar-hover active:bg-sidebar-pressed aria-expanded:bg-sidebar-selected"
+              className="w-full border-0 bg-transparent rounded-none px-3 py-2 text-green-light text-left flex items-center gap-3 cursor-pointer list-none text-[13px] [&_>_span:last-child]:text-green-light [&_>_span:last-child]:ml-auto hover:bg-sidebar-hover active:bg-sidebar-pressed aria-expanded:bg-sidebar-selected"
               type="button"
               ref={profileButtonRef}
               aria-expanded={profileOpen}

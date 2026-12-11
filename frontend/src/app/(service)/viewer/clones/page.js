@@ -46,10 +46,7 @@ export default function ClonesPage() {
 
   return (
     <main className="p-[34px_40px_48px] max-w-400 m-[0_auto] [&_>_p.ui-muted]:mb-8 [@media(max-width:_1100px)]:p-[28px_24px] [@media(max-width:_760px)]:p-[24px_20px] [@media(max-width:_760px)]:[&_h1]:text-[23px]">
-      <h1>나에게 허용된 AI 클론</h1>
-      <p className="ui-muted text-muted">
-        초대를 수락한 클론만 표시됩니다. 실제 사용자와의 대화가 아닙니다.
-      </p>
+      <h1>이용 가능 클론</h1>
       {loading || loadError ? (
         <Card>
           <p
@@ -73,43 +70,42 @@ export default function ClonesPage() {
         </Card>
       ) : (
         <section aria-label="이용 가능한 AI 클론 목록" ref={listRef} className="mt-8 scroll-mt-6">
-        <div className="[&_>_.ui-card]:m-0 [&_>_.ui-card]:py-5">
-          {paged.items.map((clone) => (
-            <Card
-              key={clone.ownerEmail}
-              className="flex flex-wrap items-center gap-x-5 gap-y-4"
-            >
-              <span className="inline-flex size-14 shrink-0 items-center justify-center rounded-full bg-green-light text-[20px] font-semibold text-green">
-                {clone.ownerName?.[0] ?? "?"}
-              </span>
-              <div className="min-w-0 flex-1 basis-[200px]">
-                <h2 className="m-0! text-[18px] leading-snug">
-                  {clone.ownerName}님의 AI 클론
-                </h2>
-                <p className="m-[2px_0_12px] truncate text-[13px] text-muted" title={clone.ownerEmail}>
-                  {clone.ownerEmail}
-                </p>
-                <p className="m-0 text-[13px] text-muted">
-                  초대 수락 완료 · 이용 시작 {formatDate(clone.grantedAt)}
-                </p>
-              </div>
-              <Button href={cloneChatPath(clone.ownerEmail)}>
-                AI 대변인과 대화
-              </Button>
-            </Card>
-          ))}
-        </div>
-        <Pagination
-          paged={paged}
-          pageSize={PAGE_SIZE}
-          label="클론 목록 페이지"
-          onPageChange={() => listRef.current?.scrollIntoView({ block: "start" })}
-        />
+          <div className="[&_>_.ui-card]:m-0 [&_>_.ui-card]:py-5">
+            {paged.items.map((clone) => (
+              <Card
+                key={clone.ownerEmail}
+                className="flex flex-wrap items-center gap-x-5 gap-y-4"
+              >
+                <span className="inline-flex size-14 shrink-0 items-center justify-center rounded-full bg-green-light text-[20px] font-semibold text-green">
+                  {clone.ownerName?.[0] ?? "?"}
+                </span>
+                <div className="min-w-0 flex-1 basis-[200px]">
+                  <h2 className="m-0! text-[18px] leading-snug">
+                    {clone.ownerName}님의 AI 클론
+                  </h2>
+                  <p className="m-[2px_0_12px] truncate text-[13px] text-muted" title={clone.ownerEmail}>
+                    {clone.ownerEmail}
+                  </p>
+                  <p className="m-0 text-[13px] text-muted">
+                    초대 수락 완료 · 이용 시작 {formatDate(clone.grantedAt)}
+                  </p>
+                </div>
+                <Button href={cloneChatPath(clone.ownerEmail)}>
+                  AI 대변인과 대화
+                </Button>
+              </Card>
+            ))}
+          </div>
+          <Pagination
+            paged={paged}
+            pageSize={PAGE_SIZE}
+            label="클론 목록 페이지"
+            onPageChange={() => listRef.current?.scrollIntoView({ block: "start" })}
+          />
         </section>
       )}
-      <Notice title="권한 범위 안에서 안전하게 연결돼요">
-        기록된 사실과 AI 추론을 구분해 확인하고, 응답에 연결된 근거를
-        살펴보세요.
+      <Notice title="초대를 수락한 클론이 표시돼요">
+        새로운 클론을 이용하려면 받은 초대에서 초대를 수락하세요.
       </Notice>
     </main>
   );

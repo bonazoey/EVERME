@@ -16,6 +16,10 @@ const ownerVoiceApi = {
   audio: getOwnerMessageAudio, stopAudio: stopOwnerMessageAudio,
 };
 
+const buttonInteraction = "cursor-pointer transition-[background-color,box-shadow,scale] duration-200 ease-out enabled:hover:scale-105 enabled:hover:shadow-sm enabled:active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100";
+const lightButtonInteraction = `${buttonInteraction} enabled:hover:bg-green-light enabled:active:bg-green-light`;
+const greenButtonInteraction = `${buttonInteraction} enabled:hover:bg-[color-mix(in_srgb,var(--green)_88%,black)] enabled:active:bg-[color-mix(in_srgb,var(--green)_78%,black)]`;
+
 export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceStart, onVoiceEnd,
   voiceApi = ownerVoiceApi, generating = false, disabled = false }) {
   const [message, setMessage] = useState("");
@@ -128,12 +132,12 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
         </span>
         <button type="button" disabled={voiceState === "connecting"} aria-pressed={muted}
           aria-label={muted ? "마이크 켜기" : "마이크 끄기"} title={muted ? "마이크 켜기" : "마이크 끄기"}
-          className="size-11 shrink-0 rounded-full flex items-center justify-center bg-surface text-green disabled:opacity-50"
+          className={`size-11 shrink-0 rounded-full flex items-center justify-center bg-surface text-green ${lightButtonInteraction}`}
           onClick={() => { voiceRef.current?.mute(!muted); setMuted(!muted); }}>
           {muted ? <Icon name="stop" /> : <Icon name="mic" />}
         </button>
         <button ref={finishRef} type="button" onClick={finishVoice} aria-label="음성 대화 종료" title="음성 대화 종료"
-          className="size-11 shrink-0 rounded-full flex items-center justify-center bg-green text-white text-2xl">×</button>
+          className={`size-11 shrink-0 rounded-full flex items-center justify-center bg-green text-white text-2xl ${greenButtonInteraction}`}>×</button>
       </> : <>
         <input autoComplete="off" ref={inputRef} disabled={disabled} maxLength={8000}
           className="min-w-0 focus:outline-none focus:ring-0" type="text" name="message" value={message}
@@ -145,11 +149,11 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
           }} aria-label="대화 입력" placeholder="편하게 이야기해 주세요" />
         <div className="shrink-0 flex items-center gap-3">
           <button type="button" onClick={startVoice} disabled={disabled || generating || !onVoiceTurn}
-            className="size-11 rounded-full flex items-center justify-center bg-surface text-green disabled:opacity-50"
+            className={`size-11 rounded-full flex items-center justify-center bg-surface text-green ${lightButtonInteraction}`}
             title={onVoiceTurn ? "실시간 음성 대화 시작" : "이 대화에서는 음성 대화를 아직 지원하지 않습니다"}
             aria-label="실시간 음성 대화 시작"><Icon name="mic" /></button>
           <button type="button" onClick={generating ? onStop : send} disabled={generating ? !onStop : disabled}
-            className="size-11 rounded-full flex items-center justify-center bg-green text-white"
+            className={`size-11 rounded-full flex items-center justify-center bg-green text-white ${greenButtonInteraction}`}
             aria-label={generating ? "답변 중단" : "메시지 보내기"} title={generating ? "답변 중단" : "메시지 보내기"}>
             {generating ? <Icon name="stop" size={16} /> : <Icon name="send" />}
           </button>

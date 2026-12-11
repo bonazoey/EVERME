@@ -38,7 +38,7 @@ function ServiceContent({ children }) {
   }
   return (
     <ChatSessionsProvider>
-      <div className={`[--sidebar-width:264px] grid grid-cols-[var(--sidebar-width)_minmax(0,1fr)] items-start [@media(max-width:_1100px)]:[--sidebar-width:240px] has-[>aside[data-collapsed]]:[--sidebar-width:80px] [@media(max-width:_760px)]:grid-cols-[minmax(0,1fr)] ${chat ? "h-dvh grid-rows-[minmax(0,1fr)] overflow-hidden [@media(max-width:_760px)]:grid-rows-[auto_minmax(0,1fr)] [@media(max-width:_760px)]:[&>aside]:max-h-[38dvh]" : "min-h-screen"}`}>
+      <div className={`[--sidebar-width:264px] grid transition-[grid-template-columns] duration-300 ease-in-out motion-reduce:transition-none grid-cols-[var(--sidebar-width)_minmax(0,1fr)] items-start [@media(max-width:_1100px)]:[--sidebar-width:240px] has-[>aside[data-collapsed]]:[--sidebar-width:80px] [@media(max-width:_760px)]:grid-cols-[minmax(0,1fr)] ${chat ? "h-dvh grid-rows-[minmax(0,1fr)] overflow-hidden [@media(max-width:_760px)]:grid-rows-[auto_minmax(0,1fr)] [@media(max-width:_760px)]:[&>aside]:max-h-[38dvh]" : "min-h-screen"}`}>
         <Suspense fallback={<aside aria-hidden="true" className="h-dvh bg-green [@media(max-width:_760px)]:h-0" />}>
           <AppSidebar viewer={viewer} active={active} chat={chat} />
         </Suspense>
