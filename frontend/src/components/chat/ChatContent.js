@@ -81,15 +81,176 @@ function pickTopicQuestions(questions) {
     });
 }
 
-// 대변인 스트림의 진행 단계(status 이벤트)를 대기 문구로 바꾼다.
-const viewerProgressLabels = {
-  searching: "기록을 찾고 있어요",
-  thinking: "답변을 생각하고 있어요",
-  viewer_history: "이전 대화를 찾아보고 있어요",
-  memory: "기억을 더 찾아보고 있어요",
-  profile: "성향 분석을 확인하고 있어요",
-  checking: "근거를 확인하고 있어요",
+// 대변인 답변의 진행 단계(서버 status 이벤트의 steps)를 화면 문구로 바꾼다.
+// active: 진행 중일 때 문구, done: 끝난 단계 이름, counted: 찾은 건수를 붙이는 검색 단계.
+const viewerSteps = {
+  planning: { active: "질문을 이해하고 있어요", done: "질문 이해" },
+  searching: { active: "기록을 찾고 있어요", done: "기록 찾기" },
+  records: { active: "기록을 찾고 있어요", done: "기록 찾기", counted: true },
+  viewer_history: { active: "이전 대화를 찾아보고 있어요", done: "이전 대화 찾기", counted: true },
+  memory: { active: "장기 기억을 찾아보고 있어요", done: "장기 기억 찾기", counted: true },
+  reading: { active: "대화 원문을 읽고 있어요", done: "대화 원문 읽기" },
+  profile: { active: "성향 분석을 확인하고 있어요", done: "성향 분석 확인" },
+  thinking: { active: "답변을 생각하고 있어요", done: "생각 정리" },
+  writing: { active: "답변을 쓰고 있어요", done: "답변 작성" },
+  checking: { active: "근거를 확인하고 있어요", done: "근거 확인" },
+  revising: { active: "근거에 맞게 답변을 다듬고 있어요", done: "답변 보완" },
 };
+
+function stepInfo(stage) {
+  return viewerSteps[stage] ?? { active: "답변을 준비하고 있어요", done: "답변 준비" };
+}
+
+// 걸린 시간: 10초 미만은 소수 한 자리, 그 이상은 정수 초
+function formatSeconds(ms) {
+  const seconds = Math.max(0, ms) / 1000;
+  return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)}초`;
+}
+
+// 검색 단계에서 찾은 건수(0건이면 "없음"). 검색 단계가 아니거나 건수를 모르면 빈 문자열.
+function stepCount(step) {
+  if (!viewerSteps[step.stage]?.counted || typeof step.count !== "number") return "";
+  return step.count > 0 ? `${step.count}건` : "없음";
+}
+
+// 서버가 보낸 단계 목록을 쓴다. 목록 없이 단계 이름만 오면(이전 서버) 이름이 바뀔 때마다 화면이 목록을 만든다.
+function nextSteps(turn, progress) {
+  if (Array.isArray(progress?.steps)) return progress.steps;
+  const steps = turn.steps ?? [];
+  const stage = progress?.stage;
+  if (!stage || steps.at(-1)?.stage === stage) return steps;
+  return [...steps, { stage, atMs: Date.now() - (turn.startedAt ?? Date.now()) }];
+}
+
+// 다시 열어 이어 보는 답변의 시작 시각(이 브라우저 시계 기준). 서버가 지난 시간을 주면 시계 차이 없이 맞춘다.
+function pendingStartedAt(pending) {
+  if (typeof pending.elapsedMs === "number") return Date.now() - pending.elapsedMs;
+  return Date.parse(pending.startedAt) || Date.now();
+}
+
+function StepCheck() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0 text-green">
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
+// 진행 중인 단계 문구 위로 밝은 빛이 왼쪽에서 오른쪽으로 지나간다(배경 위치만 움직여 가볍다). 빛이 없는 부분은 기본 회색 글씨다.
+// 움직임 줄이기를 켠 사용자에게는 멈춘 회색 글씨로 보이고, 고대비 모드에서는 시스템 글자색을 쓴다.
+function ShimmerText({ children }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let motion;
+    function sync() {
+      motion?.cancel();
+      motion = preference.matches
+        ? null
+        : ref.current?.animate([{ backgroundPosition: "100% 0" }, { backgroundPosition: "0% 0" }], {
+            duration: 2200,
+            iterations: Infinity,
+            easing: "linear",
+          });
+    }
+    sync();
+    preference.addEventListener("change", sync);
+    return () => {
+      motion?.cancel();
+      preference.removeEventListener("change", sync);
+    };
+  }, []);
+  return (
+    <span
+      ref={ref}
+      className="bg-[linear-gradient(90deg,var(--muted)_40%,color-mix(in_srgb,var(--muted)_30%,white)_50%,var(--muted)_60%)] bg-[length:300%_100%] bg-clip-text text-transparent forced-colors:bg-none forced-colors:text-[CanvasText]"
+    >
+      {children}
+    </span>
+  );
+}
+
+// 진행 중인 단계가 시작된 뒤 지난 초(1초부터). 1초마다 이 숫자만 다시 그린다.
+function ElapsedSeconds({ since }) {
+  const [now, setNow] = useState(since);
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [since]);
+  const seconds = Math.floor((now - since) / 1000);
+  return seconds >= 1 ? <span className="tabular-nums text-muted">{seconds}초</span> : null;
+}
+
+// 답변을 기다리는 동안 보이는 진행 단계 목록. 끝난 단계는 체크·찾은 건수·걸린 시간과 함께 남고, 진행 중인 단계만 움직인다.
+// 초안이 보이기 시작하면(compact) 진행 중인 단계 한 줄로 줄여 초안을 아래로 밀어내지 않는다.
+function ViewerProgress({ steps, startedAt, compact }) {
+  const list = steps?.length ? steps : [{ stage: "planning", atMs: 0 }];
+  const current = list.at(-1);
+  const done = compact ? [] : list.slice(0, -1);
+  return (
+    <div className="text-[13px] leading-[1.6]">
+      {/* 화면 낭독기에는 진행 중인 단계 문구만 읽는다(초 숫자와 끝난 단계는 읽지 않는다). */}
+      <p role="status" className="sr-only">{stepInfo(current.stage).active}</p>
+      <ol aria-hidden="true" className="m-0 space-y-1 p-0">
+        {done.map((step, index) => (
+          <li key={`${step.stage}-${step.atMs}`} className="flex list-none items-center gap-2 text-muted">
+            <StepCheck />
+            <span>{stepInfo(step.stage).done}</span>
+            <span className="tabular-nums">
+              {[stepCount(step), formatSeconds(list[index + 1].atMs - step.atMs)].filter(Boolean).join(" · ")}
+            </span>
+          </li>
+        ))}
+        <li className="flex list-none items-center gap-2">
+          <span className="flex size-[14px] shrink-0 items-center justify-center">
+            <span className="size-1.5 rounded-full bg-green motion-safe:animate-pulse" />
+          </span>
+          <ShimmerText>{stepInfo(current.stage).active}</ShimmerText>
+          {startedAt != null && <ElapsedSeconds since={startedAt + (current.atMs ?? 0)} />}
+        </li>
+      </ol>
+    </div>
+  );
+}
+
+// 확정된 답변 위에 접어 두는 진행 요약(예: "기록 3건 확인 · 6.1초"). 펼치면 단계별 찾은 건수·걸린 시간을 본다.
+// 이 기능 전에 저장된 답변에는 요약이 없어 보이지 않는다.
+function ProgressSummary({ progress }) {
+  const steps = Array.isArray(progress?.steps) ? progress.steps : [];
+  if (!steps.length || typeof progress.totalMs !== "number") return null;
+  const searched = steps.filter((step) => viewerSteps[step.stage]?.counted && typeof step.count === "number");
+  const found = searched.reduce((sum, step) => sum + step.count, 0);
+  const title = !searched.length ? "확인 과정" : found > 0 ? `기록 ${found}건 확인` : "찾은 기록 없음";
+  return (
+    <details className="group text-[13px] leading-[1.6] text-muted">
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md hover:text-green focus-visible:outline-2 focus-visible:outline-green [&::-webkit-details-marker]:hidden">
+        <span className="tabular-nums">{title} · {formatSeconds(progress.totalMs)}</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+          className="transition-transform group-open:rotate-90 motion-reduce:transition-none">
+          <path d="m9 6 6 6-6 6" />
+        </svg>
+      </summary>
+      <ol className="m-0 mt-1.5 space-y-1 p-0">
+        {steps.map((step, index) => {
+          const end = index + 1 < steps.length ? steps[index + 1].atMs : progress.totalMs;
+          return (
+            <li key={`${step.stage}-${step.atMs}`} className="flex list-none items-center gap-2">
+              <StepCheck />
+              <span>{stepInfo(step.stage).done}</span>
+              <span className="tabular-nums">
+                {[stepCount(step), formatSeconds(end - step.atMs)].filter(Boolean).join(" · ")}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
 
 // 백엔드 답변 단계(stage)를 화면 문구로 바꾼다.
 const stageLabels = {
@@ -133,6 +294,12 @@ const claimTypes = {
   NOTE: "안내",
 };
 
+const claimLabelColors = {
+  FACT: "bg-slate-100 text-slate-700",
+  INFERENCE: "bg-[#edf2ff] text-[#3d5a94]",
+  NOTE: "bg-green-light text-green",
+};
+
 const uncertaintyLevels = {
   CERTAIN: { label: "확실", tone: "" },
   MODERATE: { label: "일부 불확실", tone: "amber" },
@@ -166,105 +333,46 @@ function DraftText({ text }) {
   return <p className="whitespace-pre-wrap text-muted">{reduceMotion ? text : text.slice(0, shown)}</p>;
 }
 
-// onShowSource(문장 순번)이 있으면 출처 번호를 누를 때 응답 근거 패널의 그 문장 카드로 이동한다.
+const claimButtonClass = "cursor-pointer rounded px-1 text-left whitespace-pre-wrap [overflow-wrap:anywhere] hover:bg-slate-100 focus-visible:bg-slate-100 focus-visible:outline-green";
 function AnswerText({ response, onShowSource }) {
   const claims = response.claims;
   if (!Array.isArray(claims) || !claims.length) {
-    return <p className="whitespace-pre-wrap">{response.answer}</p>;
+    return <button type="button" className={claimButtonClass} onClick={() => onShowSource(null)}>{response.answer}</button>;
   }
-  const hasFact = claims.some((claim) => claim.type === "FACT");
-  const hasInference = claims.some((claim) => claim.type === "INFERENCE");
+  // 연속된 유형만 묶고, 출처 버튼은 근거 패널에서 쓰는 원래 문장 순번을 유지한다.
+  const paragraphs = [];
+  claims.forEach((claim, index) => {
+    if (!paragraphs.length || paragraphs.at(-1).type !== claim.type) {
+      paragraphs.push({ type: claim.type, start: index, sentences: [] });
+    }
+    paragraphs.at(-1).sentences.push({ claim, index });
+  });
   return (
-    <>
-      <p className="whitespace-pre-wrap">
-        {claims.map((claim, index) => {
-          const numbers = sourceNumbers(response, claim.evidenceIds);
-          return (
-            <Fragment key={index}>
-              {index > 0 && " "}
-              <span
-                title={claimTypes[claim.type]}
-                className={
-                  claim.type === "INFERENCE"
-                    ? "rounded-[4px] bg-[#edf2ff] px-1 text-[#3d5a94] [box-decoration-break:clone]"
-                    : claim.type === "NOTE"
-                      ? "text-muted"
-                      : ""
-                }
-              >
-                {claim.text}
-                {claim.type === "INFERENCE" && <span className="sr-only"> (AI 추론)</span>}
-              </span>
-              {claim.type !== "NOTE" && numbers.length > 0 && (
-                <sup className="ml-0.5 text-[12px]">
-                  {onShowSource ? (
-                    <button
-                      type="button"
-                      className="relative cursor-pointer rounded-[4px] px-0.5 leading-none text-green underline decoration-dotted underline-offset-2 after:absolute after:-inset-2 after:content-[''] hover:bg-green-light"
-                      aria-label={`이 문장의 출처 ${numbers.join(", ")}번 보기`}
-                      onClick={() => onShowSource(index)}
-                    >
-                      [{numbers.join(",")}]
-                    </button>
-                  ) : (
-                    <span className="text-muted">[{numbers.join(",")}]</span>
-                  )}
-                </sup>
-              )}
-            </Fragment>
-          );
-        })}
-      </p>
-      {hasInference && (
-        <small className="flex flex-wrap gap-x-3 text-[12px] text-muted" aria-hidden="true">
-          {hasFact && <span>일반 글씨: 기록된 사실</span>}
-          <span>
-            <span className="rounded-[4px] bg-[#edf2ff] px-1 text-[#3d5a94]">파란 배경</span>: AI 추론
-          </span>
-        </small>
-      )}
-      {response.uncertainty?.note && (
-        <small className="block text-[12px] text-muted">{response.uncertainty.note}</small>
-      )}
-      <CandidateBars candidates={response.candidates} />
-    </>
-  );
-}
-
-// 예측·가능성 질문의 판단 후보와 추정 비율. 서버가 비율 합을 100으로 맞추고 높은 순으로 보낸다.
-// 통계 확률이 아니라 AI가 기록을 보고 매긴 추정치임을 함께 밝힌다. 후보별 판단 이유는 근거 패널에서 본다.
-function CandidateBars({ candidates }) {
-  if (!Array.isArray(candidates) || candidates.length < 2) return null;
-  return (
-    <div className="mt-3 rounded-xl border border-line bg-surface p-3" aria-label="판단 후보와 추정 비율">
-      <p className="m-0 mb-2 text-[12px] font-semibold text-green">이렇게 판단할 가능성</p>
-      <ul className="m-0 space-y-2 p-0">
-        {candidates.map((candidate, index) => (
-          <li key={index} className="list-none text-sm">
-            <div className="flex items-start justify-between gap-3">
-              <span className="break-words">{candidate.answer}</span>
-              <strong className="shrink-0 text-[#3d5a94]">{candidate.probability}%</strong>
-            </div>
-            <div
-              className="mt-1 h-1.5 overflow-hidden rounded-full bg-line"
-              role="meter"
-              aria-label={`${candidate.answer} 추정 비율`}
-              aria-valuenow={candidate.probability}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <div
-                className="h-full rounded-full bg-[#7d97c9]"
-                style={{ width: `${candidate.probability}%` }}
-              />
-            </div>
-          </li>
-        ))}
-      </ul>
-      <p className="m-0 mt-2 text-xs text-muted">
-        기록을 바탕으로 AI가 추정한 비율이에요. 실제 확률이나 통계가 아니에요.
-      </p>
-    </div>
+    <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-3 gap-y-4 text-ink">
+      {paragraphs.map(({ type, start, sentences }) => (
+        <Fragment key={start}>
+          <dt className={`justify-self-start whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-semibold ${claimLabelColors[type] ?? ""}`}>
+            {claimTypes[type] ?? type}
+          </dt>
+          <dd className="m-0 min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {sentences.map(({ claim, index }, offset) => {
+              const numbers = sourceNumbers(response, claim.evidenceIds);
+              return (
+                <Fragment key={index}>
+                  {offset > 0 && " "}
+                  <button type="button" className={claimButtonClass} onClick={() => onShowSource(index)} aria-controls="answer-evidence">
+                    {claim.text}
+                    {type !== "NOTE" && numbers.length > 0 && (
+                      <sup className="ml-0.5 text-xs text-green">[{numbers.join(",")}]</sup>
+                    )}
+                  </button>
+                </Fragment>
+              );
+            })}
+          </dd>
+        </Fragment>
+      ))}
+    </dl>
   );
 }
 
@@ -396,7 +504,18 @@ export default function ChatContent({
   const [viewerLoadError, setViewerLoadError] = useState("");
   // 지금 등급보다 높은 등급으로 받은 답변이 있는 이전 대화는 읽기만 할 수 있다(서버가 continuable=false로 알려 줌).
   const [viewerContinuable, setViewerContinuable] = useState(true);
+  const [evidenceCollapsed, setEvidenceCollapsed] = useState(false);
   const [evidenceTurn, setEvidenceTurn] = useState(null);
+  // 지워지는 턴(중지·다시 묻기)의 응답 근거 창을 닫을 때 그 턴의 위치를 찾으려고 최신 대화 턴을 둔다.
+  const viewerTurnsRef = useRef(viewerTurns);
+  useEffect(() => {
+    viewerTurnsRef.current = viewerTurns;
+  }, [viewerTurns]);
+  // 근거 확인 중에 열어 둔 창의 답변이 지워지면 창을 닫는다(같은 자리에 오는 다음 답변에서 창이 저절로 열리지 않게).
+  function closeEvidenceOfTurn(key) {
+    const index = viewerTurnsRef.current.findIndex((turn) => turn.key === key);
+    if (index >= 0) setEvidenceTurn((current) => (current === index ? null : current));
+  }
   // 답변의 출처 번호로 패널을 열 때 이동할 문장 순번. 같은 번호를 다시 눌러도 이동하도록 누른 시각을 함께 둔다.
   const [evidenceTarget, setEvidenceTarget] = useState(null);
   // 권한이 없어진 것을 확인한 시각. 있으면 오류가 아니라 보호 조치로 안내한다.
@@ -424,6 +543,7 @@ export default function ChatContent({
     let timer = null;
     const pendingTurn = (pending) => ({
       key: pending.requestId, user: pending.question, pending: true, status: pending.stage, draft: pending.draft,
+      steps: pending.steps ?? [], startedAt: pendingStartedAt(pending),
     });
     const reload = () => getViewerConversation(backendConversation).then(({ data }) => {
       if (cancelled) return;
@@ -437,7 +557,7 @@ export default function ChatContent({
             if (cancelled) return;
             if (data.pending) {
               resumedRequestRef.current = data.requestId;
-              updateViewerTurn(data.requestId, { status: data.stage, draft: data.draft });
+              updateViewerTurn(data.requestId, (turn) => ({ status: data.stage, draft: data.draft, steps: nextSteps(turn, data) }));
               watch();
             } else {
               void reload().catch(() => {});
@@ -533,6 +653,10 @@ export default function ChatContent({
   useEffect(() => () => {
     viewerStreamRef.current?.controller.abort();
   }, []);
+  const latestEvidence = viewerTurns.findLastIndex((turn) => !turn.response?.hidden && (turn.response || turn.pending));
+  const selectedIndex = evidenceTurn != null && viewerTurns[evidenceTurn]?.response && !viewerTurns[evidenceTurn].response.hidden
+    ? evidenceTurn : latestEvidence;
+  const selectedTurn = viewerTurns[selectedIndex];
   const viewerPending = viewerTurns.some((turn) => turn.pending);
   // 대변인 음성 대화: 듣기·전사 연결은 대화할 클론의 이용 권한을 확인한 뒤 열고, 답변 음성은 검증된 대변인 답변을 소유자 목소리로 읽는다.
   const viewerVoiceApi = {
@@ -541,9 +665,12 @@ export default function ChatContent({
     audio: getViewerMessageAudio,
     stopAudio: stopViewerMessageAudio,
   };
+  // values는 바꿀 값이나, 지금 턴을 받아 바꿀 값을 돌려주는 함수다.
   function updateViewerTurn(key, values) {
     setViewerTurns((previous) =>
-      previous.map((turn) => (turn.key === key ? { ...turn, ...values } : turn)),
+      previous.map((turn) =>
+        turn.key === key ? { ...turn, ...(typeof values === "function" ? values(turn) : values) } : turn,
+      ),
     );
   }
   // 질문을 보내고 검증·저장된 답변을 기다린다. 음성 턴이면 답변 음성을 요청할 대화·답변 ID를 돌려준다.
@@ -553,7 +680,9 @@ export default function ChatContent({
     const requestId = crypto.randomUUID();
     const active = { controller: new AbortController(), requestId };
     viewerStreamRef.current = active;
-    setViewerTurns((previous) => [...previous, { key: requestId, user: text, pending: true }]);
+    setEvidenceTurn(null);
+    setEvidenceTarget(null);
+    setViewerTurns((previous) => [...previous, { key: requestId, user: text, pending: true, startedAt: Date.now(), steps: [] }]);
     try {
       const target = viewerTargetRef.current;
       if (!target.ownerEmail || !target.clone) throw new Error("대화할 AI 클론을 확인하지 못했어요.");
@@ -573,7 +702,7 @@ export default function ChatContent({
         window.history.replaceState(null, "", `${base}?${params}`);
       }
       const data = await streamViewerMessage(jwt, sessionId, text, requestId, active.controller.signal,
-        (stage) => updateViewerTurn(requestId, { status: stage }),
+        (progress) => updateViewerTurn(requestId, (turn) => ({ status: progress?.stage ?? turn.status, steps: nextSteps(turn, progress) })),
         (draft) => updateViewerTurn(requestId, { draft }),
         // 답변 뒤에 끝나는 신뢰성 판정을 같은 턴의 답변에 채운다(근거 패널이 열려 있으면 바로 바뀐다).
         // 판정이 평가용 원문으로 출처를 넓혔으면 provenance도 함께 온다.
@@ -586,10 +715,11 @@ export default function ChatContent({
             ),
           ));
       if (!data) {
+        closeEvidenceOfTurn(requestId);
         setViewerTurns((previous) => previous.filter((turn) => turn.key !== requestId));
         return null;
       }
-      updateViewerTurn(requestId, { pending: false, status: null, draft: null, response: data });
+      updateViewerTurn(requestId, { pending: false, status: null, draft: null, steps: null, response: data });
       announceAnswer(data);
       // 대화가 3쌍이 되어 서버가 제목을 새로 만들었으면 사이드바 제목을 바꾼다.
       if (data.title) {
@@ -620,6 +750,7 @@ export default function ChatContent({
   // 실패한 마지막 질문을 같은 문장으로 다시 보낸다. 실패한 턴은 지우고 새 턴으로 다시 시작한다.
   function retryViewer(turn) {
     if (viewerStreamRef.current || !turn.user) return;
+    closeEvidenceOfTurn(turn.key);
     setViewerTurns((previous) => previous.filter((item) => item.key !== turn.key));
     void sendViewer(turn.user);
   }
@@ -630,6 +761,7 @@ export default function ChatContent({
     if (!active && resumedRequestRef.current) {
       const requestId = resumedRequestRef.current;
       resumedRequestRef.current = null;
+      closeEvidenceOfTurn(requestId);
       setViewerTurns((previous) => previous.filter((turn) => turn.key !== requestId));
       void stopViewerMessage(jwt, requestId).catch(() => {});
       return;
@@ -922,7 +1054,7 @@ export default function ChatContent({
       setSelectedQuestion(question.text);
   }
   return (
-    // relative: 응답 근거 창이 대화 위 오른쪽에 떠 있도록 기준을 잡는다.
+
     <div className="relative flex h-full min-h-0">
       <div
         data-chat-scroll={empty ? "" : undefined}
@@ -930,7 +1062,7 @@ export default function ChatContent({
       >
         {viewer && (
           <header className="flex shrink-0 flex-col justify-center p-[22px_28px] [border-bottom:1px_solid_var(--line)] min-h-[110px] [&_h2]:mb-3 [&_p]:text-[14px] [&_p]:mb-0 [&_h2_.ui-badge]:ml-3 [&_h2_.ui-badge]:[vertical-align:middle] [@media(max-width:_760px)]:p-5 [@media(max-width:_760px)]:[&_h2]:text-[18px]">
-            <h2>
+            <h2 className={viewerBlocked ? undefined : "pr-28"}>
               <>
                 {viewerBlocked ? "AI 대변인" : `${ownerName}님의 AI 대변인`}{" "}
                 {level && <Badge>{level}</Badge>}
@@ -1111,7 +1243,8 @@ export default function ChatContent({
                   >
                     {index === turns.length - 1 && (
                       <div className="absolute left-0 top-5 size-14 rounded-full bg-green-light p-0.5 [@media(max-width:_760px)]:size-10">
-                        <EvermeMascot animated={false} />
+                        {/* 대변인이 답변을 만드는 동안에는 마스코트가 가끔 눈을 깜빡이고 둘러본다(움직임 줄이기 설정이면 멈춤). */}
+                        <EvermeMascot animated={viewer && Boolean(turn.pending)} />
                       </div>
                     )}
                     <span className="block text-[12px] font-medium text-muted">
@@ -1120,20 +1253,17 @@ export default function ChatContent({
                     <div data-answer className="relative max-w-full space-y-4 py-1">
                       {viewer ? (
                         turn.pending ? (
-                          turn.draft ? (
-                            // 검증 전 초안: 근거 확인이 끝나면 확인된 답변으로 바뀌고, 확인에 실패하면 지워진다.
-                            // 확정된 답변처럼 읽히지 않게 안내를 먼저 두고 초안은 흐린 글씨로 보여 준다.
-                            <>
-                              <p role="status" className="text-xs font-semibold text-muted">
-                                {viewerProgressLabels[turn.status] ?? "답변을 준비하고 있어요"} · 근거 확인 전 초안이라 바뀌거나 지워질 수 있어요
-                              </p>
-                              <DraftText text={turn.draft} />
-                            </>
-                          ) : (
-                            <p role="status" className="text-muted">
-                              {viewerProgressLabels[turn.status] ?? "답변을 준비하고 있어요"}
-                            </p>
-                          )
+                          <>
+                            <ViewerProgress steps={turn.steps} startedAt={turn.startedAt} compact={Boolean(turn.draft)} />
+                            {turn.draft && (
+                              // 검증 전 초안: 근거 확인이 끝나면 확인된 답변으로 바뀌고, 확인에 실패하면 지워진다.
+                              // 확정된 답변처럼 읽히지 않게 안내를 먼저 두고 초안은 흐린 글씨로 보여 준다.
+                              <div className="space-y-1.5">
+                                <p className="text-xs font-semibold text-muted">근거 확인 전 초안이라 바뀌거나 지워질 수 있어요</p>
+                                <DraftText text={turn.draft} />
+                              </div>
+                            )}
+                          </>
                         ) : turn.error ? (
                           // 실패한 질문: 이유와 함께 같은 질문을 다시 보낼 수 있게 한다(마지막 질문만).
                           <div className="flex flex-col items-start gap-3">
@@ -1160,37 +1290,16 @@ export default function ChatContent({
                           </p>
                         ) : (
                           <>
+                            <ProgressSummary progress={turn.response.progress} />
                             {/* 확실·일부 불확실 같은 답변 라벨은 두지 않는다. 판정과 근거는 응답 근거 창에서 본다. */}
                             <AnswerText
                               response={turn.response}
                               onShowSource={(claimIndex) => {
+                                setEvidenceCollapsed(false);
                                 setEvidenceTurn(index);
                                 setEvidenceTarget({ claim: claimIndex, at: Date.now() });
                               }}
                             />
-                            {turn.response.inferred && (
-                              <small className="block text-muted">
-                                AI 추론은 현재의 생각이나 확정된 의사가 아닙니다.
-                              </small>
-                            )}
-                            {/* 응답 근거 보기는 말풍선 안 오른쪽 아래에 두고, 본문과는 32px(간격 16px + pt-4) 띄운다. */}
-                            <div className="flex justify-end pt-4">
-                            <button
-                              type="button"
-                              // 보기 크기는 위의 상태 배지(13px, 4px 12px)와 맞추고, 터치 영역만 투명하게 위아래로 넓힌다.
-                              className="relative inline-flex cursor-pointer items-center gap-1 rounded-[7px] border border-line bg-white px-3 py-1 text-[13px] leading-[1.6] font-semibold text-green after:absolute after:-inset-y-2 after:inset-x-0 after:content-[''] hover:bg-green-light"
-                              aria-expanded={evidenceTurn === index}
-                              aria-controls="answer-evidence"
-                              onClick={() => {
-                                setEvidenceTarget(null);
-                                setEvidenceTurn((current) =>
-                                  current === index ? null : index,
-                                );
-                              }}
-                            >
-                              응답 근거 보기
-                            </button>
-                            </div>
                           </>
                         )
                       ) : (
@@ -1335,18 +1444,25 @@ export default function ChatContent({
           {answerNotice}
         </p>
       )}
-      {viewer && !empty && turns[evidenceTurn]?.response && (
-        <EvidencePanel
-          key={turns[evidenceTurn].response.messageId ?? evidenceTurn}
-          response={turns[evidenceTurn].response}
-          conversationId={viewerSessionId}
-          level={level}
-          target={evidenceTarget}
-          onClose={() => {
-            setEvidenceTarget(null);
-            setEvidenceTurn(null);
-          }}
-        />
+      {viewer && !viewerBlocked && (
+        <aside aria-label="응답 근거" className="pointer-events-none absolute inset-x-4 top-4 bottom-4 z-30 flex flex-col items-end gap-2">
+          <button type="button" aria-expanded={!evidenceCollapsed} aria-controls="answer-evidence"
+            className="pointer-events-auto flex shrink-0 cursor-pointer items-center gap-2 rounded-full border border-line bg-white px-4 py-2 text-sm font-semibold text-green shadow-sm hover:bg-green-light focus-visible:outline-green"
+            onClick={() => setEvidenceCollapsed((collapsed) => !collapsed)}>
+            응답 근거 <span aria-hidden="true" className={`size-2 rotate-45 border-current ${evidenceCollapsed ? "border-r-2 border-b-2" : "border-t-2 border-l-2"}`} />
+          </button>
+          <div id="answer-evidence" hidden={evidenceCollapsed}
+            className={`pointer-events-auto min-h-0 max-w-full rounded-2xl border border-line bg-white shadow-xl ${selectedTurn ? "flex-1 max-sm:max-h-[55%]" : ""}`}>
+            {!evidenceCollapsed && (selectedTurn ? (
+              <EvidencePanel key={selectedTurn.response?.messageId ?? selectedIndex}
+                response={selectedTurn.response ?? {}} pending={!selectedTurn.response}
+                conversationId={viewerSessionId} level={level}
+                target={selectedIndex === evidenceTurn ? evidenceTarget : null} />
+            ) : (
+              <p className="m-0 w-fit p-5 text-sm text-muted">답변이 도착하면 근거가 여기에 표시됩니다.</p>
+            ))}
+          </div>
+        </aside>
       )}
     </div>
   );
@@ -1434,7 +1550,7 @@ function freshText(text, seen) {
 }
 
 // 성향 분석 출처의 근거: 분석 이유와, 그 점수를 매길 때 쓴 소유자 대화 원문(서버가 현재 접근 등급으로 다시 확인한 것).
-// 원문은 출처 카드 안에 왼쪽 괘선으로만 구분해 상자를 겹치지 않는다.
+// 원문은 발언마다 왼쪽 회색 세로선으로 구분한다. 바깥 출처의 초록 세로선 안쪽이라 색을 낮추고, 상자는 겹치지 않는다.
 function ProfileBasis({ source }) {
   const reason = typeof source.value?.reason === "string" ? source.value.reason.trim() : "";
   const records = Array.isArray(source.basisRecords) ? source.basisRecords : [];
@@ -1446,11 +1562,11 @@ function ProfileBasis({ source }) {
       {records.length > 0 && (
         <div>
           <p className="m-0 text-xs font-semibold text-muted">분석에 쓴 대화</p>
-          <ul className="m-0 mt-1 space-y-1.5 p-0 pl-3 [border-left:2px_solid_var(--line)]">
+          <ul className="m-0 mt-1 space-y-2 p-0">
             {records.map((record) => {
               const date = recordedDate(record.recordedAt);
               return (
-                <li key={record.id} className="list-none text-sm leading-[1.6] text-ink">
+                <li key={record.id} className="list-none border-l-2 border-line pl-3 text-sm leading-[1.6] text-ink">
                   <span className="whitespace-pre-line break-words">{record.content}</span>
                   {date && <span className="ml-2 text-xs text-muted">{date}</span>}
                 </li>
@@ -1502,7 +1618,11 @@ function EvidenceSkeleton({ claimCount }) {
               </div>
               <SkeletonBar className="h-4 w-full" />
               <SkeletonBar className="h-4 w-3/5" />
-              <SkeletonBar className="h-14 w-full" />
+              {/* 출처 자리: 실제 출처처럼 왼쪽 세로선 안에 번호 줄과 원문 줄 */}
+              <div className="space-y-1.5 border-l-2 border-line pl-3">
+                <SkeletonBar className="h-3 w-28" />
+                <SkeletonBar className="h-4 w-full" />
+              </div>
             </div>
           ))}
         </div>
@@ -1511,61 +1631,10 @@ function EvidenceSkeleton({ claimCount }) {
   );
 }
 
-// 이 너비 이하에서는 응답 근거를 화면을 덮는 대화상자로 연다(서비스 레이아웃의 1100px 경계와 같다).
-const EVIDENCE_DIALOG_QUERY = "(max-width: 1100px)";
-
-function EvidencePanel({ response, conversationId, level, target, onClose }) {
-  const [narrow, setNarrow] = useState(() => window.matchMedia(EVIDENCE_DIALOG_QUERY).matches);
-  useEffect(() => {
-    const query = window.matchMedia(EVIDENCE_DIALOG_QUERY);
-    const sync = () => setNarrow(query.matches);
-    query.addEventListener("change", sync);
-    return () => query.removeEventListener("change", sync);
-  }, []);
-  const panelRef = useRef(null);
-  const headingRef = useRef(null);
-  // 패널을 연 버튼(처음 그릴 때의 포커스)을 기억했다가 닫으면 그 버튼으로 포커스를 돌려준다.
-  const [opener] = useState(() => document.activeElement);
-  const openedAtClaim = useRef(target != null);
-  useEffect(() => {
-    // 출처 번호로 열었으면 아래 효과가 문장 카드로 옮기므로 제목에는 두지 않는다.
-    if (!openedAtClaim.current) headingRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, [opener]);
-  // Esc로 닫는다. 대화상자일 때는 Tab이 패널 밖으로 나가지 않게 한다.
-  useEffect(() => {
-    function handleKeyDown(event) {
-      const panel = panelRef.current;
-      if (!panel) return;
-      if (event.key === "Escape" && (narrow || panel.contains(document.activeElement))) {
-        event.preventDefault();
-        onClose();
-      } else if (event.key === "Tab" && narrow) {
-        const focusable = [
-          ...panel.querySelectorAll('button, a[href], input, select, textarea, [tabindex="0"]'),
-        ].filter((element) => !element.disabled && element.getClientRects().length);
-        const first = focusable[0];
-        const last = focusable.at(-1);
-        if (!panel.contains(document.activeElement)) {
-          event.preventDefault();
-          first?.focus();
-        } else if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first?.focus();
-        }
-      }
-    }
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [narrow, onClose]);
+function EvidencePanel({ response, pending = false, conversationId, level, target }) {
   const claimRefs = useRef([]);
   const [width, setWidth] = useState(() => {
-    const saved = Number(window.localStorage.getItem(EVIDENCE_WIDTH.key));
+    const saved = typeof window !== "undefined" && Number(window.localStorage.getItem(EVIDENCE_WIDTH.key));
     return saved ? clampEvidenceWidth(saved) : EVIDENCE_WIDTH.initial;
   });
   useEffect(() => {
@@ -1601,19 +1670,21 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
   }
   // FR-069: 출처 원문은 서버가 현재 접근 등급으로 다시 확인한 결과를 쓴다. 저장된 출처와 ID로 합친다.
   // 판정 중에는 출처가 판정과 함께 바뀔 수 있어, 판정이 끝나 저장된 출처를 기준으로 다시 확인한다.
-  const canFetch = Boolean(conversationId && response.messageId);
+  const canFetch = Boolean(!pending && conversationId && response.messageId);
   const judgePending = response.reliability?.status === "PENDING";
-  const [evidence, setEvidence] = useState({ loading: canFetch, error: "", sources: [] });
+  // messageId: 원문을 다시 확인한 답변. 지금 답변과 다르면 아직 확인 중이다(확정 전에 연 창이 확정 뒤 그대로 이어진다).
+  const [evidence, setEvidence] = useState({ messageId: null, error: "", sources: [] });
+  const evidenceLoading = canFetch && evidence.messageId !== response.messageId;
   useEffect(() => {
     if (!canFetch || judgePending) return;
     let cancelled = false;
     getAnswerEvidence(conversationId, response.messageId)
       .then(({ data }) => {
-        if (!cancelled) setEvidence({ loading: false, error: "", sources: data.sources ?? [] });
+        if (!cancelled) setEvidence({ messageId: response.messageId, error: "", sources: data.sources ?? [] });
       })
       .catch((error) => {
         if (!cancelled) {
-          setEvidence({ loading: false, error: viewerErrorMessage(error), sources: [] });
+          setEvidence({ messageId: response.messageId, error: viewerErrorMessage(error), sources: [] });
         }
       });
     return () => {
@@ -1634,7 +1705,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
   // 답변은 먼저 보여 주고 판정은 뒤에 끝난다. 판정이 끝나고 원문 재확인도 끝나 근거가 확정될 때까지 창에는 스켈레톤만 보인다.
   // 판정이 출처를 넓히면 provenance도 판정과 함께 바뀌므로, 확정 전 내용을 먼저 그리지 않는다.
   const judging = judgePending;
-  const settling = judging || evidence.loading;
+  const settling = pending || judging || evidenceLoading;
   // 답변의 출처 번호를 눌러 열었으면 근거가 확정된 뒤 그 문장 카드로 스크롤하고 포커스를 옮긴다.
   useEffect(() => {
     const card = target && !settling ? claimRefs.current[target.claim] : null;
@@ -1675,25 +1746,26 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
   const sourceNumber = (id) => sources.findIndex((source) => source.id === id) + 1;
   // 문장·판단 후보가 인용한 출처 원문을 카드 안에 보여 준다(따로 있던 출처 목록은 중복이라 없앴다).
   // 등급 밖으로 다시 확인된 출처는 가린다. 유사도는 질문과 출처가 얼마나 비슷한지로, 출처마다 항상 보인다.
+  // 출처마다 왼쪽 초록 세로선으로 구분한다(자기 분석 현황의 세부 성향 근거 발언과 같은 표시). 상자는 겹치지 않는다.
   const sourceList = (ids) => {
     const cited = (ids ?? []).map((id) => sources.find((source) => source.id === id)).filter(Boolean);
     if (!cited.length) return null;
     return (
-      <ul className="m-0 mt-2 space-y-1.5 p-0">
+      <ul className="m-0 mt-2 space-y-2 p-0">
         {cited.map((source) => {
           const match = typeof source.similarity === "number"
             ? Math.round(Math.min(Math.max(source.similarity, 0), 1) * 100)
             : null;
           const meta = recordedDate(source.recordedAt) ?? "";
           return (
-            <li key={source.id} className="list-none rounded-md border border-line bg-white px-3 py-2 text-sm leading-[1.6]">
+            <li key={source.id} className="list-none border-l-2 border-green pl-3 text-sm leading-[1.6]">
               <div className="flex items-center justify-between gap-2 text-muted">
                 <span className="font-semibold tabular-nums">출처 {sourceNumber(source.id)}</span>
                 {match != null && <span className="tabular-nums">질문과의 유사도 {match}%</span>}
               </div>
               {source.hidden ? (
                 <p className="m-0 text-muted">현재 접근 등급으로는 볼 수 없는 출처예요.</p>
-              ) : !sourceHasText(source) && evidence.loading ? (
+              ) : !sourceHasText(source) && evidenceLoading ? (
                 <p role="status" className="m-0 text-muted">원문을 확인하는 중이에요...</p>
               ) : (
                 <>
@@ -1709,27 +1781,9 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
     );
   };
   return (
-    <>
-    {/* 대화상자일 때 뒤 화면을 어둡게 덮는다. 누르면 닫힌다. */}
-    {narrow && (
-      <div className="fixed inset-0 z-40 bg-[#17212b55]" aria-hidden="true" onClick={onClose} />
-    )}
-    <aside
-      ref={panelRef}
-      id="answer-evidence"
-      {...(narrow
-        ? { role: "dialog", "aria-modal": true, "aria-labelledby": "evidence-title" }
-        : { "aria-label": "응답 근거" })}
-      style={{ width }}
-      // 넓은 화면: 대화를 밀지 않고 오른쪽 위에 16px 여백을 두고 떠 있는 카드. 좁은 화면: 화면 오른쪽을 덮는 대화상자.
-      className={
-        narrow
-          ? "fixed inset-y-0 right-0 z-50 flex max-w-full flex-col bg-white shadow-[0_20px_70px_#17212b30]"
-          : "absolute inset-y-4 right-4 z-30 flex max-w-[calc(100%-32px)] flex-col rounded-2xl border border-line bg-white shadow-[0_20px_70px_#17212b30]"
-      }
-    >
-      {/* 너비 조절은 떠 있는 카드(넓은 화면)에서만 쓴다. */}
-      {!narrow && <div
+    <div style={{ "--evidence-width": width + "px" }}
+      className="relative flex h-full w-[var(--evidence-width)] max-w-full flex-col">
+      <div
         role="separator"
         aria-orientation="vertical"
         aria-label="응답 근거 너비 조절"
@@ -1741,21 +1795,9 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
         onPointerDown={startResize}
         onKeyDown={resizeWithKeys}
         onDoubleClick={() => setWidth(EVIDENCE_WIDTH.initial)}
-        className="absolute inset-y-4 -left-1 z-10 w-2 cursor-col-resize touch-none rounded-full hover:bg-green-light focus-visible:bg-green-light focus-visible:outline-none"
-      />}
-      <div className={`flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${narrow ? "" : "rounded-2xl"}`}>
-      {/* 떠 있는 카드라 대화 헤더 높이에 맞추지 않는다. 제목 줄만큼만 차지한다. */}
-      <header className="flex shrink-0 items-center justify-between gap-3 px-6 py-4">
-        <h2 id="evidence-title" ref={headingRef} tabIndex={-1} className="m-0 text-[18px] outline-none">응답 근거</h2>
-        <button
-          type="button"
-          className="inline-flex size-9 items-center justify-center rounded-lg text-[22px] leading-none text-muted hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green"
-          onClick={onClose}
-          aria-label="응답 근거 닫기"
-        >
-          ×
-        </button>
-      </header>
+        className="absolute inset-y-4 -left-1 z-10 w-2 cursor-col-resize touch-none rounded-full hover:bg-green-light focus-visible:bg-green-light max-[1100px]:hidden"
+      />
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-2xl">
       {/* 근거가 확정되면 화면 낭독기에 알린다(스켈레톤이 내용으로 바뀌는 것만으로는 알 수 없다). */}
       <p className="sr-only" aria-live="polite">{settling ? "" : "응답 근거가 준비됐어요."}</p>
       {settling ? (
@@ -1780,6 +1822,9 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
           </p>
           {reliability != null && (
             <p className="m-0 mt-2 text-sm text-muted tabular-nums">AI 판정 점수 {reliability}%</p>
+          )}
+          {uncertainty?.note && !claims.some((claim) => claim.text === uncertainty.note) && (
+            <p className="m-0 mt-2 text-sm leading-[1.6] text-ink">{uncertainty.note}</p>
           )}
           <div className="mt-4 flex flex-wrap gap-2">
             {claims.length ? (
@@ -1920,16 +1965,7 @@ function EvidencePanel({ response, conversationId, level, target, onClose }) {
 
       </div>
       )}
-      {/* 대화상자에서는 엄지가 닿는 아래쪽에 닫기 버튼을 둔다. */}
-      {narrow && (
-        <div className="sticky bottom-0 mt-auto bg-white p-4 pb-[max(16px,env(safe-area-inset-bottom))]">
-          <Button variant="secondary" className="w-full" onClick={onClose}>
-            닫기
-          </Button>
-        </div>
-      )}
       </div>
-    </aside>
-    </>
+    </div>
   );
 }
