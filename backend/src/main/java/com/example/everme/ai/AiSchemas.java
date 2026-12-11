@@ -101,7 +101,7 @@ public class AiSchemas {
     // 생략된 후속 질문을 문맥으로 보완하고 참조 위치를 함께 받는다.
     public Map<String, Object> contextualSearchQuery() {
         return object(Map.of("resolved", Map.of("type", "boolean"), "query", string(),
-                "referenceIds", array(string(), 0, 5)));
+                "referenceIds", array(string(), 0, 5), "clarifyQuestion", string()));
     }
 
     // 요소별로 허용된 근거만 사용하도록 대시보드 평가 형식을 만든다.

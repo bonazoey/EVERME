@@ -39,6 +39,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.tool.ToolCallback;
@@ -342,6 +346,8 @@ public class CloneConversationService {
           source.put("hidden", true);
           return source;
         }
+        // 분석 점수가 근거로 삼은 소유자 원문을 함께 보여 준다(분석 이유는 저장된 value.reason에 있다).
+        source.putAll(profileBasis(owner, JsonUtils.path(stored, "value", "sourceIds"), maxAccessLevel));
       }
       default -> {
         // CHAT_CONTEXT·SUMMARY·VIEWER_RAG는 정보이용자 본인의 대화라 저장 내용을 그대로 보여준다.
@@ -351,6 +357,43 @@ public class CloneConversationService {
     copy.putAll(source);
     return copy;
   }
+
+    private static final String DEFAULT_CLARIFY_QUESTION = "어떤 걸 말하는 건지 조금만 더 알려줄래?";
+
+    // 화면 진행 목록에 찾은 건수를 붙이는 검색 단계
+    private static final Set<String> COUNTED_STAGES = Set.of("records", "viewer_history", "memory");
+
+    // 도구 호출을 화면 진행 단계 이름으로 바꾼다. requestLongTermMemory처럼 바로 끝나는 전환 도구는 단계로 보이지 않는다(null).
+    private static String progressStage(String tool) {
+        return switch (tool) {
+            case "searchOwnerRecords" -> "records";
+            case "searchViewerHistory" -> "viewer_history";
+            case "searchLongTermMemory" -> "memory";
+            case "getAnalysisProfile" -> "profile";
+            case "readConversation" -> "reading";
+            default -> null;
+        };
+    }
+
+    // 질문 뜻을 확인하는 되묻기 답(NOTE 한 문장, 인용 없음). 답변 검증 규칙상 대화 문맥 단계(CHAT_CONTEXT)의 안내 답이다.
+    private static Map<String, Object> clarificationAnswer(String text) {
+        Map<String, Object> claim = JsonUtils.object();
+        claim.put("text", text);
+        claim.put("type", "NOTE");
+        claim.put("evidenceIds", JsonUtils.array());
+        Map<String, Object> uncertainty = JsonUtils.object();
+        uncertainty.put("level", "CERTAIN");
+        uncertainty.put("reasons", JsonUtils.array());
+        uncertainty.put("conflicts", JsonUtils.array());
+        uncertainty.put("note", "");
+        Map<String, Object> answer = JsonUtils.object();
+        answer.put("claims", new ArrayList<Object>(List.of(claim)));
+        answer.put("candidates", JsonUtils.array());
+        answer.put("uncertainty", uncertainty);
+        answer.put("stage", "CHAT_CONTEXT");
+        answer.put("reason", "질문이 가리키는 대상을 하나로 정할 수 없어 먼저 확인했어.");
+        return answer;
+    }
 
     // 초안과 보완 답변에 같은 사실·인용·근거 단계 검증을 적용한다.
     private Map<String, Object> validateViewerAnswer(Map<String, Object> answer, AnswerEvidence evidence, Set<String> allowed, Set<String> memoryIds, Set<String> profileIds, boolean memoryUsed, boolean profileUsed, Long sessionId) {
@@ -442,6 +485,8 @@ public class CloneConversationService {
                 Log.requestNumber(), issues.size(), issueTypes, issues.stream().map(issue -> JsonUtils.path(issue, "evidenceIds")).toList());
             if (!issues.isEmpty()) {
                 attempted = true;
+                // 보완은 수 초가 더 걸려 화면 진행 목록에 "답변 보완" 단계로 따로 보인다.
+                control.status("revising");
                 log.info("answer_revision req={} outcome=start issueCount={}", Log.requestNumber(), issues.size());
                 Map<String, Object> revisionInput = JsonUtils.copy(reviewInput);
                 revisionInput.put("issues", issues);
@@ -546,9 +591,131 @@ public class CloneConversationService {
         }
     }
 
-  // 최종 답변의 문장별 근거와 종합 신뢰성을 평가하며, 실패 시 점수는 미확인으로 남긴다.
-  // tokens[0]·[1]에 평가 호출의 입력·출력 토큰을 더한다.
-  private Map<String, Object> evaluateAnswerReliability(String owner, String actor, int level, String question, Map<String, Object> answer, Map<String, Object> provenance, long[] tokens) {
+
+  // 성향 분석 점수 한 항목이 근거로 삼은 소유자 원문(value.sourceIds)을 현재 접근 등급으로 다시 확인한다.
+  // 반환: basisRecords(최대 PROFILE_BASIS_LIMIT건, 원문 id·content·recordedAt) · hiddenBasisCount(등급 밖이거나 찾을 수 없는 원문 수).
+  static final int PROFILE_BASIS_LIMIT = 5;
+
+  private Map<String, Object> profileBasis(String owner, Object sourceIds, int maxAccessLevel) {
+    List<Object> records = JsonUtils.array();
+    int hidden = 0;
+    for (Object value : JsonUtils.list(sourceIds)) {
+      if (records.size() >= PROFILE_BASIS_LIMIT) break;
+      String id = JsonUtils.text(value);
+      Map<String, Object> record = ownerRecord(owner, id.startsWith("memory:") ? "MEMORY" : "SESSION_RAG", id);
+      if (record == null || !levelVisible(record.get("access_level"), maxAccessLevel)) {
+        hidden++;
+        continue;
+      }
+      Map<String, Object> item = JsonUtils.object();
+      item.put("id", id);
+      item.put("content", JsonUtils.text(record.get("user_text")));
+      item.put("recordedAt", record.get("recorded_at"));
+      records.add(item);
+    }
+    Map<String, Object> basis = JsonUtils.object();
+    basis.put("basisRecords", records);
+    basis.put("hiddenBasisCount", hidden);
+    return basis;
+  }
+
+  // 판정 입력에 넣을 성향 출처 설명: 항목 이름·점수·분석 이유. 점수는 0~100.
+  private static String profileSummary(Object source) {
+    String label = JsonUtils.text(JsonUtils.path(source, "definition", "label"));
+    Object score = JsonUtils.path(source, "value", "score");
+    String reason = JsonUtils.text(JsonUtils.path(source, "value", "reason"));
+    StringBuilder text = new StringBuilder(label.isBlank() ? JsonUtils.text(JsonUtils.path(source, "id")) : label);
+    if (score instanceof Number number) text.append(": 점수 ").append(number.longValue()).append("/100");
+    if (!reason.isBlank()) text.append(". 분석 이유: ").append(reason);
+    return text.toString();
+  }
+
+  // 판정 대기 표시. 답변을 먼저 저장·응답하고, 판정은 completeReliability가 저장 뒤에 채운다.
+  static final String RELIABILITY_PENDING = "PENDING";
+
+  // 저장할 답변에 넣을 신뢰성 초기값. 사실·추론 문장이 없으면(안내만 한 답) 판정하지 않으므로 바로 최종값을, 있으면 판정 대기(PENDING)를 돌려준다.
+  private static Map<String, Object> initialReliability(Map<String, Object> answer) {
+    Map<String, Object> result = JsonUtils.object();
+    boolean judgeable = false;
+    for (Object value : JsonUtils.list(answer.get("claims"))) {
+      judgeable |= !"NOTE".equals(JsonUtils.text(JsonUtils.path(value, "type")));
+    }
+    if (judgeable) {
+      result.put("status", RELIABILITY_PENDING);
+      return result;
+    }
+    result.put("score", null);
+    result.put("level", null);
+    result.put("summary", "기록에서 확인한 주장이 없는 답변이라 신뢰성을 판정하지 않았어요.");
+    result.put("claims", JsonUtils.array());
+    return result;
+  }
+
+  // 답변 검증 직후 시작한 판정(답변 ID별). 판정은 임베딩·저장과 동시에 돌고, completeReliability가 결과를 받아 저장한다.
+  // completeReliability를 부르지 않는 경로(중지·저장 실패·내부 점검)에서 남은 항목은 판정이 끝나고 2분 뒤 지운다.
+  private final Map<String, CompletableFuture<Map<String, Object>>> judgements = new ConcurrentHashMap<>();
+  private static final Executor JUDGE_THREADS = task -> Thread.ofVirtual().name("viewer-reliability").start(task);
+  private static final Executor JUDGE_CLEANUP = CompletableFuture.delayedExecutor(2, TimeUnit.MINUTES);
+
+  // 검증을 마친 답변의 신뢰성 판정을 바로 시작한다. 판정 입력은 복사본이라 이후 result가 바뀌어도 섞이지 않는다.
+  // 결과: reliability와, 판정이 평가용 원문으로 출처를 넓혔으면 provenance(아니면 null).
+  private void startReliability(String messageId, String owner, String actor, int level, String question, Map<String, Object> answer, Map<String, Object> provenance) {
+    Map<String, Object> answerCopy = JsonUtils.copy(answer);
+    Map<String, Object> provenanceCopy = JsonUtils.copy(provenance);
+    String before = JsonUtils.write(json, provenanceCopy);
+    CompletableFuture<Map<String, Object>> judging = CompletableFuture.supplyAsync(() -> {
+      try (Log.Timing timing = Log.timing("viewer.reliability")) {
+        log.info("viewer_reliability_start req={} messageId={}", Log.requestNumber(), messageId);
+        Map<String, Object> judged = JsonUtils.object();
+        judged.put("reliability", judgeReliability(owner, actor, level, question, answerCopy, provenanceCopy));
+        judged.put("provenance", before.equals(JsonUtils.write(json, provenanceCopy)) ? null : provenanceCopy);
+        timing.success();
+        return judged;
+      }
+    }, JUDGE_THREADS);
+    judgements.put(messageId, judging);
+    judging.whenComplete((ignored, failure) -> JUDGE_CLEANUP.execute(() -> judgements.remove(messageId, judging)));
+  }
+
+  // 저장된 답변의 신뢰성 판정(PENDING)을 마치고 그 결과를 답변 metadata에 저장한다. 판정할 것이 없으면 null.
+  // 판정은 검증 직후 시작돼 있으므로 여기서는 남은 시간만 기다린다(시작한 판정이 없으면 여기서 판정한다).
+  // 답변 응답(done) 뒤에 부르므로 답 확정 시간에는 들어가지 않는다. 판정이 실패해도 실패 결과(score null)를 저장해 대기 상태로 남기지 않는다.
+  // answer는 읽기만 한다(일반 요청에서는 응답으로 직렬화되는 중에 다른 스레드가 이 메서드를 부른다).
+  // 판정이 평가용 원문으로 출처를 넓혔으면 그 출처도 함께 저장한다(근거 조회 API가 현재 권한으로 다시 확인할 수 있게).
+  // 반환: messageId·reliability, 출처가 넓어졌으면 provenance (스트림의 reliability 이벤트 내용).
+  public Map<String, Object> completeReliability(String owner, String viewer, Long sessionId, String question, Map<String, Object> answer) {
+    if (!RELIABILITY_PENDING.equals(JsonUtils.text(JsonUtils.path(answer, "reliability", "status")))) return null;
+    String messageId = JsonUtils.text(answer.get("messageId"));
+    CompletableFuture<Map<String, Object>> judging = judgements.remove(messageId);
+    if (judging == null) {
+      startReliability(messageId, owner, viewer, (int) JsonUtils.longValue(answer.get("accessLevel")), question, answer,
+          JsonUtils.map(answer.get("provenance")));
+      judging = judgements.remove(messageId);
+    }
+    Map<String, Object> judged = judging.join();
+    Map<String, Object> reliability = JsonUtils.map(judged.get("reliability"));
+    Object provenance = judged.get("provenance");
+    try {
+      int updated = evidenceDao.updateViewerAnswerReliability(owner, viewer, sessionId, Long.valueOf(messageId),
+          JsonUtils.write(json, reliability), provenance == null ? null : JsonUtils.write(json, provenance));
+      if (updated != 1) log.warn("viewer_reliability_not_saved messageId={} updated={}", messageId, updated);
+    } catch (RuntimeException failure) {
+      log.warn("viewer_reliability_save_failed messageId={} status={}", messageId, failure.getMessage());
+    }
+    log.info("viewer_reliability_saved messageId={}", messageId);
+    Map<String, Object> event = JsonUtils.object();
+    event.put("messageId", messageId);
+    event.put("reliability", reliability);
+    if (provenance != null) event.put("provenance", provenance);
+    return event;
+  }
+
+  // 종합 신뢰성을 판정한다. 질문·답변 문장·인용 출처(검색 유사도 제외)를 ViewerPrompts.ANSWER_RELIABILITY 기준으로 별도 호출에 넘긴다.
+  // 판정 전에 인용 출처와 연결된 문맥 원문을 현재 권한으로 다시 확인해(completeReliabilitySources) 문장별 평가용 근거 묶음(evaluationEvidenceIds)을 만든다.
+  // 반환: score(0~100)·level(서버가 score로 정함: 75 이상 HIGH, 50 이상 MEDIUM, 그 밖 LOW)·summary·claims(문장별 verdict·note)·inputTokens·outputTokens.
+  // 판정되면 provenance의 sources·routes를 평가에 쓴 원문 기준으로 바꾼다(호출한 쪽이 판정 결과와 함께 저장한다).
+  // 사실·추론 문장이 없으면(안내만 한 답) 판정하지 않고, 판정 호출이 실패하면 score가 null인 결과를 돌려준다.
+  private Map<String, Object> judgeReliability(String owner, String actor, int level, String question, Map<String, Object> answer, Map<String, Object> provenance) {
     Map<String, Object> result = JsonUtils.object();
     List<Object> claims = JsonUtils.array();
     boolean judgeable = false;
@@ -599,6 +766,14 @@ public class CloneConversationService {
         Object field = JsonUtils.path(value, key);
         if (field != null) source.put(key, field);
       }
+      // 성향 출처는 저장 형태(definition·value)에 본문이 없어, 항목·점수·분석 이유와 점수 근거 원문을 넣는다.
+      if ("PROFILE".equals(JsonUtils.text(source.get("type")))) {
+        source.put("content", profileSummary(value));
+        List<Object> basis = JsonUtils.array();
+        for (Object record : JsonUtils.list(profileBasis(owner, JsonUtils.path(value, "value", "sourceIds"), level).get("basisRecords")))
+          basis.add(JsonUtils.text(JsonUtils.path(record, "content")));
+        source.put("basisRecords", basis);
+      }
       sources.add(source);
     }
     Map<String, Object> input = JsonUtils.object();
@@ -608,8 +783,6 @@ public class CloneConversationService {
     input.put("uncertainty", answer.get("uncertainty"));
     input.put("candidates", JsonUtils.list(answer.get("candidates")));
       Ai.Result judged = ai.structured("answer", ViewerPrompts.ANSWER_RELIABILITY, input, schemas.reliability());
-      tokens[0] += judged.inputTokens();
-      tokens[1] += judged.outputTokens();
       Map<String, Object> data = judged.data();
       int score = Math.max(0, Math.min(100, (int) JsonUtils.longValue(data.get("score"))));
       result.put("score", score);
@@ -626,6 +799,8 @@ public class CloneConversationService {
         verdicts.add(verdict);
       }
       result.put("claims", verdicts);
+      result.put("inputTokens", judged.inputTokens());
+      result.put("outputTokens", judged.outputTokens());
       // 평가에 사용한 원문도 기존 근거 조회 API에서 현재 권한으로 다시 확인할 수 있게 보존한다.
       provenance.put("sources", verified);
       for (Object value : JsonUtils.list(provenance.get("routes"))) {
@@ -681,6 +856,8 @@ public class CloneConversationService {
 
   private Map<String, Object> answerInternal(String user, String actor, Long sessionId, String question, int maxAccessLevel, ViewerAnswerControl control) {
     Instant receivedAt = Instant.now();
+    // 화면이 바로 "질문 이해" 단계를 그리도록 첫 진행 알림을 보낸다(대화 문맥 준비·검색 계획까지 이 단계다).
+    control.status("planning");
     TextValidation.text(question, 4000, "질문");
     if (maxAccessLevel < 1 || maxAccessLevel > ConversationAccessService.OWNER_LEVEL) {
       throw ApiException.badGateway("접근 등급이 올바르지 않습니다.");
@@ -700,7 +877,7 @@ public class CloneConversationService {
     Map<String, Object> conversationContext = contexts.prepareConversationContext(sessionId);
     Log.conversationContext("viewer", sessionId, conversationContext);
     KnowledgeToolSession knowledgeTools = cloneTools.createKnowledgeToolSession(user, actor, sessionId, maxAccessLevel, true,
-        () -> SearchPlan.prepare(ai, schemas, question, conversationContext, control::isCancelled));
+        () -> SearchPlan.prepareForViewer(ai, schemas, question, conversationContext, control::isCancelled));
     Map<String, Object> request = JsonUtils.object();
     request.put("cloneName", row.get("name").toString());
     request.put("accessLevel", maxAccessLevel);
@@ -734,35 +911,52 @@ public class CloneConversationService {
     long inTokens = 0, outTokens = 0;
     KnowledgeResults knowledgeResults = new KnowledgeResults();
     Map<String, Object> finalAnswer = null;
+    // 검색어 생성이 질문의 지시 대상을 하나로 정하지 못했다고 답하면, 추측 검색이나 근거 약한 답 대신 그 되묻기로 바로 답한다.
+    // 답변 모델·검토·판정을 돌리지 않으므로 빠르고, 정보이용자가 대상을 밝히면 다음 질문에서 그 문맥으로 검색한다.
+    SearchPlan plan = knowledgeTools.searchPlan();
+    if (plan.askBack()) {
+      String text = plan.clarifyQuestion().isBlank() ? DEFAULT_CLARIFY_QUESTION : plan.clarifyQuestion();
+      finalAnswer = clarificationAnswer(text);
+      log.info("viewer_ask_back req={} generated={}", Log.requestNumber(), !plan.clarifyQuestion().isBlank());
+    }
     for (int step = 0; step <= KnowledgeToolSession.TOOL_CALL_LIMIT && finalAnswer == null; step++) {
       requireNotCancelled(control);
-      control.status("thinking");
       Map<String, ToolCallback> callbacks = step < KnowledgeToolSession.TOOL_CALL_LIMIT ? knowledgeTools.tools() : Map.of();
-      List<Map<String, Object>> tools = new ArrayList<>();
-      for (ToolCallback callback : callbacks.values()) tools.add(cloneTools.descriptor(callback));
-      // 모델 응답은 스트림으로 받는다. 중지하면 받는 도중에도 연결을 바로 끊는다.
-      // 받는 동안 답변 문장을 "검증 전 초안"으로 화면에 흘려보내고, 검증·저장을 마친 답변(done)이 초안을 대신한다.
-      ClaimTextStream drafts = new ClaimTextStream(json, control::draft);
-      Map<String, Object> response =
-          ai.streamRespond(ViewerPrompts.KNOWLEDGE_ANSWER + "\n" + KnowledgePrompts.FIXED_SEARCH, KnowledgeResults.compactModelInput(json, input), schemas.answer(), tools,
-              drafts::accept, control::isCancelled);
-      requireNotCancelled(control);
-      if (!"completed".equals(JsonUtils.text(response.get("status")))) {
-        throw ApiException.badGateway("도구 응답이 완료되지 않았습니다.");
-      }
-      inTokens += JsonUtils.longValue(JsonUtils.path(response, "usage", "input_tokens"));
-      outTokens += JsonUtils.longValue(JsonUtils.path(response, "usage", "output_tokens"));
-      List<Object> outputs = JsonUtils.list(response.get("output"));
-      boolean called = false;
-      for (Object output : outputs) {
-        if ("function_call".equals(JsonUtils.text(JsonUtils.path(output, "type")))) {
-          called = true;
+      List<Object> outputs;
+      if (step == 0 && callbacks.containsKey("searchOwnerRecords")) {
+        // 모든 질문의 첫 도구가 소유자 기록 검색이라, 모델이 검색을 정하는 첫 왕복 없이 서버가 같은 호출을 먼저 실행한다.
+        // 모델이 직접 부른 것과 같은 도구·예산·권한 검사를 거치고, 입력에도 같은 호출·결과 쌍으로 남는다.
+        outputs = List.of(Map.of("type", "function_call", "call_id", "prefetch_search_owner_records",
+            "name", "searchOwnerRecords", "arguments", "{\"cursor\":\"\"}"));
+        log.info("viewer_prefetch req={} tool=searchOwnerRecords", Log.requestNumber());
+      } else {
+        control.status("thinking");
+        List<Map<String, Object>> tools = new ArrayList<>();
+        for (ToolCallback callback : callbacks.values()) tools.add(cloneTools.descriptor(callback));
+        // 모델 응답은 스트림으로 받는다. 중지하면 받는 도중에도 연결을 바로 끊는다.
+        // 받는 동안 답변 문장을 "검증 전 초안"으로 화면에 흘려보내고, 검증·저장을 마친 답변(done)이 초안을 대신한다.
+        ClaimTextStream drafts = new ClaimTextStream(json, control::draft);
+        Map<String, Object> response =
+            ai.streamRespond(ViewerPrompts.KNOWLEDGE_ANSWER + "\n" + KnowledgePrompts.FIXED_SEARCH, KnowledgeResults.compactModelInput(json, input), schemas.answer(), tools,
+                drafts::accept, control::isCancelled);
+        requireNotCancelled(control);
+        if (!"completed".equals(JsonUtils.text(response.get("status")))) {
+          throw ApiException.badGateway("도구 응답이 완료되지 않았습니다.");
         }
-      }
-      if (!called) {
-        Map<String, Object> candidate = OpenAiClient.parseStructuredOutput(json, response);
-        finalAnswer = candidate;
-        break;
+        inTokens += JsonUtils.longValue(JsonUtils.path(response, "usage", "input_tokens"));
+        outTokens += JsonUtils.longValue(JsonUtils.path(response, "usage", "output_tokens"));
+        outputs = JsonUtils.list(response.get("output"));
+        boolean called = false;
+        for (Object output : outputs) {
+          if ("function_call".equals(JsonUtils.text(JsonUtils.path(output, "type")))) {
+            called = true;
+          }
+        }
+        if (!called) {
+          Map<String, Object> candidate = OpenAiClient.parseStructuredOutput(json, response);
+          finalAnswer = candidate;
+          break;
+        }
       }
       // Preserve all output items, including reasoning items, when continuing a Responses tool
       // turn.
@@ -785,8 +979,8 @@ public class CloneConversationService {
           if (callback == null) {
             throw ApiException.badGateway("현재 검색 단계에서 허용되지 않은 도구입니다.");
           }
-          control.status("searchViewerHistory".equals(tool) ? "viewer_history"
-              : "getAnalysisProfile".equals(tool) ? "profile" : "memory");
+          String toolStage = progressStage(tool);
+          if (toolStage != null) control.status(toolStage);
           Object data;
           try {
             data = json.readValue(callback.call(JsonUtils.write(json, args)), Object.class);
@@ -794,6 +988,10 @@ public class CloneConversationService {
             throw failure;
           } catch (Exception failure) {
             throw ApiException.badGateway("도구 결과 JSON 오류입니다.");
+          }
+          // 검색 단계는 찾은 건수를 화면 진행 목록에 붙인다. 오류·제한 응답(목록이 아닌 결과)은 건수를 붙이지 않는다.
+          if (toolStage != null && COUNTED_STAGES.contains(toolStage) && data instanceof List<?> items) {
+            control.found((int) items.stream().filter(item -> !JsonUtils.text(JsonUtils.path(item, "id")).isEmpty()).count());
           }
           if ("getAnalysisProfile".equals(tool)) {
             evidence.markSourceTypeChecked("PROFILE");
@@ -867,15 +1065,21 @@ public class CloneConversationService {
     result.put("accessLevel", maxAccessLevel);
     result.put("provenance", evidence.buildProvenance(finalAnswer));
     // 종합 신뢰성: 인용 출처가 답변 문장을 얼마나 뒷받침하는지 별도 호출로 판정한다(답변 호출이 스스로 채점하지 않게).
-    long[] judgeTokens = new long[2];
-    result.put("reliability", evaluateAnswerReliability(user, actor, maxAccessLevel, question, finalAnswer, JsonUtils.map(result.get("provenance")), judgeTokens));
+    // 판정(평균 3초)과 판정용 근거 재확인(DB)이 답 확정을 붙잡지 않도록 대기(PENDING)로 저장하고, 응답 뒤 completeReliability가 채운다.
+    // 판정은 여기서 바로 시작해 아래 임베딩·저장과 동시에 돈다.
+    // 그래서 metrics의 토큰에는 판정 호출이 들어가지 않는다(판정 토큰은 reliability.inputTokens·outputTokens).
+    result.put("reliability", initialReliability(finalAnswer));
+    // 화면이 출처 원문(FR-069)을 다시 조회할 수 있도록 저장 전에 답변 ID를 정해 응답에 싣는다. 판정도 이 ID로 찾는다.
+    Long messageId = records.getNextSequenceValue("session_messages", "id");
+    result.put("messageId", messageId.toString());
+    if (RELIABILITY_PENDING.equals(JsonUtils.text(JsonUtils.path(result, "reliability", "status"))))
+      startReliability(messageId.toString(), user, actor, maxAccessLevel, question, finalAnswer, JsonUtils.map(result.get("provenance")));
+    // 검색어 생성(SearchPlan) 호출 토큰은 답변 토큰에 함께 넣는다.
     SearchPlan searchPlan = knowledgeTools.existingPlan();
     if (searchPlan != null) {
       inTokens += searchPlan.inputTokens();
       outTokens += searchPlan.outputTokens();
     }
-    inTokens += judgeTokens[0];
-    outTokens += judgeTokens[1];
     requireNotCancelled(control);
     result.put("trace", trace);
     Map<String, Object> metrics = JsonUtils.object();
@@ -894,13 +1098,17 @@ public class CloneConversationService {
           "viewer_embedding_deferred sessionId={} status={}", sessionId, failure.getMessage());
     }
     float[] vector = prepared;
-    // 화면이 출처 원문(FR-069)을 다시 조회할 수 있도록 저장 전에 답변 ID를 정해 응답에 싣는다.
-    Long messageId = records.getNextSequenceValue("session_messages", "id");
-    result.put("messageId", messageId.toString());
+    // 저장 직전에 최종 인용 근거가 삭제·권한 변경·내용 변경으로 사라지지 않았는지 다시 확인한다.
     requireNotCancelled(control);
     List<Object> finalSources = JsonUtils.list(evidence.buildProvenance(finalAnswer).get("sources"));
     requireCurrentAnswerSources(finalAnswer, evidence,
         sourceIds(memory.revalidateReliabilitySources(user, actor, maxAccessLevel, finalSources)));
+    // 화면이 답변 위에 "기록 3건 확인 · 6.1초"처럼 접어 두는 진행 단계 요약. 다시 연 대화에서도 보이도록 답변과 함께 저장한다.
+    Map<String, Object> progress = control.progress();
+    Map<String, Object> savedProgress = JsonUtils.object();
+    savedProgress.put("steps", progress.get("steps"));
+    savedProgress.put("totalMs", progress.get("elapsedMs"));
+    result.put("progress", savedProgress);
     // 여기서부터는 중지 요청을 받지 않는다. 이미 중지됐으면 질문·답변을 저장하지 않고 끝낸다.
     if (!control.beginSave()) throw new CancellationException("답변 생성을 중지했습니다.");
     memory.requireAccess(user, actor, maxAccessLevel);
@@ -928,6 +1136,8 @@ public class CloneConversationService {
           sessionDao.updateSessionAnalysis(sessionId, JsonUtils.write(json, next));
         });
     contexts.synchronizeConversationContext(sessionId);
+    // 측정 스크립트(agg.mjs)가 답변 요청 번호와 나중에 도는 판정(viewer.reliability)을 답변 ID로 잇는다.
+    log.info("viewer_answer_saved req={} messageId={}", Log.requestNumber(), messageId);
     // 대화가 3쌍이 되면 첫 3쌍으로 대화 제목을 만든다(소유자 대화의 OWNER_CHAT_TITLE과 같은 방식). 새로 정한 제목은 화면이 사이드바에 바로 반영한다.
     if (version + 1 >= TITLE_TURNS) {
       String title = generateAndSaveTitleIfMissing(user, actor, sessionId);

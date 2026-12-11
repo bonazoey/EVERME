@@ -37,7 +37,7 @@ export function getViewerConversation(conversationId) {
 }
 
 // 이 대화에서 서버가 아직 만들고 있는 내 답변을 조회한다. 다른 대화를 보다 돌아왔을 때 "답변 생성 중"을 다시 보여 준다.
-// 응답 data: { pending: false } 또는 { pending: true, requestId, question, stage, draft(검증 전 초안), startedAt }
+// 응답 data: { pending: false } 또는 { pending: true, requestId, question, stage, steps(단계 목록), elapsedMs, draft(검증 전 초안), startedAt }
 export function getViewerPending(conversationId, signal) {
   return api.get(`/api/viewer/${conversationId}/pending`, { signal });
 }
@@ -86,11 +86,13 @@ function serverError(status, body) {
   return Object.assign(new Error(body?.message ?? "답변을 받지 못했어요."), { response: { status, data: body ?? {} } });
 }
 
-// 대변인 질문을 스트림으로 보낸다. 진행 단계(searching·thinking·viewer_history·memory·profile·checking)를 onStatus로,
+// 대변인 질문을 스트림으로 보낸다. 진행 상태({ stage, steps, elapsedMs }: 현재 단계와 지금까지의 단계 목록)를 onStatus로,
 // 검증 전 답변 초안(지금까지의 문장 전체)을 onDraft로 알리고, 검증·저장을 마친 답변(done)을 돌려준다.
 // 초안은 바뀌거나 버려질 수 있어 화면은 "확인 전"으로만 보여 주고 done 답변으로 바꿔 끼운다.
 // signal로 중지하면 null을 돌려준다. 서버의 답변 생성 중지는 stopViewerMessage로 따로 알린다(저장 전이면 저장하지 않음).
-export async function streamViewerMessage(jwt, conversationId, content, requestId, signal, onStatus, onDraft) {
+// 신뢰성 판정이 남은 답변(reliability.status가 PENDING)은 done에서 바로 돌려주고, 같은 연결로 이어 오는
+// reliability 이벤트({ messageId, reliability })를 onReliability로 알린다. 그 사이 중지하면 판정은 대화 이력에서 다시 읽는다.
+export async function streamViewerMessage(jwt, conversationId, content, requestId, signal, onStatus, onDraft, onReliability) {
   if (signal?.aborted) return null;
   let response;
   try {
@@ -118,20 +120,33 @@ export async function streamViewerMessage(jwt, conversationId, content, requestI
   if (!response.body) throw serverError(502, { message: "스트리밍 응답을 읽을 수 없어요." });
   let result = null;
   let failure = null;
+  let answered;
+  const answeredEvent = new Promise((resolve) => {
+    answered = resolve;
+  });
+  const reading = readServerEvents(response, signal, (type, payload) => {
+    if (type === "status") onStatus?.(payload);
+    if (type === "draft") onDraft?.(payload.text);
+    if (type === "done") {
+      result = payload;
+      answered();
+      // 판정이 남았으면 연결을 계속 읽어 reliability 이벤트를 기다린다.
+      return payload?.reliability?.status !== "PENDING";
+    }
+    if (type === "reliability") {
+      onReliability?.(payload);
+      return true;
+    }
+    if (type === "error") {
+      failure = serverError(payload.status ?? 502, payload);
+      return true;
+    }
+    return false;
+  });
   try {
-    await readServerEvents(response, signal, (type, payload) => {
-      if (type === "status") onStatus?.(payload.stage);
-      if (type === "draft") onDraft?.(payload.text);
-      if (type === "done") {
-        result = payload;
-        return true;
-      }
-      if (type === "error") {
-        failure = serverError(payload.status ?? 502, payload);
-        return true;
-      }
-      return false;
-    });
+    await Promise.race([reading, answeredEvent]);
+    // 답변을 받은 뒤의 판정 대기 중 오류(연결 끊김·중지)는 답변에 영향을 주지 않는다.
+    if (result) reading.catch(() => {});
   } catch (error) {
     if (signal?.aborted || error?.name === "AbortError") return null;
     throw error;

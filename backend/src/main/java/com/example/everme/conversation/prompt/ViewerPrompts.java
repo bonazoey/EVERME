@@ -228,6 +228,8 @@ public final class ViewerPrompts {
             답변은 소유자의 AI 클론이 1인칭으로 말한 것이라 문장의 '나'는 소유자, '너'는 정보이용자다. 말투(반말·구어체·농담)는 판정에 반영하지 않는다.
             sources: 답변이 인용한 출처. id, type, content·userText(소유자 발언 원문 또는 장기 기억), assistantText(같은 문답에서 그 발언 뒤에 AI가 한 말),
             position·contextOf(다른 출처의 앞(before)·뒤(after) 대화).
+            type=PROFILE 출처는 소유자 대화를 분석한 성향 점수다. content는 항목·점수(0~100)·분석 이유, basisRecords는 그 점수의 근거가 된 소유자 발언 원문이다.
+            PROFILE을 인용한 INFERENCE 문장은 이 점수·이유·근거 원문에서 한 단계로 이어지는 추정인지로 판정한다. 근거 원문이 비어 있어도 점수·이유로 판정한다.
             uncertainty: 답변자가 스스로 밝힌 불확실성.
             candidates: 예측 질문일 때 답변자가 낸 판단 후보(answer, probability, reasoning, evidenceIds). 없으면 빈 배열이다.
 
@@ -302,11 +304,14 @@ public final class ViewerPrompts {
             세션 검색은 소유자 전체 대화방의 최신 원문 100쌍과 연결 문맥을 대상으로 한다. 첫 cursor는 빈 문자열이다.
             완결된 질문은 서버가 원문 그대로 검색한다. 생략된 후속 질문만 recent/summaries로 대상·요청 의도를 보완한다.
             예상 정답이나 이전 답변의 사례로 검색어를 확장하지 않는다. 키워드는 사용하지 않는다.
-            requiresRead=true인 문서는 후보이며 인용할 수 없다. messageIds의 원문을 readConversation으로 확인한다.
+            requiresRead=true인 문서는 후보이며 인용할 수 없다. 그 messageIds 원문은 대화 순서대로 같은 결과에 fromDocument 항목으로 실린다.
+            실린 원문은 이미 확인한 원문이고 문서 구간 전체가 실려 있으면 그 구간을 다시 읽지 않는다. readConversation 없이 인용한다.
+            실리지 않은 messageIds, truncated 원문, 문서 구간 밖의 앞뒤 문맥이 꼭 필요할 때만 readConversation으로 확인한다.
             AI 발언은 질문 해석 문맥이며 사용자 사실이 아니다. 생략된 답은 실제 앞선 질문과 연결해서 확인한다.
             확인한 소유자 원문은 SESSION_RAG 단계로 원문 id를 인용한다. knowledge: id는 인용하지 않는다.
             viewer: 원문은 VIEWER_RAG이며 소유자 사실 근거로 사용하지 않는다.
             필요하면 getAnalysisProfile로 성향·예상 선택을 조회한다. 사실 대신 PROFILE 단계의 추론으로만 사용한다.
+            getAnalysisProfile의 sourceIds는 점수 산출 기록이며 readConversation으로 읽을 수 없다. 원문이 필요하면 searchOwnerRecords로 찾는다.
             필요한 세션 원문을 확인해도 부족하면 requestLongTermMemory로 이유를 제시하고, 허용된 뒤 searchLongTermMemory를 사용한다.
             장기기억 결과의 memory: ID를 인용하면 MEMORY다. 예산이 끝나면 확인한 근거로 답하거나 INSUFFICIENT로 한계를 안내한다.
             accessLevel 밖의 내용을 답하거나 기록 존재를 암시하지 않는다. L1은 취미·관심사, L2는 가족·경험,
