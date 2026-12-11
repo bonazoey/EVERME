@@ -409,10 +409,13 @@ public class CloneConversationService {
         List<Object> sources = memory.revalidateReliabilitySources(owner, actor, level, snapshots);
         Set<String> available = sourceIds(sources);
         requireCurrentAnswerSources(draft, evidence, available);
-        boolean ownerRecords = sources.stream().anyMatch(source ->
-            List.of("SESSION_RAG", "MEMORY").contains(JsonUtils.text(JsonUtils.path(source, "type"))));
-        if (!ownerRecords) {
-            log.info("answer_review req={} outcome=skipped reason=no_owner_records elapsedMs={}",
+        boolean ownerRecords = false;
+        for (Object source : sources) {
+            if (List.of("SESSION_RAG", "MEMORY", "PROFILE").contains(JsonUtils.text(JsonUtils.path(source, "type")))) ownerRecords = true;
+        }
+        if (!ownerRecords || (AnswerEvidence.containsOnlyNotes(draft)
+                && "CHAT_CONTEXT".equals(JsonUtils.text(draft.get("stage"))))) {
+            log.info("answer_review req={} outcome=skipped reason=no_owner_claims_or_sources elapsedMs={}",
                 Log.requestNumber(), (System.nanoTime() - started) / 1_000_000);
             requireNotCancelled(control);
             return draft;
@@ -433,8 +436,10 @@ public class CloneConversationService {
             tokens[1] += reviewed.outputTokens();
             requireNotCancelled(control);
             List<Object> issues = validateReviewIssues(reviewed.data(), draft, sources);
-            log.info("answer_review req={} outcome=reviewed issueCount={} evidenceIds={}",
-                Log.requestNumber(), issues.size(), issues.stream().map(issue -> JsonUtils.path(issue, "evidenceIds")).toList());
+            List<String> issueTypes = new ArrayList<>();
+            for (Object issue : issues) issueTypes.add(JsonUtils.text(JsonUtils.path(issue, "type")));
+            log.info("answer_review req={} outcome=reviewed issueCount={} issueTypes={} evidenceIds={}",
+                Log.requestNumber(), issues.size(), issueTypes, issues.stream().map(issue -> JsonUtils.path(issue, "evidenceIds")).toList());
             if (!issues.isEmpty()) {
                 attempted = true;
                 log.info("answer_revision req={} outcome=start issueCount={}", Log.requestNumber(), issues.size());
@@ -500,8 +505,10 @@ public class CloneConversationService {
             }
             int index = number.intValue();
             boolean missing = "MISSING_FACT".equals(type) || "MISSING_INFERENCE".equals(type);
-            if ((!missing && !"UNSUPPORTED_CLAIM".equals(type))
-                    || (missing && index != 0)
+            boolean redundant = "REDUNDANT_CANDIDATES".equals(type);
+            if ((!missing && !redundant && !"UNSUPPORTED_CLAIM".equals(type))
+                    || ((missing || redundant) && index != 0)
+                    || (redundant && JsonUtils.list(draft.get("candidates")).size() < 2)
                     || ("UNSUPPORTED_CLAIM".equals(type) && (index < 1 || index > JsonUtils.list(draft.get("claims")).size()))) {
                 throw new IllegalArgumentException("수정 대상이 올바르지 않습니다.");
             }
@@ -517,7 +524,7 @@ public class CloneConversationService {
                     throw new IllegalArgumentException("제공되지 않은 수정 근거입니다.");
                 }
                 ownerFact |= List.of("SESSION_RAG", "MEMORY").contains(types.get(id))
-                        || ("MISSING_INFERENCE".equals(type) && "PROFILE".equals(types.get(id)));
+                        || (("MISSING_INFERENCE".equals(type) || redundant) && "PROFILE".equals(types.get(id)));
             }
             if (!ownerFact) throw new IllegalArgumentException("수정 근거에 소유자 원문 또는 허용된 추론 프로필이 없습니다.");
         }
@@ -844,6 +851,17 @@ public class CloneConversationService {
     outTokens += reviewTokens[1];
     knowledgeResults.log(JsonUtils.list(finalAnswer.get("evidenceIds")).size());
     knowledgeTools.logSummary();
+    int facts = 0, inferences = 0, profileCitations = 0;
+    for (Object claim : JsonUtils.list(finalAnswer.get("claims"))) {
+      if ("FACT".equals(JsonUtils.text(JsonUtils.path(claim, "type")))) facts++;
+      if ("INFERENCE".equals(JsonUtils.text(JsonUtils.path(claim, "type")))) inferences++;
+    }
+    for (Object id : JsonUtils.list(finalAnswer.get("evidenceIds"))) {
+      if ("PROFILE".equals(evidence.typeOf(JsonUtils.text(id)))) profileCitations++;
+    }
+    log.info("answer_structure req={} stage={} facts={} inferences={} profileCitations={} candidates={}",
+        Log.requestNumber(), finalAnswer.get("stage"), facts, inferences, profileCitations,
+        JsonUtils.list(finalAnswer.get("candidates")).size());
     log.info("answer_evidence req={} mode=viewer sessionId={} ids={}", Log.requestNumber(), sessionId, finalAnswer.get("evidenceIds"));
     Map<String, Object> result = JsonUtils.copy(finalAnswer);
     result.put("accessLevel", maxAccessLevel);

@@ -185,7 +185,7 @@ public class AiSchemas {
     // 답변에 필요한 사실의 누락과 근거 없는 주장을 수정 항목으로 받는다.
     public Map<String, Object> answerReview() {
         Map<String, Object> issue = object(Map.of(
-                "type", enumeration(List.of("MISSING_FACT", "MISSING_INFERENCE", "UNSUPPORTED_CLAIM")),
+                "type", enumeration(List.of("MISSING_FACT", "MISSING_INFERENCE", "UNSUPPORTED_CLAIM", "REDUNDANT_CANDIDATES")),
                 "claimIndex", integer(0, 12),
                 "description", string(),
                 "evidenceIds", array(string(), 1, 128)));
