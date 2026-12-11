@@ -104,4 +104,33 @@
     FROM session_messages m JOIN anchor a ON m.session_id=a.session_id
     WHERE m.pair_no BETWEEN a.pair_no-#{beforePairs} AND a.pair_no+#{afterPairs} ORDER BY m.pair_no
   </select>
+  <!-- 인용된 원문이 속한 문서만 따라간다. 새 유사도 검색이나 연쇄 문서 확장은 하지 않는다. -->
+  <select id="selectAllReliabilityContextRecords" resultType="map">
+    WITH linked AS MATERIALIZED (
+      SELECT d.id AS document_id, d.session_id, d.sources,
+        (anchor->>'message_id')::bigint AS anchor_id
+      FROM conversation_search_documents d
+      JOIN sessions s ON s.session_id=d.session_id
+      CROSS JOIN LATERAL jsonb_array_elements(d.sources) anchor
+      WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active
+        AND d.status='READY' AND d.access_level &lt;= #{maxAccessLevel}
+        AND anchor->>'role'='USER_ASSERTION'
+        AND (anchor->>'message_id')::bigint IN
+        <foreach collection="messageIds" item="messageId" open="(" separator="," close=")">#{messageId}</foreach>
+        AND NOT EXISTS (
+          SELECT 1 FROM jsonb_array_elements(d.sources) e
+          LEFT JOIN session_messages m ON m.id=(e->>'message_id')::bigint
+          WHERE m.id IS NULL OR m.session_id&lt;&gt;d.session_id OR m.access_level>#{maxAccessLevel}
+            OR m.metadata->>'deleted_at' IS NOT NULL OR COALESCE((m.metadata->>'synthetic')::boolean,false)
+            OR e->>'fingerprint' IS DISTINCT FROM <include refid="fingerprint"/>
+        )
+    )
+    SELECT DISTINCT l.anchor_id, l.document_id, m.id, m.session_id, m.pair_no,
+      m.user_text, m.assistant_text
+    FROM linked l CROSS JOIN LATERAL jsonb_array_elements(l.sources) e
+    JOIN session_messages m ON m.id=(e->>'message_id')::bigint
+    WHERE m.session_id=l.session_id AND m.access_level &lt;= #{maxAccessLevel}
+      AND m.metadata->>'deleted_at' IS NULL AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false
+    ORDER BY l.anchor_id, l.document_id, m.pair_no, m.id
+  </select>
 </mapper>

@@ -26,6 +26,27 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 @Slf4j
 public final class Log {
+    // 검색어·문맥 원문을 노출하지 않고 요청 사이의 입력 일치 여부를 비교한다.
+    public static String fingerprint(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("SHA-256 unavailable", failure);
+        }
+    }
+
+    // 일반 답변에 전달한 문맥의 존재와 변경 여부만 기록한다.
+    public static void conversationContext(String mode, Long sessionId, Map<String, Object> context) {
+        for (String field : List.of("recent", "summaries")) {
+            List<Object> sources = JsonUtils.list(context.get(field));
+            log.info("answer_context req={} mode={} sessionId={} field={} count={} sources={}", requestNumber(),
+                    mode, sessionId, field, sources.size(), sources.stream().map(source -> Map.of(
+                            "id", JsonUtils.text(JsonUtils.path(source, "id")),
+                            "hash", fingerprint(JsonUtils.text(JsonUtils.path(source,
+                                    "recent".equals(field) ? "content" : "summary"))))).toList());
+        }
+    }
     // 필드
     private static final AtomicLong REQUESTS = new AtomicLong();
     private static final AtomicLong CALLS = new AtomicLong();

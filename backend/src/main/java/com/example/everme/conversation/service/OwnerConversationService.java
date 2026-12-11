@@ -511,7 +511,6 @@ public class OwnerConversationService {
             if (!storedTopicSource.isBlank())
               counted.put("topicSource", storedTopicSource);
             sessionDao.updateSessionAnalysis(batch, JsonUtils.write(json, counted));
-            conversationKnowledgeService.archiveOverflowOwnerMessages(user, user, "owner");
           });
       timing.mark("db_transaction");
       timing.success();
@@ -595,7 +594,7 @@ public class OwnerConversationService {
   // 요청을 등록한 뒤 실행해 중복 생성과 다른 사용자의 취소를 막는다. 실행이 끝나면 요청 등록을 해제한다.
   private ActiveConversationStream startStream(String email, UUID requestId, Consumer<AtomicBoolean> task) {
     AtomicBoolean cancelled = new AtomicBoolean();
-    Thread worker = Thread.ofVirtual().unstarted(() -> {
+    Thread worker = Thread.ofVirtual().name("owner-answer-" + requestId).unstarted(() -> {
       try {
         task.accept(cancelled);
       } finally {
@@ -614,7 +613,7 @@ public class OwnerConversationService {
     ActiveConversationStream active = activeStreams.get(requestId);
     if (active == null || !active.getEmail().equals(email))
       return false;
-    active.cancel();
+    active.cancel("explicit_cancel");
     return true;
   }
 
@@ -721,6 +720,9 @@ public class OwnerConversationService {
   private Result ownerReply(String owner, Long currentSession, Map<String, Object> request, String instructions,
       Consumer<String> onDelta, BooleanSupplier cancelled, boolean excludeCurrentSession) {
     long replyStarted = System.nanoTime();
+    Log.conversationContext("owner", currentSession, request);
+    log.info("owner_answer req={} sessionId={} worker={} excludeCurrentSession={}",
+        Log.requestNumber(), currentSession, Thread.currentThread().getName(), excludeCurrentSession);
     KnowledgeToolSession session = cloneTools.createKnowledgeToolSession(owner, owner, currentSession, 4, false,
         () -> SearchPlan.prepare(ai, schemas, JsonUtils.text(request.get("content")), request, cancelled));
     if (excludeCurrentSession) session.excludeSession(currentSession);
@@ -731,10 +733,10 @@ public class OwnerConversationService {
       List<Object> input = new ArrayList<>();
       input.add(Map.of("role", "user", "content", JsonUtils.write(json, request)));
       String prompt = instructions + "\n" + KnowledgePrompts.OWNER_UNIFIED;
-      for (int step = 0; step < 12; step++) {
+      for (int step = 0; step <= KnowledgeToolSession.TOOL_CALL_LIMIT; step++) {
         if (cancelled.getAsBoolean())
           throw new CancellationException();
-        Map<String, ToolCallback> callbacks = step < 11 ? session.tools() : Map.of();
+        Map<String, ToolCallback> callbacks = step < KnowledgeToolSession.TOOL_CALL_LIMIT ? session.tools() : Map.of();
         List<Map<String, Object>> descriptors = new ArrayList<>();
         for (ToolCallback callback : callbacks.values())
           descriptors.add(cloneTools.descriptor(callback));
@@ -767,8 +769,9 @@ public class OwnerConversationService {
           List<Object> selected = JsonUtils.list(answer.remove("selectedMessageIds"));
           evidence.validateAnswerEvidence(selected);
           evidence.log(selected.size());
-          log.info("owner_evidence req={} selectedMessageIds={}",
-              Log.requestNumber(), selected);
+          session.logSummary();
+          log.info("owner_evidence req={} sessionId={} selectedMessageIds={}",
+              Log.requestNumber(), currentSession, selected);
           timing.success();
           SearchPlan searchPlan = session.existingPlan();
           if (searchPlan != null) {

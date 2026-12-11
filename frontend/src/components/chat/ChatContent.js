@@ -585,7 +585,10 @@ export default function ChatContent({
         sessionId = data.sessionId;
         viewerSessionIdRef.current = sessionId;
         setViewerSessionId(sessionId);
-        completeConversation(mode, text, sessionId, base, viewerConversationTitle(target.clone.ownerName, text));
+        completeConversation(mode, text, sessionId, base, viewerConversationTitle(target.clone.ownerName, text), {
+            ownerName: target.clone.ownerName,
+            rawTitle: text,
+        });
         // 페이지를 다시 마운트하지 않고 주소에만 대화 ID를 남겨 응답 대기 상태를 유지한다.
         const params = new URLSearchParams(window.location.search);
         params.set("conversation", sessionId);
@@ -595,11 +598,12 @@ export default function ChatContent({
         (stage) => updateViewerTurn(requestId, { status: stage }),
         (draft) => updateViewerTurn(requestId, { draft }),
         // 답변 뒤에 끝나는 신뢰성 판정을 같은 턴의 답변에 채운다(근거 패널이 열려 있으면 바로 바뀐다).
-        ({ messageId, reliability }) =>
+        // 판정이 평가용 원문으로 출처를 넓혔으면 provenance도 함께 온다.
+        ({ messageId, reliability, provenance }) =>
           setViewerTurns((previous) =>
             previous.map((turn) =>
               turn.key === requestId && turn.response && String(turn.response.messageId) === String(messageId)
-                ? { ...turn, response: { ...turn.response, reliability } }
+                ? { ...turn, response: { ...turn.response, reliability, ...(provenance ? { provenance } : {}) } }
                 : turn,
             ),
           ));
@@ -611,7 +615,10 @@ export default function ChatContent({
       announceAnswer(data);
       // 대화가 3쌍이 되어 서버가 제목을 새로 만들었으면 사이드바 제목을 바꾼다.
       if (data.title) {
-        completeConversation(mode, text, sessionId, base, viewerConversationTitle(target.clone.ownerName, data.title));
+        completeConversation(mode, text, sessionId, base, viewerConversationTitle(target.clone.ownerName, data.title), {
+            ownerName: target.clone.ownerName,
+            rawTitle: data.title,
+        });
       }
       return voice ? { text: data.answer, conversationId: sessionId, messageId: data.messageId } : data;
     } catch (error) {

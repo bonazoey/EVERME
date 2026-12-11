@@ -261,12 +261,14 @@ public class CloneTools {
   // 도구 호출의 권한 범위는 모델 인자가 아니라 서버가 만든 컨텍스트로 고정한다.
   public KnowledgeToolSession createKnowledgeToolSession(String owner, String actor, Long sessionId, int level, boolean viewer, Supplier<SearchPlan> planFactory) {
     KnowledgeToolSession session = new KnowledgeToolSession(planFactory);
+    log.info("knowledge_session req={} sessionId={} viewer={} level={} worker={}",
+        com.example.everme.common.Log.requestNumber(), sessionId, viewer, level, Thread.currentThread().getName());
     Map<String, Object> scope = JsonUtils.object();
     scope.put("ownerEmail", owner); scope.put("actorEmail", actor); scope.put("maxAccessLevel", level);
     scope.put("viewerEmail", actor);
     scope.put("sessionId", sessionId); scope.put("knowledgeSession", session); scope.put("viewer", viewer);
     scope.put("knowledgeEnabled", retrieval.isKnowledgeSearchAvailable());
-    session.registerTool(budgeted(callback(owner, schemas.tool("searchOwnerRecords", "소유자 전체 대화방의 최신 100쌍 원문과 연결 문맥을 유사도 검색한다. 검색어는 현재 질문으로 서버가 생성한다. 첫 cursor는 빈 문자열.", Map.of("cursor", schemas.string())), scope,
+    session.registerTool(budgeted(callback(owner, schemas.tool("searchOwnerRecords", "소유자 전체 대화방의 최신 100쌍 원문과 연결 문맥을 유사도 검색한다. 완결된 질문은 원문을 사용하고 생략된 후속 질문만 서버가 문맥으로 보완한다. 첫 cursor는 빈 문자열. 다음 페이지는 이 도구가 반환한 nextCursor를 그대로 복사한다. ID나 검색어로 커서를 만들지 않는다. nextCursor가 없으면 다음 페이지를 요청하지 않는다.", Map.of("cursor", schemas.string())), scope,
         String.class), session, owner, actor, level));
     session.registerTool(budgeted(callback(owner, schemas.tool("readConversation", "검색 결과의 실제 문답 읽기. 처음에는 대상 문답과 필요한 직전 문맥만 읽고 생략·부정·후속 정정이 의심되면 범위를 확장한다. AI 발언은 질문 해석 문맥이며 사용자 사실이 아니다.",
         Map.of("messageId", schemas.string(), "beforePairs", schemas.integer(0, 5), "afterPairs", schemas.integer(0, 5))), scope,
@@ -300,7 +302,17 @@ public class CloneTools {
               if (cause instanceof CancellationException cancelled) throw cancelled;
               if (cause instanceof ApiException denied && denied.status() < 500) throw denied;
             }
-            log.warn("knowledge_tool_failed tool={} reason={}", name, failure.getClass().getSimpleName());
+            Throwable root = failure;
+            while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+            log.warn("knowledge_tool_failed req={} tool={} argumentHash={} reason={} status={} message={} rootType={}",
+                com.example.everme.common.Log.requestNumber(), name, com.example.everme.common.Log.fingerprint(input),
+                failure.getClass().getSimpleName(), failure instanceof ApiException api ? api.status() : 0,
+                failure instanceof ApiException ? failure.getMessage() : "tool_execution_failed", root.getClass().getSimpleName());
+            log.debug("knowledge_tool_exception req={} tool={}", com.example.everme.common.Log.requestNumber(), name, failure);
+            if (failure instanceof ApiException && List.of("검색 커서가 유효하지 않습니다.", "허용되지 않은 도구 인자입니다.",
+                "도구 인자 JSON 오류입니다.", "도구 인자는 객체여야 합니다.").contains(failure.getMessage())) {
+                return "{\"failed\":true,\"invalidArguments\":true,\"message\":\"도구 인자를 확인하세요. 첫 cursor는 빈 문자열이며, 다음 페이지는 반환된 nextCursor만 그대로 사용하세요.\"}";
+            }
             return "{\"failed\":true,\"message\":\"검색을 완료하지 못했습니다. 기록이 없다고 단정하지 말고 확인 범위의 한계를 안내하세요.\"}";
           }
         });
@@ -339,6 +351,9 @@ public class CloneTools {
     List<Object> complete = new ArrayList<>();
     for (Object item : items) if (!JsonUtils.bool(JsonUtils.path(item, "requiresRead"))) complete.add(item);
     session.read(complete);
+    log.info("owner_search_result req={} sessionId={} knowledgeEnabled={} ids={}",
+        com.example.everme.common.Log.requestNumber(), context.getContext().get("sessionId"),
+        context.getContext().get("knowledgeEnabled"), items.stream().map(item -> JsonUtils.text(JsonUtils.path(item, "id"))).toList());
     return items;
   }
 
@@ -362,6 +377,9 @@ public class CloneTools {
     KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
     String key = JsonUtils.write(TOOL_JSON, List.of(viewer, query, keywords, scope));
     int offset = session.resolveCursorOffset(cursor, key);
+    log.info("knowledge_search req={} viewer={} level={} queryHash={} scope={} offset={} cursorHash={}",
+        com.example.everme.common.Log.requestNumber(), viewer, maxAccessLevel(context),
+        com.example.everme.common.Log.fingerprint(query), scope, offset, com.example.everme.common.Log.fingerprint(cursor == null ? "" : cursor));
     String owner = owner(context), actor = (String) context.getContext().get("actorEmail");
     Long viewerSession = viewer ? (Long) context.getContext().get("sessionId") : null;
     List<Map<String, Object>> rows = retrieval.searchRecords(owner, actor, viewerSession, maxAccessLevel(context), query, keywords, "RECENT".equals(scope), offset);
@@ -413,8 +431,17 @@ public class CloneTools {
     }
     items.addAll(inlined);
     if (!inlined.isEmpty())
-      org.slf4j.LoggerFactory.getLogger(CloneTools.class).info("knowledge_inline req={} pairs={}", Log.requestNumber(), inlined.size());
-    if (rows.size() > 8) items.add(Map.of("nextCursor", session.createCursor(key, offset + 8)));
+      log.info("knowledge_inline req={} pairs={}", Log.requestNumber(), inlined.size());
+    if (rows.size() > 8) {
+        String nextCursor = session.createCursor(key, offset + 8);
+        items.add(Map.of("nextCursor", nextCursor));
+        log.info("knowledge_cursor req={} outcome=created offset={} cursorHash={}",
+            com.example.everme.common.Log.requestNumber(), offset + 8, com.example.everme.common.Log.fingerprint(nextCursor));
+    }
+    log.info("knowledge_search_result req={} offset={} rows={} hasNext={} records={}",
+        com.example.everme.common.Log.requestNumber(), offset, rows.size(), rows.size() > 8,
+        items.stream().map(item -> List.of(JsonUtils.text(JsonUtils.path(item, "id")),
+            JsonUtils.text(JsonUtils.path(item, "similarity")), JsonUtils.bool(JsonUtils.path(item, "requiresRead")))).toList());
     return items;
   }
 
@@ -477,6 +504,8 @@ public class CloneTools {
 
   @Tool(description = "검색된 원문 위치에서 양쪽 화자의 실제 문답을 확인합니다.")
   public List<Object> readConversation(String messageId, int beforePairs, int afterPairs, ToolContext context) {
+    log.info("knowledge_read req={} messageId={} beforePairs={} effectiveBeforePairs={} afterPairs={}",
+        com.example.everme.common.Log.requestNumber(), messageId, beforePairs, Math.max(1, beforePairs), afterPairs);
     KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
     boolean viewer = messageId.startsWith("viewer:");
     String id = messageId.replaceFirst("^viewer:", "");
@@ -496,6 +525,10 @@ public class CloneTools {
       if (!nextId.isEmpty()) session.allow(nextId, viewer);
     }
     session.read(items);
+    log.info("knowledge_read_result req={} messageId={} ids={} restrictedCount={}",
+        com.example.everme.common.Log.requestNumber(), messageId,
+        items.stream().map(item -> JsonUtils.text(JsonUtils.path(item, "id"))).toList(),
+        items.stream().filter(item -> JsonUtils.bool(JsonUtils.path(item, "restricted"))).count());
     return items;
   }
 

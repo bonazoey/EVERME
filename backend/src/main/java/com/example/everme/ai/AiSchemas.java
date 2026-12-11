@@ -93,15 +93,15 @@ public class AiSchemas {
         return object(properties);
     }
 
-    // 문맥 없는 현재 질문에서 검색 조건과 지시 대상 확인 필요 여부를 받는다.
-    public Map<String, Object> searchQuery() {
-        return object(Map.of("query", string(), "needsContext", Map.of("type", "boolean")));
+    // 현재 질문을 원문 그대로 검색할 수 있는지만 판정한다.
+    public Map<String, Object> searchQuestionDecision() {
+        return object(Map.of("needsContext", Map.of("type", "boolean")));
     }
 
-    // 현재 질문의 지시 표현만 문맥에 나온 대상으로 바꾸기 위한 구조다.
-    public Map<String, Object> searchReference() {
-        return object(Map.of("resolved", Map.of("type", "boolean"), "replacements", array(object(Map.of(
-                "expression", string(), "replacement", string(), "referenceIds", array(string(), 1, 5))), 0, 3)));
+    // 생략된 후속 질문을 문맥으로 보완하고 참조 위치를 함께 받는다.
+    public Map<String, Object> contextualSearchQuery() {
+        return object(Map.of("resolved", Map.of("type", "boolean"), "query", string(),
+                "referenceIds", array(string(), 0, 5)));
     }
 
     // 요소별로 허용된 근거만 사용하도록 대시보드 평가 형식을 만든다.

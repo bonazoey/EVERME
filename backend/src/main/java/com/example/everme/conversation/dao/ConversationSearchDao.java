@@ -51,4 +51,7 @@ public interface ConversationSearchDao {
   List<Map<String, Object>> selectAllSearchResults(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail, @Param("sessionId") Long sessionId, @Param("maxAccessLevel") int maxAccessLevel, @Param("recent") boolean recent, @Param("queryVector") String queryVector, @Param("keywords") List<String> keywords, @Param("offset") int offset);
   // 기준 원문이 속한 활성 대화방의 앞뒤 문답을 읽는다. 권한 밖 행도 위치 확인용으로 반환한다.
   List<Map<String, Object>> selectAllConversationWindow(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail, @Param("id") Long id, @Param("beforePairs") int beforePairs, @Param("afterPairs") int afterPairs);
+
+    // 인용 원문을 포함한 유효 문맥 문서의 관련 원문을 현재 소유자·등급 범위로 조회한다.
+    List<Map<String, Object>> selectAllReliabilityContextRecords(@Param("ownerEmail") String ownerEmail, @Param("maxAccessLevel") int maxAccessLevel, @Param("messageIds") List<Long> messageIds);
 }

@@ -13,6 +13,7 @@
     ON CONFLICT(source_session_record_id) DO NOTHING
   ]]></insert>
 
+
   <select id="selectAllOverflowMessages" resultType="map"><![CDATA[
     SELECT m.id FROM session_messages m JOIN sessions s ON s.session_id=m.session_id
     WHERE s.owner_email=#{ownerEmail} AND s.conversation_type='owner'

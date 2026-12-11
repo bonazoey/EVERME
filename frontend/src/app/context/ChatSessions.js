@@ -271,6 +271,8 @@ function MemberChatSessionsProvider({ children, jwt }) {
         const saved = data.items.map((item) => ({
           id: item.id,
           title: viewerConversationTitle(item.ownerName, item.title),
+          ownerName: item.ownerName,
+          rawTitle: item.title,
           path: "/viewer/chat",
           updatedAt: item.lastMessageAt,
         })).filter((item) => !deletedConversations.current.has(`viewer:${item.id}`)
@@ -286,7 +288,7 @@ function MemberChatSessionsProvider({ children, jwt }) {
     return createUuid();
   }
   // serverTitle을 주면 사이드바 제목으로 쓴다(서버 제목, 대변인 대화는 클론 이름을 붙인 제목).
-  const completeConversation = useCallback((mode, text, conversationId, path, serverTitle) => {
+  const completeConversation = useCallback((mode, text, conversationId, path, serverTitle, viewerDetails) => {
     const id = conversationId ?? createUuid();
     const title = serverTitle?.trim() || text.slice(0, 30);
     setConversations((previous) => {
@@ -294,8 +296,8 @@ function MemberChatSessionsProvider({ children, jwt }) {
       const current = previous[mode] ?? getInitialConversations(mode);
       const existing = current.find((item) => item.id === id);
       if (existing) {
-        if (!serverTitle?.trim() || existing.title === title) return previous;
-        return { ...previous, [mode]: current.map((item) => item.id === id ? { ...item, title } : item) };
+        if (!serverTitle?.trim() || (existing.title === title && (!viewerDetails || existing.rawTitle === viewerDetails.rawTitle))) return previous;
+        return { ...previous, [mode]: current.map((item) => item.id === id ? { ...item, title, ...viewerDetails } : item) };
       }
       return {
         ...previous,
@@ -304,6 +306,7 @@ function MemberChatSessionsProvider({ children, jwt }) {
             id,
             title,
             message: text,
+            ...viewerDetails,
             path,
             updatedAt: new Date().toISOString(),
           },
@@ -318,7 +321,11 @@ function MemberChatSessionsProvider({ children, jwt }) {
     setConversations((previous) => ({
       ...previous,
       [mode]: (previous[mode] ?? getInitialConversations(mode)).map((item) =>
-        item.id === id ? { ...item, title: title.trim() } : item,
+        item.id === id ? {
+            ...item,
+            title: mode === "viewer" ? viewerConversationTitle(item.ownerName, title.trim()) : title.trim(),
+            ...(mode === "viewer" ? { rawTitle: title.trim() } : {}),
+        } : item,
       ),
     }));
   }

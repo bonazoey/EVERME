@@ -15,7 +15,9 @@ public interface EvidenceDao {
   // ------------------------------------------------------------------------------------------------------------------
 
   // 판정 대기(PENDING)인 대변인 답변 한 건의 신뢰성 판정 결과를 저장한다. 다른 대화·소유자 대화 행이거나 이미 판정된 답변이면 0이다.
-  int updateViewerAnswerReliability(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail, @Param("sessionId") Long sessionId, @Param("id") Long id, @Param("reliability") String reliability);
+  // provenance가 있으면(판정이 평가용 원문으로 출처를 넓힘) 저장된 출처도 바꾼다. null이면 출처는 그대로 둔다.
+  int updateViewerAnswerReliability(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail, @Param("sessionId") Long sessionId, @Param("id") Long id,
+      @Param("reliability") String reliability, @Param("provenance") String provenance);
 
   // ------------------------------------------------------------------------------------------------------------------
   // select

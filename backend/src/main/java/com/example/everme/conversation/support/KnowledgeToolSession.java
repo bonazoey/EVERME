@@ -15,6 +15,9 @@ import org.springframework.ai.tool.ToolCallback;
 
 // 한 질문의 검색 단계·예산·권한 있는 원문 읽기·검색 조건을 서버에서 관리한다.
 public final class KnowledgeToolSession {
+    public static final int TOOL_CALL_LIMIT = 20;
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(KnowledgeToolSession.class);
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
   private final Map<String, ToolCallback> tools = new LinkedHashMap<>();
   private final Map<String, String> cache = new HashMap<>();
   private final Map<String, Map<String, Object>> cursors = new HashMap<>();
@@ -43,7 +46,13 @@ public final class KnowledgeToolSession {
     return plan;
   }
   public void registerTool(ToolCallback tool) { tools.put(tool.getToolDefinition().name(), tool); }
-  public boolean isBudgetExhausted() { return calls >= 8 || System.nanoTime() - startedAt > 120_000_000_000L; }
+  public boolean isBudgetExhausted() { return calls >= TOOL_CALL_LIMIT || System.nanoTime() - startedAt > 120_000_000_000L; }
+
+    public void logSummary() {
+        log.info("knowledge_session_summary req={} calls={} limit={} sessionCalls={} searches={} pendingReads={} stage={} exhausted={} elapsedMs={}",
+            Log.requestNumber(), calls, TOOL_CALL_LIMIT, sessionCalls, searches, pendingReads.size(),
+            archiveOpen ? "ARCHIVE" : "SESSION", isBudgetExhausted(), (System.nanoTime() - startedAt) / 1_000_000);
+    }
 
   // 최초에는 장기기억 도구를 숨긴다. 전환 도구는 세션 검색과 필요한 원문 확인 후에만 노출한다.
   public Map<String, ToolCallback> tools() {
@@ -54,8 +63,7 @@ public final class KnowledgeToolSession {
       if ("searchLongTermMemory".equals(name) && !archiveOpen) continue;
       if ("requestLongTermMemory".equals(name)) {
         if (!sessionSearched || archiveOpen || !pendingReads.isEmpty()) continue;
-      } else if (!archiveOpen && sessionCalls >= 5) continue;
-      if (name.startsWith("search") && searches >= 3) continue;
+      }
       if (plan != null && plan.needsClarification() && name.startsWith("search")) continue;
       available.put(name, entry.getValue());
     }
@@ -63,32 +71,60 @@ public final class KnowledgeToolSession {
   }
 
   public String invoke(String name, String arguments, Supplier<String> action) {
-    if ("searchLongTermMemory".equals(name) && !archiveOpen)
+    if (isBudgetExhausted()) {
+        log.info("knowledge_tool req={} tool={} outcome=limited calls={} sessionCalls={} searches={}",
+            Log.requestNumber(), name, calls, sessionCalls, searches);
+        return "{\"limited\":true,\"message\":\"검색 예산을 사용했습니다. 확인한 근거와 한계로 답하세요.\"}";
+    }
+    // 모델의 실제 호출 횟수를 관찰하기 위해 캐시·전환 요청도 전체 한도에 포함한다.
+    calls++;
+    if (!archiveOpen) sessionCalls++;
+    if ("searchLongTermMemory".equals(name) && !archiveOpen) {
+      log.warn("knowledge_tool req={} tool={} outcome=stage_denied", Log.requestNumber(), name);
       throw ApiException.badGateway("세션 검색을 거친 뒤에만 장기기억을 검색할 수 있습니다.");
-    String key = name + ":" + arguments;
-    if (cache.containsKey(key)) return cache.get(key);
+    }
+    String normalized = arguments;
+    try {
+        normalized = JSON.writeValueAsString(JSON.readValue(arguments, java.util.TreeMap.class));
+    } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+        // 잘못된 JSON은 기존 도구 인자 검증에서 처리한다.
+    }
+    String key = name + ":" + normalized;
+    if (cache.containsKey(key)) {
+        log.info("knowledge_tool req={} tool={} outcome=cache_hit calls={} argumentHash={}", Log.requestNumber(), name, calls, Log.fingerprint(arguments));
+        return cache.get(key);
+    }
     boolean transition = "requestLongTermMemory".equals(name);
-    if (isBudgetExhausted() || (!transition && !archiveOpen && sessionCalls >= 5)
-        || (name.startsWith("search") && searches >= 3))
-      return "{\"limited\":true,\"message\":\"검색 예산을 사용했습니다. 확인한 근거와 한계로 답하세요.\"}";
     if (!transition) {
-      calls++;
-      if (!archiveOpen) sessionCalls++;
       if (name.startsWith("search")) searches++;
     }
     long start = System.nanoTime();
-    String result = action.get();
+    String result;
+    try {
+        result = action.get();
+    } catch (RuntimeException failure) {
+        log.warn("knowledge_tool req={} tool={} outcome={} reason={} elapsedMs={}", Log.requestNumber(), name,
+            failure instanceof java.util.concurrent.CancellationException ? "cancelled" : "exception",
+            failure.getClass().getSimpleName(), (System.nanoTime() - start) / 1_000_000);
+        throw failure;
+    }
     cache.put(key, result);
+    // 검증에서 거절되어 조회하지 않은 호출은 검색 횟수만 돌려준다. 전체 호출 제한은 유지한다.
+    if (name.startsWith("search") && result.contains("\"invalidArguments\":true")) searches--;
     org.slf4j.LoggerFactory.getLogger(KnowledgeToolSession.class).info(
-        "knowledge_tool req={} tool={} stage={} calls={} searches={} pendingReads={} elapsedMs={}",
-        Log.requestNumber(), name, archiveOpen ? "ARCHIVE" : "SESSION", calls, searches, pendingReads.size(),
+        "knowledge_tool req={} tool={} outcome={} argumentHash={} stage={} calls={} searches={} pendingReads={} elapsedMs={}",
+        Log.requestNumber(), name, result.contains("\"failed\":true") ? "failed" : "returned", Log.fingerprint(arguments),
+        archiveOpen ? "ARCHIVE" : "SESSION", calls, searches, pendingReads.size(),
         (System.nanoTime() - start) / 1_000_000);
     return result;
   }
 
   public void searchedOwner(List<Object> results) {
     sessionSearched = true;
-    if (results.isEmpty() && !ownerResultsFound) archiveOpen = true;
+    if (results.isEmpty() && !ownerResultsFound) {
+        archiveOpen = true;
+        log.info("knowledge_transition req={} allowed=true reason=empty_session_results", Log.requestNumber());
+    }
     if (!results.isEmpty()) ownerResultsFound = true;
     for (Object value : results) {
       if (!JsonUtils.bool(JsonUtils.path(value, "requiresRead"))) continue;
@@ -101,6 +137,9 @@ public final class KnowledgeToolSession {
   }
 
   public Map<String, Object> requestArchive(String reason) {
+    log.info("knowledge_transition req={} sessionSearched={} pendingReadIds={} reasonHash={} reasonLength={} allowed={}",
+        Log.requestNumber(), sessionSearched, pendingReads.keySet(), Log.fingerprint(reason == null ? "" : reason),
+        reason == null ? 0 : reason.length(), sessionSearched && pendingReads.isEmpty() && reason != null && !reason.isBlank() && reason.length() <= 1000);
     if (!sessionSearched || !pendingReads.isEmpty())
       return Map.of("allowed", false, "message", "세션 검색 결과의 후보 문서와 잘린 원문을 먼저 확인하세요.");
     if (reason == null || reason.isBlank() || reason.length() > 1000)
@@ -139,7 +178,11 @@ public final class KnowledgeToolSession {
   public int resolveCursorOffset(String cursor, String queryKey) {
     if (cursor == null || cursor.isBlank()) return 0;
     Map<String, Object> page = cursors.get(cursor);
-    if (page == null || !queryKey.equals(page.get("query"))) throw ApiException.badGateway("검색 커서가 유효하지 않습니다.");
+    if (page == null || !queryKey.equals(page.get("query"))) {
+        log.warn("knowledge_cursor req={} outcome=invalid cursorHash={} known={} queryMatches={}",
+            Log.requestNumber(), Log.fingerprint(cursor), page != null, page != null && queryKey.equals(page.get("query")));
+        throw ApiException.badGateway("검색 커서가 유효하지 않습니다.");
+    }
     return (Integer) page.get("offset");
   }
 }

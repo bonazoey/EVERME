@@ -382,15 +382,19 @@ public class CloneConversationService {
   private static final Executor JUDGE_CLEANUP = CompletableFuture.delayedExecutor(2, TimeUnit.MINUTES);
 
   // 검증을 마친 답변의 신뢰성 판정을 바로 시작한다. 판정 입력은 복사본이라 이후 result가 바뀌어도 섞이지 않는다.
-  private void startReliability(String messageId, String question, Map<String, Object> answer, Map<String, Object> provenance) {
+  // 결과: reliability와, 판정이 평가용 원문으로 출처를 넓혔으면 provenance(아니면 null).
+  private void startReliability(String messageId, String owner, String actor, int level, String question, Map<String, Object> answer, Map<String, Object> provenance) {
     Map<String, Object> answerCopy = JsonUtils.copy(answer);
     Map<String, Object> provenanceCopy = JsonUtils.copy(provenance);
+    String before = JsonUtils.write(json, provenanceCopy);
     CompletableFuture<Map<String, Object>> judging = CompletableFuture.supplyAsync(() -> {
       try (Log.Timing timing = Log.timing("viewer.reliability")) {
         log.info("viewer_reliability_start req={} messageId={}", Log.requestNumber(), messageId);
-        Map<String, Object> reliability = judgeReliability(question, answerCopy, provenanceCopy);
+        Map<String, Object> judged = JsonUtils.object();
+        judged.put("reliability", judgeReliability(owner, actor, level, question, answerCopy, provenanceCopy));
+        judged.put("provenance", before.equals(JsonUtils.write(json, provenanceCopy)) ? null : provenanceCopy);
         timing.success();
-        return reliability;
+        return judged;
       }
     }, JUDGE_THREADS);
     judgements.put(messageId, judging);
@@ -401,18 +405,23 @@ public class CloneConversationService {
   // 판정은 검증 직후 시작돼 있으므로 여기서는 남은 시간만 기다린다(시작한 판정이 없으면 여기서 판정한다).
   // 답변 응답(done) 뒤에 부르므로 답 확정 시간에는 들어가지 않는다. 판정이 실패해도 실패 결과(score null)를 저장해 대기 상태로 남기지 않는다.
   // answer는 읽기만 한다(일반 요청에서는 응답으로 직렬화되는 중에 다른 스레드가 이 메서드를 부른다).
-  // 반환: messageId·reliability (스트림의 reliability 이벤트 내용).
+  // 판정이 평가용 원문으로 출처를 넓혔으면 그 출처도 함께 저장한다(근거 조회 API가 현재 권한으로 다시 확인할 수 있게).
+  // 반환: messageId·reliability, 출처가 넓어졌으면 provenance (스트림의 reliability 이벤트 내용).
   public Map<String, Object> completeReliability(String owner, String viewer, Long sessionId, String question, Map<String, Object> answer) {
     if (!RELIABILITY_PENDING.equals(JsonUtils.text(JsonUtils.path(answer, "reliability", "status")))) return null;
     String messageId = JsonUtils.text(answer.get("messageId"));
     CompletableFuture<Map<String, Object>> judging = judgements.remove(messageId);
     if (judging == null) {
-      startReliability(messageId, question, answer, JsonUtils.map(answer.get("provenance")));
+      startReliability(messageId, owner, viewer, (int) JsonUtils.longValue(answer.get("accessLevel")), question, answer,
+          JsonUtils.map(answer.get("provenance")));
       judging = judgements.remove(messageId);
     }
-    Map<String, Object> reliability = judging.join();
+    Map<String, Object> judged = judging.join();
+    Map<String, Object> reliability = JsonUtils.map(judged.get("reliability"));
+    Object provenance = judged.get("provenance");
     try {
-      int updated = evidenceDao.updateViewerAnswerReliability(owner, viewer, sessionId, Long.valueOf(messageId), JsonUtils.write(json, reliability));
+      int updated = evidenceDao.updateViewerAnswerReliability(owner, viewer, sessionId, Long.valueOf(messageId),
+          JsonUtils.write(json, reliability), provenance == null ? null : JsonUtils.write(json, provenance));
       if (updated != 1) log.warn("viewer_reliability_not_saved messageId={} updated={}", messageId, updated);
     } catch (RuntimeException failure) {
       log.warn("viewer_reliability_save_failed messageId={} status={}", messageId, failure.getMessage());
@@ -421,15 +430,19 @@ public class CloneConversationService {
     Map<String, Object> event = JsonUtils.object();
     event.put("messageId", messageId);
     event.put("reliability", reliability);
+    if (provenance != null) event.put("provenance", provenance);
     return event;
   }
 
   // 종합 신뢰성을 판정한다. 질문·답변 문장·인용 출처(검색 유사도 제외)를 ViewerPrompts.ANSWER_RELIABILITY 기준으로 별도 호출에 넘긴다.
+  // 판정 전에 인용 출처와 연결된 문맥 원문을 현재 권한으로 다시 확인해(completeReliabilitySources) 문장별 평가용 근거 묶음(evaluationEvidenceIds)을 만든다.
   // 반환: score(0~100)·level(서버가 score로 정함: 75 이상 HIGH, 50 이상 MEDIUM, 그 밖 LOW)·summary·claims(문장별 verdict·note)·inputTokens·outputTokens.
-  // 판정 호출이 실패하면 score가 null인 결과를 돌려준다.
-  private Map<String, Object> judgeReliability(String question, Map<String, Object> answer, Map<String, Object> provenance) {
+  // 판정되면 provenance의 sources·routes를 평가에 쓴 원문 기준으로 바꾼다(호출한 쪽이 판정 결과와 함께 저장한다).
+  // 사실·추론 문장이 없으면(안내만 한 답) 판정하지 않고, 판정 호출이 실패하면 score가 null인 결과를 돌려준다.
+  private Map<String, Object> judgeReliability(String owner, String actor, int level, String question, Map<String, Object> answer, Map<String, Object> provenance) {
     Map<String, Object> result = JsonUtils.object();
     List<Object> claims = JsonUtils.array();
+    boolean judgeable = false;
     int index = 0;
     for (Object value : JsonUtils.list(answer.get("claims"))) {
       index++;
@@ -438,12 +451,42 @@ public class CloneConversationService {
       claim.put("type", JsonUtils.text(JsonUtils.path(value, "type")));
       claim.put("text", JsonUtils.text(JsonUtils.path(value, "text")));
       claim.put("evidenceIds", JsonUtils.list(JsonUtils.path(value, "evidenceIds")));
+      judgeable |= !"NOTE".equals(claim.get("type"));
       claims.add(claim);
     }
+    if (!judgeable) {
+      result.put("score", null);
+      result.put("level", null);
+      result.put("summary", "기록에서 확인한 주장이 없는 답변이라 신뢰성을 판정하지 않았어요.");
+      result.put("claims", JsonUtils.array());
+      return result;
+    }
+    try {
+    List<Object> verified = memory.completeReliabilitySources(owner, actor, level,
+        JsonUtils.list(provenance.get("sources")), JsonUtils.list(answer.get("evidenceIds")));
+    Map<String, Map<String, Object>> byId = new LinkedHashMap<>();
+    for (Object value : verified) byId.put(JsonUtils.text(JsonUtils.path(value, "id")), JsonUtils.map(value));
+    for (Object value : claims) {
+        Map<String, Object> claim = JsonUtils.map(value);
+        java.util.Set<String> evaluationIds = new java.util.LinkedHashSet<>();
+        for (Object idValue : JsonUtils.list(claim.get("evidenceIds"))) {
+            String id = JsonUtils.text(idValue);
+            Map<String, Object> source = byId.get(id);
+            if (source == null) continue;
+            evaluationIds.add(id);
+            for (Object related : JsonUtils.list(source.get("contextIds"))) {
+                String relatedId = JsonUtils.text(related);
+                if (byId.containsKey(relatedId)) evaluationIds.add(relatedId);
+            }
+        }
+        claim.put("evaluationEvidenceIds", new ArrayList<>(evaluationIds));
+        log.info("reliability_claim_evidence req={} index={} citedIds={} evaluationIds={}",
+            Log.requestNumber(), claim.get("index"), claim.get("evidenceIds"), evaluationIds);
+    }
     List<Object> sources = JsonUtils.array();
-    for (Object value : JsonUtils.list(provenance.get("sources"))) {
+    for (Object value : verified) {
       Map<String, Object> source = JsonUtils.object();
-      for (String key : List.of("id", "type", "content", "userText", "assistantText", "position", "contextOf")) {
+      for (String key : List.of("id", "type", "content", "userText", "assistantText", "position", "contextOf", "contextIds")) {
         Object field = JsonUtils.path(value, key);
         if (field != null) source.put(key, field);
       }
@@ -455,7 +498,6 @@ public class CloneConversationService {
     input.put("sources", sources);
     input.put("uncertainty", answer.get("uncertainty"));
     input.put("candidates", JsonUtils.list(answer.get("candidates")));
-    try {
       Ai.Result judged = ai.structured("answer", ViewerPrompts.ANSWER_RELIABILITY, input, schemas.reliability());
       Map<String, Object> data = judged.data();
       int score = Math.max(0, Math.min(100, (int) JsonUtils.longValue(data.get("score"))));
@@ -475,6 +517,16 @@ public class CloneConversationService {
       result.put("claims", verdicts);
       result.put("inputTokens", judged.inputTokens());
       result.put("outputTokens", judged.outputTokens());
+      // 평가에 사용한 원문도 기존 근거 조회 API에서 현재 권한으로 다시 확인할 수 있게 보존한다.
+      provenance.put("sources", verified);
+      for (Object value : JsonUtils.list(provenance.get("routes"))) {
+          Map<String, Object> route = JsonUtils.map(value);
+          long count = verified.stream().filter(source -> JsonUtils.text(JsonUtils.path(source, "type"))
+              .equals(JsonUtils.text(route.get("type")))).count();
+          route.put("citedCount", count);
+          route.put("availableCount", Math.max(JsonUtils.longValue(route.get("availableCount")), count));
+          if (count > 0) route.put("status", "USED");
+      }
     } catch (RuntimeException failure) {
       log.warn("viewer_reliability_failed status={}", failure.getMessage());
       result.put("score", null);
@@ -537,6 +589,7 @@ public class CloneConversationService {
     AnswerEvidence evidence = new AnswerEvidence();
     long start = System.nanoTime();
     Map<String, Object> conversationContext = contexts.prepareConversationContext(sessionId);
+    Log.conversationContext("viewer", sessionId, conversationContext);
     KnowledgeToolSession knowledgeTools = cloneTools.createKnowledgeToolSession(user, actor, sessionId, maxAccessLevel, true,
         () -> SearchPlan.prepare(ai, schemas, question, conversationContext, control::isCancelled));
     Map<String, Object> request = JsonUtils.object();
@@ -572,10 +625,10 @@ public class CloneConversationService {
     long inTokens = 0, outTokens = 0;
     KnowledgeResults knowledgeResults = new KnowledgeResults();
     Map<String, Object> finalAnswer = null;
-    for (int step = 0; step < 12 && finalAnswer == null; step++) {
+    for (int step = 0; step <= KnowledgeToolSession.TOOL_CALL_LIMIT && finalAnswer == null; step++) {
       requireNotCancelled(control);
       control.status("thinking");
-      Map<String, ToolCallback> callbacks = step < 11 ? knowledgeTools.tools() : Map.of();
+      Map<String, ToolCallback> callbacks = step < KnowledgeToolSession.TOOL_CALL_LIMIT ? knowledgeTools.tools() : Map.of();
       List<Map<String, Object>> tools = new ArrayList<>();
       for (ToolCallback callback : callbacks.values()) tools.add(cloneTools.descriptor(callback));
       // 모델 응답은 스트림으로 받는다. 중지하면 받는 도중에도 연결을 바로 끊는다.
@@ -683,6 +736,8 @@ public class CloneConversationService {
     // 문장별 사실·추론과 불확실성을 검증하고 answer·evidenceIds·inferred를 계산한 뒤 기존 단계 검증을 적용한다.
     finalAnswer = AnswerClaims.normalize(finalAnswer, evidence);
     knowledgeResults.log(JsonUtils.list(finalAnswer.get("evidenceIds")).size());
+    knowledgeTools.logSummary();
+    log.info("answer_evidence req={} mode=viewer sessionId={} ids={}", Log.requestNumber(), sessionId, finalAnswer.get("evidenceIds"));
     String stage = JsonUtils.text(finalAnswer.get("stage"));
     List<Object> evidenceIds = JsonUtils.list(finalAnswer.get("evidenceIds"));
     // 근거 없이 안내(NOTE)만 한 답을 모델이 예전 단계명 CONTEXT로 표시하는 경우가 있다("너 나 알아?" → 이름 안내).
@@ -725,7 +780,7 @@ public class CloneConversationService {
     result.put("accessLevel", maxAccessLevel);
     result.put("provenance", evidence.buildProvenance(finalAnswer));
     // 종합 신뢰성: 인용 출처가 답변 문장을 얼마나 뒷받침하는지 별도 호출로 판정한다(답변 호출이 스스로 채점하지 않게).
-    // 판정(평균 3초)이 답 확정을 붙잡지 않도록 대기(PENDING)로 저장하고, 응답 뒤 completeReliability가 채운다.
+    // 판정(평균 3초)과 판정용 근거 재확인(DB)이 답 확정을 붙잡지 않도록 대기(PENDING)로 저장하고, 응답 뒤 completeReliability가 채운다.
     // 판정은 여기서 바로 시작해 아래 임베딩·저장과 동시에 돈다.
     // 그래서 metrics의 토큰에는 판정 호출이 들어가지 않는다(판정 토큰은 reliability.inputTokens·outputTokens).
     result.put("reliability", initialReliability(finalAnswer));
@@ -733,7 +788,7 @@ public class CloneConversationService {
     Long messageId = records.getNextSequenceValue("session_messages", "id");
     result.put("messageId", messageId.toString());
     if (RELIABILITY_PENDING.equals(JsonUtils.text(JsonUtils.path(result, "reliability", "status"))))
-      startReliability(messageId.toString(), question, finalAnswer, JsonUtils.map(result.get("provenance")));
+      startReliability(messageId.toString(), user, actor, maxAccessLevel, question, finalAnswer, JsonUtils.map(result.get("provenance")));
     // 검색어 생성(SearchPlan) 호출 토큰은 답변 토큰에 함께 넣는다.
     SearchPlan searchPlan = knowledgeTools.existingPlan();
     if (searchPlan != null) {
@@ -783,7 +838,6 @@ public class CloneConversationService {
               false,
               result);
           sessionDao.updateSessionAnalysis(sessionId, JsonUtils.write(json, next));
-          memory.archiveOverflowOwnerMessages(user, actor, "viewer");
         });
     contexts.synchronizeConversationContext(sessionId);
     // 측정 스크립트(agg.mjs)가 답변 요청 번호와 나중에 도는 판정(viewer.reliability)을 답변 ID로 잇는다.

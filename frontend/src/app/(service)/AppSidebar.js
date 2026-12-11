@@ -14,6 +14,7 @@ import Button from "@/components/Button";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
 import { AuthContext } from "@/app/context/AuthContext";
 import { deleteOwnerConversation, renameOwnerConversation } from "@/app/apis/conversationApi";
+import { deleteViewerConversation, renameViewerConversation } from "@/app/apis/viewerApi";
 import { getMemberProfileImage } from "@/app/apis/memberApi";
 const historyItemClasses =
   "h-[32px] flex items-center justify-between relative gap-1 rounded-md px-[5px] text-[14px] text-green-light [&.ui-appsidebar-selected]:bg-sidebar-selected [&.ui-appsidebar-selected]:font-bold [&_>_a]:overflow-hidden [&_>_a]:text-ellipsis [&_>_a]:whitespace-nowrap [&_.ui-history-menu-trigger]:opacity-0 [&:hover_.ui-history-menu-trigger]:opacity-100 [&:focus-within_.ui-history-menu-trigger]:opacity-100 [&_.ui-history-menu-trigger[aria-expanded=true]]:opacity-100 [@media(hover:_none)]:[&_.ui-history-menu-trigger]:opacity-100";
@@ -119,7 +120,7 @@ export default function AppSidebar({ viewer, active, chat }) {
   function openConversationAction(action, conversation) {
     setHistoryMenu(null);
     historyTriggerRef.current?.focus({ preventScroll: true });
-    setConversationTitle(conversation.title);
+    setConversationTitle(viewer ? (conversation.rawTitle ?? conversation.title) : conversation.title);
     setConversationError("");
     setConversationAction({ action, conversation });
   }
@@ -127,40 +128,31 @@ export default function AppSidebar({ viewer, active, chat }) {
     event.preventDefault();
     if (savingConversation || !conversationAction) return;
     const { action, conversation } = conversationAction;
-    if (action === "edit") {
-      if (!conversationTitle.trim()) return;
-      if (!viewer) {
-        setSavingConversation(true);
-        setConversationError("");
-        try {
-          await renameOwnerConversation(jwt, conversation.id, conversationTitle.trim());
-        } catch (failure) {
-          setConversationError(failure.response?.data?.message ?? "대화 제목을 변경하지 못했습니다.");
-          setSavingConversation(false);
-          return;
+    if (action === "edit" && !conversationTitle.trim()) return;
+    setSavingConversation(true);
+    setConversationError("");
+    try {
+        if (action === "edit") {
+          const rename = viewer ? renameViewerConversation : renameOwnerConversation;
+          await rename(jwt, conversation.id, conversationTitle.trim());
+          renameConversation(mode, conversation.id, conversationTitle.trim());
+        } else {
+          const remove = viewer ? deleteViewerConversation : deleteOwnerConversation;
+          await remove(jwt, conversation.id);
+          deleteConversation(mode, conversation.id);
+          if (selectedConversation === String(conversation.id)) {
+              router.replace(viewer
+                  ? newConversationPath("/viewer/chat", startConversation())
+                  : "/owner/chat");
+          }
         }
+    } catch (failure) {
+        setConversationError(failure.response?.data?.message ?? (action === "edit"
+            ? "대화 제목을 변경하지 못했습니다."
+            : "대화방을 삭제하지 못했습니다."));
+        return;
+    } finally {
         setSavingConversation(false);
-      }
-      renameConversation(mode, conversation.id, conversationTitle.trim());
-    } else {
-      if (!viewer) {
-        setSavingConversation(true);
-        setConversationError("");
-        try {
-          await deleteOwnerConversation(jwt, conversation.id);
-        } catch (failure) {
-          setConversationError(failure.response?.data?.message ?? "대화방을 삭제하지 못했습니다.");
-          setSavingConversation(false);
-          return;
-        }
-        setSavingConversation(false);
-      }
-      deleteConversation(mode, conversation.id);
-      if (selectedConversation === String(conversation.id)) {
-        router.replace(viewer
-          ? newConversationPath("/viewer/chat", startConversation())
-          : "/owner/chat");
-      }
     }
     closeConversationModal();
   }
