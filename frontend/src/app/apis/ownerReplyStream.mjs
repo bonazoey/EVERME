@@ -1,4 +1,4 @@
-export async function readOwnerReplyEvents(body, signal, onDelta) {
+export async function readOwnerReplyEvents(body, signal, onDelta, onSession) {
   const reader = body.getReader();
   // fetch를 실패시키지 않고 응답 스트림만 정상 종료한다.
   const cancelReader = () => { void reader.cancel().catch(() => {}); };
@@ -22,6 +22,7 @@ export async function readOwnerReplyEvents(body, signal, onDelta) {
         if (!data) continue;
         const payload = JSON.parse(data);
         if (signal?.aborted) return null;
+        if (type === "session") onSession?.(payload);
         if (type === "delta") onDelta(payload.text);
         if (type === "audio") initialAudio = payload;
         if (type === "audio_error") initialAudio = { error: payload.message };

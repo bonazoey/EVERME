@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Map;
 import java.util.ArrayList;
+import java.util.Set;
+import com.example.everme.exception.ApiException;
 import com.example.everme.conversation.service.ConversationKnowledgeService;
 import com.example.everme.conversation.service.CloneConversationService;
 import org.springframework.ai.document.Document;
@@ -17,6 +19,73 @@ import org.junit.jupiter.api.Test;
 
 // 예측 질문의 판단 후보가 합 100의 추정 비율로 정리되고, 제공하지 않은 근거는 지워지는지 확인한다.
 class AnswerCandidatesTests {
+  @Test
+  void redundantCandidateReviewRequiresMultipleCandidatesAndProvidedEvidence() {
+    CloneConversationService service = mock(CloneConversationService.class);
+    List<Object> candidates = List.of(
+        candidate("설명을 듣고 치료를 고려할 것 같아.", 60, List.of("decision.example")),
+        candidate("가족을 생각하며 치료를 고려할 것 같아.", 40, List.of("decision.example")));
+    List<Object> sources = List.of(Map.of("id", "decision.example", "type", "PROFILE"));
+    Map<String, Object> issue = Map.of("type", "REDUNDANT_CANDIDATES", "claimIndex", 0,
+        "description", "두 후보는 치료 고려라는 같은 선택이고 이유만 다름", "evidenceIds", List.of("decision.example"));
+    Map<String, Object> review = Map.of("needsRevision", true, "issues", List.of(issue));
+    assertEquals(List.of(issue), ReflectionTestUtils.invokeMethod(service, "validateReviewIssues",
+        review, Map.of("candidates", candidates), sources));
+    assertThrows(IllegalArgumentException.class, () -> ReflectionTestUtils.invokeMethod(service,
+        "validateReviewIssues", review, Map.of("candidates", List.of(candidates.get(0))), sources));
+    assertThrows(IllegalArgumentException.class, () -> ReflectionTestUtils.invokeMethod(service,
+        "validateReviewIssues", review, Map.of("candidates", candidates), List.of()));
+  }
+
+  @Test
+  void emptyCandidatesPreserveSoleInferredPosition() {
+    Map<String, Object> answer = AnswerClaims.normalize(new java.util.LinkedHashMap<>(Map.of(
+        "stage", "MEMORY", "claims", List.of(Map.of("type", "INFERENCE", "text", "키울 것 같아.",
+            "evidenceIds", List.of("memory:1"))),
+        "candidates", List.of(),
+        "uncertainty", Map.of("level", "MODERATE", "note", "여건에 따라 달라질 것 같아."))), evidence);
+    assertTrue((Boolean) answer.get("inferred"));
+    assertTrue(((List<?>) answer.get("candidates")).isEmpty());
+    assertEquals("키울 것 같아.", answer.get("answer"));
+  }
+
+  @Test
+  void acceptsProvidedProfileWithOrWithoutOwnerRecordsButRejectsUnprovidedCodes() {
+    CloneConversationService service = mock(CloneConversationService.class);
+    evidence.add("PROFILE", "decision.example", Map.of("definition", Map.of("label", "판단"),
+        "value", Map.of("score", 70, "weight", 10)));
+    Map<String, Object> inference = Map.of("type", "INFERENCE", "text", "설명을 듣고 판단할 것 같아.",
+        "evidenceIds", List.of("decision.example"));
+    for (boolean mixed : List.of(false, true)) {
+      List<Object> claims = new ArrayList<>();
+      claims.add(inference);
+      if (mixed) claims.add(Map.of("type", "FACT", "text", "동물을 좋아해.",
+          "evidenceIds", List.of("memory:1")));
+      Map<String, Object> answer = Map.of("stage", "PROFILE", "claims", claims, "reason", "성향과 기록을 근거로 예상했어.",
+          "uncertainty", Map.of("level", "MODERATE", "note", "판단 조건에 따라 달라질 것 같아."));
+      Map<String, Object> validated = ReflectionTestUtils.invokeMethod(service, "validateViewerAnswer",
+          answer, evidence, Set.of("decision.example", "memory:1"), Set.of("memory:1"),
+          Set.of("decision.example"), mixed, true, 1L);
+      assertEquals(true, validated.get("inferred"));
+      assertEquals("PROFILE", validated.get("stage"));
+      assertEquals(mixed ? 2 : 1, ((List<?>) evidence.buildProvenance(validated).get("sources")).size());
+      assertThrows(ApiException.class, () ->
+          ReflectionTestUtils.invokeMethod(service, "validateViewerAnswer", answer, evidence,
+              Set.of("memory:1"), Set.of("memory:1"), Set.of(), mixed, false, 1L));
+    }
+    Map<String, Object> notes = Map.of("stage", "CHAT_CONTEXT",
+        "claims", List.of(Map.of("type", "NOTE", "text", "궁금한 걸 물어봐.", "evidenceIds", List.of())),
+        "reason", "짧은 인사야.", "uncertainty", Map.of("level", "CERTAIN", "note", ""));
+    Map<String, Object> greeting = ReflectionTestUtils.invokeMethod(service, "validateViewerAnswer",
+        notes, evidence, Set.of("decision.example"), Set.of(), Set.of("decision.example"),
+        false, true, 1L);
+    assertEquals("CHAT_CONTEXT", greeting.get("stage"));
+    Map<String, Object> issue = Map.of("type", "MISSING_INFERENCE", "claimIndex", 0,
+        "description", "제공된 성향으로 예상 입장을 보완", "evidenceIds", List.of("decision.example"));
+    assertEquals(List.of(issue), ReflectionTestUtils.invokeMethod(service, "validateReviewIssues",
+        Map.of("needsRevision", true, "issues", List.of(issue)), notes, evidence.snapshotSources()));
+  }
+
   @Test
   void stabilizesArchivedCandidatesBeforeContextExpansion() {
     Document missing = Document.builder().id("1").text("missing").build();

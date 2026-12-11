@@ -12,6 +12,7 @@ import Modal from "@/components/Modal";
 import Field from "@/components/Field";
 import Button from "@/components/Button";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
+import { useOwnerPendingIds } from "@/app/context/ownerPendingAnswers";
 import { AuthContext } from "@/app/context/AuthContext";
 import { deleteOwnerConversation, renameOwnerConversation } from "@/app/apis/conversationApi";
 import { deleteViewerConversation, renameViewerConversation } from "@/app/apis/viewerApi";
@@ -49,6 +50,8 @@ export default function AppSidebar({ viewer, active, chat }) {
     renameConversation,
     deleteConversation,
   } = useChatSessions();
+  // 사용자 대화에서 답변을 작성 중인 대화방(다른 방으로 이동해도 계속 생성 중인 방 포함).
+  const pendingIds = useOwnerPendingIds();
   const mode = viewer ? "viewer" : "user";
   const [conversationAction, setConversationAction] = useState(null);
   const [conversationTitle, setConversationTitle] = useState("");
@@ -376,6 +379,12 @@ export default function AppSidebar({ viewer, active, chat }) {
                                 <span className="min-w-0 truncate">
                                   {conversation.title}
                                 </span>
+                                {!viewer && pendingIds.includes(conversation.id) && (
+                                  <span className="ml-auto flex shrink-0 items-center gap-1 text-[11px] font-normal text-green-light/95">
+                                    <span className="size-1.5 animate-pulse rounded-full bg-green-light" aria-hidden="true" />
+                                    답변 중
+                                  </span>
+                                )}
                               </Link>
                               <button
                                 className="ui-history-menu-trigger shrink-0 cursor-pointer text-[18px] leading-none rounded-md hover:bg-sidebar-hover active:bg-sidebar-pressed aria-expanded:bg-sidebar-selected"

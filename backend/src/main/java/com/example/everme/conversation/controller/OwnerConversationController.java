@@ -273,11 +273,9 @@ public class OwnerConversationController {
                 request.getSelectedQuestion(), options.getVoice(), new OwnerSseEvents(emitter)));
     }
 
-    // HTTP 연결 종료를 서비스 작업 취소에 연결하고 SSE 응답을 구성한다.
+    // SSE 응답을 구성한다. 연결 종료(다른 대화방 이동·탭 닫기·시간 초과)는 작업을 취소하지 않아 답변은 끝까지 생성·저장된다.
+    // 취소는 사용자가 중지 버튼으로 보내는 stop 요청(cancelReplyGeneration)으로만 한다.
     private ResponseEntity<SseEmitter> sse(SseEmitter emitter, ActiveConversationStream active) {
-        emitter.onTimeout(() -> active.cancel("sse_timeout"));
-        emitter.onError(failure -> active.cancel("sse_error:" + failure.getClass().getSimpleName()));
-        emitter.onCompletion(() -> active.cancel("sse_completion"));
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM)
                 .header("X-Accel-Buffering", "no")
                 .header("Cache-Control", "no-cache, no-transform")

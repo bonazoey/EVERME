@@ -38,12 +38,13 @@ export function refreshOwnerTopics(jwt) {
   return pending;
 }
 
-export function streamOwnerMessage(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice = false) {
+// 새 대화(conversationId 없음)는 서버가 답변 전에 대화방을 만들면 onSession({ id, topic })으로 알린다.
+export function streamOwnerMessage(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice = false, onSession) {
   const path = conversationId
     ? `/api/owner/${encodeURIComponent(conversationId)}/messages/stream`
     : "/api/owner/stream";
   return streamOwnerReply(jwt, "POST", `${path}?requestId=${encodeURIComponent(requestId)}&voice=${voice}`,
-    { content, selectedQuestion }, requestId, signal, onDelta);
+    { content, selectedQuestion }, requestId, signal, onDelta, onSession);
 }
 
 // 발언을 정정하고 새 답변을 스트리밍한다. 중단하면 null을 돌려준다.
@@ -60,14 +61,14 @@ export function regenerateOwnerMessage(jwt, conversationId, messageId, requestId
     undefined, requestId, signal, onDelta);
 }
 
-async function streamOwnerReply(jwt, method, path, body, requestId, signal, onDelta) {
+async function streamOwnerReply(jwt, method, path, body, requestId, signal, onDelta, onSession) {
   if (signal?.aborted) return null;
   let finishCancellation;
   const cancellation = new Promise((resolve) => { finishCancellation = () => resolve(null); });
   signal?.addEventListener("abort", finishCancellation, { once: true });
   try {
     return await Promise.race([
-      readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta),
+      readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta, onSession),
       cancellation,
     ]);
   } catch (failure) {
@@ -78,7 +79,7 @@ async function streamOwnerReply(jwt, method, path, body, requestId, signal, onDe
   }
 }
 
-async function readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta) {
+async function readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta, onSession) {
   const headers = { Authorization: `Bearer ${jwt}`, Accept: "text/event-stream" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await authenticatedFetch(`${api.defaults.baseURL}${path}`, {
@@ -97,7 +98,7 @@ async function readOwnerReplyStream(jwt, method, path, body, requestId, signal, 
     throw new Error(failure.message ?? "메시지를 보내지 못했습니다.");
   }
   if (!response.body) throw new Error("스트리밍 응답을 읽을 수 없습니다.");
-  return readOwnerReplyEvents(response.body, signal, onDelta);
+  return readOwnerReplyEvents(response.body, signal, onDelta, onSession);
 }
 
 export function stopOwnerMessage(jwt, requestId) {

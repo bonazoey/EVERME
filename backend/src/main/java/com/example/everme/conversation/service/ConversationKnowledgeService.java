@@ -1,5 +1,7 @@
 package com.example.everme.conversation.service;
 
+import com.example.everme.conversation.support.CloneTools;
+
 import com.example.everme.common.TextValidation;
 
 import com.example.everme.access.service.ConversationAccessService;
@@ -657,6 +659,7 @@ public class ConversationKnowledgeService {
             Map<String, Object> source = JsonUtils.copy(JsonUtils.map(value));
             String id = JsonUtils.text(source.get("id"));
             String type = JsonUtils.text(source.get("type"));
+            if ("PROFILE".equals(type) && !CloneTools.isProfileElementVisible(id, level)) continue;
             if (List.of("SESSION_RAG", "MEMORY").contains(type)) {
                 Map<String, Object> record = "MEMORY".equals(type)
                     ? evidenceDao.selectOwnerMemory(Long.valueOf(id.replaceFirst("^memory:", "")), owner)
