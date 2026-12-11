@@ -7,6 +7,7 @@ import { AuthContext } from "@/app/context/AuthContext";
 import { correctOwnerMessage, deleteOwnerMessage, getOwnerConversation, getOwnerMessageAudio, refreshOwnerTopics, regenerateOwnerMessage, stopOwnerMessage, stopOwnerMessageAudio, streamOwnerMessage } from "@/app/apis/conversationApi";
 import { useRouter, useSearchParams } from "next/navigation";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
+import { getOwnerPendingAnswer, getOwnerPendingVersion, setOwnerPending, subscribeOwnerPending } from "@/app/context/ownerPendingAnswers";
 import {
   cloneErrorMessage,
   getAvailableClones,
@@ -309,26 +310,9 @@ function toViewerTurns(history) {
   }));
 }
 
-// 사용자 대화에서 화면을 떠난 뒤에도 계속 받는 답변을 대화방 ID별로 공유한다(같은 탭 안에서만 유지).
-// 돌아온 화면은 작성 중인 답변을 보여 주고, 끝나면(versions 증가) 저장된 대화를 다시 불러온다.
-const ownerPendingAnswers = new Map();
-const ownerPendingVersions = new Map();
-const ownerPendingListeners = new Set();
-function subscribeOwnerPending(listener) {
-  ownerPendingListeners.add(listener);
-  return () => ownerPendingListeners.delete(listener);
-}
-function setOwnerPending(id, value) {
-  if (value) ownerPendingAnswers.set(id, value);
-  else {
-    ownerPendingAnswers.delete(id);
-    ownerPendingVersions.set(id, (ownerPendingVersions.get(id) ?? 0) + 1);
-  }
-  for (const listener of ownerPendingListeners) listener();
-}
-
-// 새 대화에서 첫 답변을 받으면 주소만 바꾸고(replaceState) 화면은 그대로 둔다.
+// 새 대화에서 첫 발언으로 대화방이 만들어지면 주소만 바꾸고(replaceState) 화면은 그대로 둔다.
 // 그 뒤 주소가 이 대화방이 아닌 곳(예: 로고·AI 대화 메뉴의 /owner/chat)으로 바뀌면 새 화면으로 다시 만든다.
+// 첫 답변이 취소·실패해 대화방이 지워지면 감시를 먼저 풀고 주소를 되돌려, 입력·오류 문구가 남은 지금 화면을 유지한다.
 export default function ChatContent(props) {
   const urlConversation = useSearchParams().get("conversation");
   const [created, setCreated] = useState(null);
@@ -340,7 +324,8 @@ export default function ChatContent(props) {
     setCreated(null);
     setGeneration((value) => value + 1);
   }
-  return <ChatView key={generation} {...props} onConversationCreated={(id) => setCreated({ id, seen: false })} />;
+  return <ChatView key={generation} {...props} onConversationCreated={(id) => setCreated({ id, seen: false })}
+    onConversationDiscarded={() => setCreated(null)} />;
 }
 
 function ChatView({
@@ -351,6 +336,7 @@ function ChatView({
   ownerEmail: requestedOwnerEmail,
   level: ownerLevel = "L2 개인",
   onConversationCreated,
+  onConversationDiscarded,
 }) {
   const base = viewer ? "/viewer/chat" : "/owner/chat";
   const router = useRouter();
@@ -394,9 +380,9 @@ function ChatView({
   // 이 대화방에서 다른 화면이 보낸 답변이 아직 작성 중이면 그 내용을 받는다. 끝나면 version이 올라 대화를 다시 불러온다.
   const pendingId = serverConversation ? conversationId : null;
   const pendingAnswer = useSyncExternalStore(subscribeOwnerPending,
-    () => (pendingId ? ownerPendingAnswers.get(pendingId) ?? null : null), () => null);
+    () => getOwnerPendingAnswer(pendingId), () => null);
   const pendingVersion = useSyncExternalStore(subscribeOwnerPending,
-    () => (pendingId ? ownerPendingVersions.get(pendingId) ?? 0 : 0), () => 0);
+    () => getOwnerPendingVersion(pendingId), () => 0);
   const mode = viewer ? "viewer" : "user";
   const { conversations, completeConversation, deleteConversation } = useChatSessions();
   const conversation = (
@@ -596,6 +582,8 @@ function ChatView({
   const resumedAnswer = !viewer && !sending ? pendingAnswer : null;
   const ownerBusy = sending || Boolean(resumedAnswer);
   const turns = viewer ? viewerTurns : resumedAnswer ? [...sentTurns, resumedAnswer] : sentTurns;
+  // 첫 답변을 작성 중인 새 대화방으로 돌아오면 아직 저장 전인 추천 질문을 공유받은 값으로 보여 준다.
+  const shownOpeningQuestion = openingQuestion ?? (sentTurns.length === 0 ? resumedAnswer?.openingQuestion ?? null : null);
   // 대변인 질문은 스트림으로 보낸다. 음성 세션은 시작할 때 받은 함수를 계속 쓰므로,
   // 대화 ID·진행 중 요청·대화 상대는 렌더링 시점 값이 아니라 ref로 읽고 대화 턴은 요청 ID(key)로 갱신한다.
   const viewerSessionIdRef = useRef(backendConversation);
@@ -761,24 +749,63 @@ function ChatView({
       streamRef.current = { controller, requestId };
       setSending(true);
       setError("");
-      // 이미 있는 대화방이면 작성 중인 답변을 공유해, 다른 방에 갔다가 돌아온 화면에서도 보이게 한다.
-      // 새 대화는 답변이 끝나야 대화방 ID가 생기므로 공유하지 않는다(끝나면 사이드바에 추가된다).
-      const pendingKey = sessionIdRef.current ?? (serverConversation ? conversationId : null);
+      // 작성 중인 답변을 대화방 ID로 공유해, 다른 방에 갔다가 돌아온 화면과 사이드바("답변 중")에서도 보이게 한다.
+      // 새 대화는 서버가 첫 발언으로 대화방을 만들면(session 이벤트) 그 ID로 공유를 시작하고 사이드바·주소에 바로 반영한다.
+      const existingRoom = sessionIdRef.current ?? (serverConversation ? conversationId : null);
+      const firstQuestion = sentTurns.length === 0 ? selectedQuestion : null;
+      let pendingKey = existingRoom;
+      let createdRoom = null;
       let streamed = "";
-      if (pendingKey) setOwnerPending(pendingKey, { user: text, assistant: "", requestId });
+      const sharePending = () => {
+        if (pendingKey) setOwnerPending(pendingKey, { user: text, assistant: streamed, requestId, openingQuestion: firstQuestion });
+      };
+      // 첫 답변이 취소·실패하면 서버가 미리 만든 대화방을 지운다. 이 화면의 주소는 바로 되돌리고,
+      // 사이드바는 서버에서 실제로 지워졌는지(저장된 발언이 없는지) 확인한 뒤 뺀다.
+      const discardCreatedRoom = () => {
+        if (!createdRoom) return;
+        const room = createdRoom;
+        createdRoom = null;
+        if (sessionIdRef.current === room) sessionIdRef.current = null;
+        if (mountedRef.current && !voice) {
+          onConversationDiscarded();
+          window.history.replaceState(null, "", base);
+        }
+        getOwnerConversation(jwt, room)
+          .then(({ data }) => (data.turns.length ? completeConversation(mode, text, room, base, data.topic) : Promise.reject()))
+          .catch(() => {
+            deleteConversation(mode, room);
+            // 다른 화면에서 그 대화방을 보고 있으면 새 대화 화면으로 옮긴다.
+            if (!mountedRef.current && new URLSearchParams(window.location.search).get("conversation") === room) router.replace(base);
+          });
+      };
+      sharePending();
       try {
         setMessage(text);
         if (sentTurns.length === 0) setOpeningQuestion(selectedQuestion);
         setSentTurns((previous) => [...previous, { user: text, assistant: "" }]);
-        const data = await streamOwnerMessage(jwt, pendingKey, text,
+        const data = await streamOwnerMessage(jwt, existingRoom, text,
           selectedQuestion, requestId, controller.signal,
           (delta) => {
             if (controller.signal.aborted) return;
             streamed += delta;
-            if (pendingKey) setOwnerPending(pendingKey, { user: text, assistant: streamed, requestId });
+            sharePending();
             setSentTurns((previous) => previous.map((turn, index) =>
               index === previous.length - 1 ? { ...turn, assistant: turn.assistant + delta } : turn));
-          }, voice);
+          }, voice,
+          (room) => {
+            createdRoom = String(room.id);
+            pendingKey = createdRoom;
+            sharePending();
+            completeConversation(mode, text, createdRoom, base, room.topic);
+            if (!mountedRef.current) return;
+            sessionIdRef.current = createdRoom;
+            if (!voice) {
+              // router.replace는 page의 key를 바꿔 화면을 다시 만든다. 주소만 바꾼다.
+              onConversationCreated(createdRoom);
+              window.history.replaceState(null, "", base + "?conversation=" + encodeURIComponent(createdRoom));
+            }
+          });
+        if (!data) discardCreatedRoom();
         // 답변을 기다리는 사이 다른 대화방으로 이동했으면 사이드바 목록만 갱신하고, 지금 보이는 다른 대화방 화면·주소는 건드리지 않는다.
         if (!mountedRef.current) {
           if (data) completeConversation(mode, text, String(data.id), base, data.topic);
@@ -797,16 +824,11 @@ function ChatView({
         setMessage(text);
         setSelectedQuestion(null);
         completeConversation(mode, text, String(data.id), base, data.topic);
-        if (!serverConversation && !voice) {
-          const id = String(data.id);
-          // router.replace는 page의 key를 바꿔 화면을 다시 만들고 대화를 다시 불러온다. 주소만 바꾼다.
-          onConversationCreated(id);
-          window.history.replaceState(null, "", base + "?conversation=" + encodeURIComponent(id));
-        }
         const lastTurn = data.turns.at(-1);
         return voice ? { text: lastTurn?.assistant_text, conversationId: data.id, messageId: lastTurn?.id,
           initialAudio: data.initialAudio } : true;
       } catch (failure) {
+        discardCreatedRoom();
         setSentTurns((previous) => previous.slice(0, -1));
         setMessage("");
         setError(controller.signal.aborted || failure?.name === "AbortError"
@@ -1133,7 +1155,7 @@ function ChatView({
             </p>
           ) : (
             <div className="mx-auto w-full max-w-200 space-y-8 py-4">
-                {!viewer && openingQuestion && (
+                {!viewer && shownOpeningQuestion && (
                     <article aria-label="AI 추천 질문" className="relative flex flex-col items-start gap-3 pl-16 leading-[1.8] [@media(max-width:_760px)]:pl-12">
                         {turns.length === 0 && (
                             <div aria-hidden="true" className="absolute left-0 top-5 size-14 rounded-full bg-green-light p-0.5 [@media(max-width:_760px)]:size-10">
@@ -1141,7 +1163,7 @@ function ChatView({
                             </div>
                         )}
                         <span className="text-xs font-medium text-muted">EVERME</span>
-                        <p className="m-0 whitespace-pre-wrap break-words">{openingQuestion}</p>
+                        <p className="m-0 whitespace-pre-wrap break-words">{shownOpeningQuestion}</p>
                     </article>
                 )}
               {turns.map((turn, index) => (

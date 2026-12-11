@@ -21,6 +21,9 @@ public final class OwnerSseEvents implements OwnerStreamEvents {
   public void ready(UUID requestId) { send("ready", Map.of("requestId", requestId.toString())); }
 
   @Override
+  public void session(Long sessionId, String topic) { send("session", Map.of("id", sessionId, "topic", topic)); }
+
+  @Override
   public void delta(String text) { send("delta", Map.of("text", text)); }
 
   @Override

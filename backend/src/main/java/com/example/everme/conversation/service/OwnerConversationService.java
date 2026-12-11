@@ -316,13 +316,15 @@ public class OwnerConversationService {
       if (topic.length() > 1000) {
         throw ApiException.badRequest("주제를 확인해 주세요.");
       }
+      // 첫 발언 때 미리 만든 빈 대화방은 새 대화와 같은 입력(빈 주제·문맥 없음)으로 답한다.
+      boolean firstTurn = original.isEmpty();
       Map<String, Object> input = new LinkedHashMap<>();
       input.put("memberInformation", JsonUtils.parseMap(json, member.get("information")));
-      input.put("topic", topic);
+      input.put("topic", firstTurn ? "" : topic);
       input.put("content", content);
       input.put("suggestedQuestions", suggestedQuestions);
       input.put("selectedQuestion", Objects.requireNonNullElse(selectedQuestion, ""));
-      if (existing != null)
+      if (!firstTurn)
         input.putAll(contextService.prepareConversationContext(existing));
       timing.mark("load_db_and_prepare_input");
       String instructions = OwnerPrompts.OWNER_REPLY_WITH_CLASSIFICATION;
@@ -339,7 +341,7 @@ public class OwnerConversationService {
       turn.put("classification", replyClassification(result));
       turn.put("requestedMemory", requestedMemory(result));
       // 새 대화의 첫 발언이면 사용자가 고른 추천 질문을 AI의 첫 말로 함께 저장한다. 빈 질문은 respond에서 null로 바꾼다.
-      if (existing == null && selectedQuestion != null) {
+      if (firstTurn && selectedQuestion != null) {
         turn.put("openingQuestion", selectedQuestion);
       }
       turns.add(turn);
@@ -389,11 +391,7 @@ public class OwnerConversationService {
             firstUserText = JsonUtils.text(original.getFirst().get("user_text"));
             firstOpeningQuestion = openingQuestion(original.getFirst());
           }
-          // 추천 질문으로 시작한 대화는 짧은 답 대신 질문으로 임시 제목을 만든다.
-          String titleSource = firstOpeningQuestion.isBlank() ? firstUserText : firstOpeningQuestion;
-          String compact = titleSource.strip().replaceAll("\\s+", " ");
-          resolvedTopic = compact.substring(0, compact.offsetByCodePoints(0,
-              Math.min(30, compact.codePointCount(0, compact.length()))));
+          resolvedTopic = provisionalTopic(firstUserText, firstOpeningQuestion);
         }
       }
       if (needsTopic && original.size() + turns.size() >= 3) {
@@ -554,6 +552,42 @@ public class OwnerConversationService {
     return r;
   }
 
+  // 첫 발언(추천 질문으로 시작했으면 그 질문)의 앞 30자로 임시 제목을 만든다. 짧은 답보다 질문이 대화를 잘 나타낸다.
+  private static String provisionalTopic(String firstUserText, String openingQuestion) {
+    String titleSource = openingQuestion == null || openingQuestion.isBlank() ? firstUserText : openingQuestion;
+    String compact = titleSource.strip().replaceAll("\\s+", " ");
+    return compact.substring(0, compact.offsetByCodePoints(0,
+        Math.min(30, compact.codePointCount(0, compact.length()))));
+  }
+
+  // 새 대화의 첫 발언을 받으면 답변 생성 전에 빈 대화방을 만든다. 화면이 대화방 ID로 작성 중인 답변을 추적할 수 있게 한다.
+  // 임시 제목 표시(topicSource=provisional)를 남겨 첫 답변 저장과 3쌍 이후 자동 제목 확정이 새 대화와 같게 동작한다.
+  private Long createOwnerSession(String email, String topic) {
+    memberDataService.requireMember(email);
+    Long sessionId = memberDataService.getNextSequenceValue("sessions", "session_id");
+    Map<String, Object> analysis = new LinkedHashMap<>();
+    analysis.put("topicSource", "provisional");
+    tx.executeWithoutResult(s -> {
+      sessionDao.insertOwnerSession(sessionId, email, topic);
+      sessionDao.updateSessionAnalysis(sessionId, JsonUtils.write(json, analysis));
+    });
+    return sessionId;
+  }
+
+  // 미리 만든 대화방에 첫 답변이 저장되지 않았으면(취소·실패) 대화방을 비활성화한다. 저장된 원문이 있으면 그대로 둔다.
+  private void discardEmptyOwnerSession(String email, Long sessionId) {
+    if (sessionId == null)
+      return;
+    try {
+      tx.executeWithoutResult(s -> {
+        if (sessionDao.deleteEmptyOwnerSession(email, sessionId) == 1)
+          contextService.deactivateSession(sessionId);
+      });
+    } catch (RuntimeException failure) {
+      log.warn("owner_empty_session_discard_failed ownerEmail={} sessionId={}", email, sessionId, failure);
+    }
+  }
+
   // 저장된 메시지 행의 metadata에서 첫 발언 전 추천 질문을 읽는다. 없으면 빈 문자열이다.
   private String openingQuestion(Map<String, Object> message) {
     Map<String, Object> metadata = JsonUtils.parseMap(json, message.get("metadata"));
@@ -628,9 +662,12 @@ public class OwnerConversationService {
   }
 
   // 가상 스레드에서 답변을 스트리밍하면서 첫 음성 구간을 미리 준비하고, 저장 후 음성·완료 이벤트를 보낸다.
+  // 새 대화면 답변 생성 전에 대화방을 만들어 session 이벤트로 알리고, 첫 답변이 저장되지 않으면(취소·실패) 그 대화방을 지운다.
   // 취소되면 오류 대신 완료로 끝낸다.
   private void run(String email, UUID requestId, SessionMessages message, String selectedQuestion, boolean voice,
       OwnerStreamEvents events, AtomicBoolean cancelled) {
+    Long createdSessionId = null;
+    boolean saved = false;
     try (StreamingAnswerAudio prepared = new StreamingAnswerAudio(
         text -> audioService.prepareFirstSegmentAudio(email, requestId, text))) {
       events.ready(requestId);
@@ -638,13 +675,21 @@ public class OwnerConversationService {
         events.complete();
         return;
       }
+      Long sessionId = message.getSessionId();
+      if (sessionId == null) {
+        String topic = provisionalTopic(message.getUserText(), selectedQuestion);
+        createdSessionId = createOwnerSession(email, topic);
+        sessionId = createdSessionId;
+        events.session(sessionId, topic);
+      }
       Consumer<String> onDelta = delta -> {
         events.delta(delta);
         if (!cancelled.get())
           prepared.append(delta);
       };
-      Map<String, Object> result = generateReplyAndScheduleFollowUp(email, message.getSessionId(), message.getUserText(),
+      Map<String, Object> result = generateReplyAndScheduleFollowUp(email, sessionId, message.getUserText(),
           selectedQuestion, onDelta, cancelled::get);
+      saved = true;
       if (cancelled.get()) {
         events.complete();
         return;
@@ -665,9 +710,13 @@ public class OwnerConversationService {
         events.complete();
       } else {
         log.error("owner_reply_stream_failed ownerEmail={} requestId={} sessionId={}",
-            email, requestId, message.getSessionId(), failure);
+            email, requestId, createdSessionId != null ? createdSessionId : message.getSessionId(), failure);
         events.failed("응답을 생성하지 못했습니다. 다시 시도해 주세요.");
       }
+    } finally {
+      // 취소·실패로 첫 답변이 저장되지 않았으면 미리 만든 빈 대화방을 남기지 않는다.
+      if (!saved)
+        discardEmptyOwnerSession(email, createdSessionId);
     }
   }
 
