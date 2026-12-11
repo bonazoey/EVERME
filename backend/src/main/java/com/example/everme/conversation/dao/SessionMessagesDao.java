@@ -5,8 +5,10 @@ import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import com.example.everme.conversation.entity.SessionMessages;
+
 @Mapper
-public interface MessageDao {
+public interface SessionMessagesDao {
 
   // ------------------------------------------------------------------------------------------------------------------
   // insert
@@ -29,15 +31,14 @@ public interface MessageDao {
   void updateMessageStatus(@Param("id") Long id, @Param("status") String status);
 
   // 분석되지 않은 원문과 재생성 답변을 이전 값 확인 후 함께 갱신한다.
-  int updateOwnerMessageReply(@Param("ownerEmail") String ownerEmail, @Param("sessionId") Long sessionId, @Param("id") Long id, @Param("userText") String userText, @Param("assistantText") String assistantText, @Param("previousUserText") String previousUserText, @Param("previousAssistantText") String previousAssistantText, @Param("metadata") String metadata, @Param("embedding") String embedding);
+  int updateOwnerMessageReply(@Param("ownerEmail") String ownerEmail, @Param("message") SessionMessages message, @Param("previousUserText") String previousUserText, @Param("previousAssistantText") String previousAssistantText);
 
   // ------------------------------------------------------------------------------------------------------------------
   // delete (논리 삭제 / 물리 삭제)
   // ------------------------------------------------------------------------------------------------------------------
 
   // 논리 삭제: 분석 전 본인 소유자 발언에 삭제 시각을 기록한다.
-  int deleteOwnerMessage(@Param("ownerEmail") String ownerEmail,
-      @Param("sessionId") Long sessionId, @Param("id") Long id);
+  int deleteOwnerMessage(@Param("ownerEmail") String ownerEmail, @Param("message") SessionMessages message);
 
   // 논리 삭제: 본인 대변인 대화의 질문·답변 쌍에 삭제 시각을 기록한다.
   int deleteViewerMessage(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail, @Param("sessionId") Long sessionId, @Param("id") Long id);

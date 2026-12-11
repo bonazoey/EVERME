@@ -1,7 +1,7 @@
 package com.example.everme.access.service;
 
 import com.example.everme.access.dao.AccessGrantDao;
-import com.example.everme.conversation.dao.SessionDao;
+import com.example.everme.conversation.dao.SessionsDao;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,10 +16,10 @@ public class ConversationAccessService {
   // 본인 클론은 모든 등급(L4)까지 이용할 수 있다.
   public static final int OWNER_LEVEL = 4;
 
-  private final ObjectProvider<SessionDao> sessions;
+  private final ObjectProvider<SessionsDao> sessions;
   private final ObjectProvider<AccessGrantDao> grants;
 
-  public ConversationAccessService(ObjectProvider<SessionDao> sessions, ObjectProvider<AccessGrantDao> grants) {
+  public ConversationAccessService(ObjectProvider<SessionsDao> sessions, ObjectProvider<AccessGrantDao> grants) {
     this.sessions = sessions;
     this.grants = grants;
   }
@@ -70,7 +70,7 @@ public class ConversationAccessService {
   // 로그인 이용자가 참여하는 대변인 대화인지만 확인하고 소유자 이메일을 반환한다(권한은 확인하지 않음).
   // 권한 거부도 접근 이력에 남겨야 하는 경로가 소유자를 먼저 알고 권한은 따로 확인할 때 쓴다.
   public String requireParticipantConversationOwner(String viewerEmail, Long conversationId) {
-    SessionDao dao = sessions.getIfAvailable();
+    SessionsDao dao = sessions.getIfAvailable();
     if (dao == null) {
       throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "대화 서비스 이관이 필요합니다.");
     }

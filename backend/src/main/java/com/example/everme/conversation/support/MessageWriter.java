@@ -4,9 +4,9 @@ import java.util.List;
 
 import com.example.everme.common.JsonUtils;
 import com.example.everme.common.Vectors;
-import com.example.everme.conversation.dao.SessionDao;
+import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.exception.ApiException;
-import com.example.everme.conversation.dao.MessageDao;
+import com.example.everme.conversation.dao.SessionMessagesDao;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.Map;
@@ -15,11 +15,11 @@ import org.springframework.stereotype.Component;
 // 사용자·정보이용자 원문의 공통 저장 형식을 구성하는 내부 협력 객체다.
 @Component
 public class MessageWriter {
-  private final SessionDao sessionDao;
-  private final MessageDao messageDao;
+  private final SessionsDao sessionDao;
+  private final SessionMessagesDao messageDao;
   private final ObjectMapper json;
 
-  public MessageWriter(SessionDao sessionDao, MessageDao messageDao, ObjectMapper json) {
+  public MessageWriter(SessionsDao sessionDao, SessionMessagesDao messageDao, ObjectMapper json) {
     this.sessionDao = sessionDao;
     this.messageDao = messageDao;
     this.json = json;

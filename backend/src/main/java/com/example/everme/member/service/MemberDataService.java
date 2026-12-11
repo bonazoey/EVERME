@@ -8,7 +8,7 @@ import com.example.everme.ai.AiSchemas;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.common.SqlIdentifiers;
 import com.example.everme.member.dao.MemberDao;
-import com.example.everme.conversation.dao.SessionDao;
+import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.exception.ApiException;
 import com.example.everme.clone.prompt.AnalysisPrompts;
 import com.example.everme.common.TextValidation;
@@ -32,7 +32,7 @@ import org.slf4j.LoggerFactory;
 @Service
 public class MemberDataService {
     private final MemberDao memberDao;
-    private final SessionDao sessionDao;
+    private final SessionsDao sessionsDao;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
     private final AiSchemas schemas;
@@ -44,10 +44,10 @@ public class MemberDataService {
                 return thread;
             });
 
-    public MemberDataService(MemberDao memberDao, SessionDao sessionDao, ObjectMapper json, TransactionTemplate tx,
+    public MemberDataService(MemberDao memberDao, SessionsDao sessionsDao, ObjectMapper json, TransactionTemplate tx,
             AiSchemas schemas, Ai ai) {
         this.memberDao = memberDao;
-        this.sessionDao = sessionDao;
+        this.sessionsDao = sessionsDao;
         this.json = json;
         this.tx = tx;
         this.schemas = schemas;
@@ -166,7 +166,7 @@ public class MemberDataService {
 
     // 선택한 소유자의 사용자 대화 세션인지 확인한다.
     public Map<String, Object> requireOwnerSession(String email, Long sessionId) {
-        Map<String, Object> row = sessionDao.selectOwnerSession(email, sessionId);
+        Map<String, Object> row = sessionsDao.selectOwnerSession(email, sessionId);
         if (row == null) {
             throw new ApiException(404, "대화 세션을 찾을 수 없습니다.");
         }

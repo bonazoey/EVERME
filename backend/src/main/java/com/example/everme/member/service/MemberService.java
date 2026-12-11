@@ -37,10 +37,10 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.example.everme.member.dao.MemberDao;
-import com.example.everme.member.dao.AuthSessionDao;
+import com.example.everme.member.dao.AuthSessionsDao;
 import com.example.everme.conversation.dao.MemoryDao;
-import com.example.everme.conversation.dao.MessageDao;
-import com.example.everme.conversation.dao.SessionDao;
+import com.example.everme.conversation.dao.SessionMessagesDao;
+import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.member.support.MailLinkToken;
 import com.example.everme.member.entity.Member;
 
@@ -52,10 +52,10 @@ import lombok.extern.slf4j.Slf4j;
 public class MemberService {
     // 필드
     private final MemberDao memberDao;
-    private final AuthSessionDao authSessionDao;
+    private final AuthSessionsDao authSessionsDao;
     // 데이터 내보내기용 DAO. 빈이 없는 환경에서는 null이며 내보내기만 막는다.
-    private final SessionDao sessionDao;
-    private final MessageDao messageDao;
+    private final SessionsDao sessionsDao;
+    private final SessionMessagesDao sessionMessagesDao;
     private final MemoryDao memoryDao;
     private final EvermeSettingsService evermeSettingsService;
     private final TransactionTemplate tx;
@@ -72,16 +72,16 @@ public class MemberService {
     private final Map<String, MailLinkToken> recoveryTokens = new HashMap<>();
 
     // 생성자
-    public MemberService(MemberDao memberDao, EvermeSettingsService evermeSettingsService, @Nullable SessionDao sessionDao, @Nullable MessageDao messageDao,
-            @Nullable MemoryDao memoryDao, AuthSessionDao authSessionDao, TransactionTemplate tx, JavaMailSender mail,
+    public MemberService(MemberDao memberDao, EvermeSettingsService evermeSettingsService, @Nullable SessionsDao sessionsDao, @Nullable SessionMessagesDao sessionMessagesDao,
+            @Nullable MemoryDao memoryDao, AuthSessionsDao authSessionsDao, TransactionTemplate tx, JavaMailSender mail,
             @Value("${spring.mail.username:}") String sender,
             @Value("${app.frontend-url:http://localhost:3000}") String baseUrl) {
         this.memberDao = memberDao;
         this.evermeSettingsService = evermeSettingsService;
-        this.sessionDao = sessionDao;
-        this.messageDao = messageDao;
+        this.sessionsDao = sessionsDao;
+        this.sessionMessagesDao = sessionMessagesDao;
         this.memoryDao = memoryDao;
-        this.authSessionDao = authSessionDao;
+        this.authSessionsDao = authSessionsDao;
         this.tx = tx;
         this.mail = mail;
         this.sender = sender;
@@ -91,14 +91,14 @@ public class MemberService {
     // 회원의 대화방·메시지·기억을 내려받을 JSON 구조로 모은다.
     @Transactional(readOnly = true)
     public Map<String, Object> exportData(String email) {
-        if (sessionDao == null || messageDao == null || memoryDao == null) {
+        if (sessionsDao == null || sessionMessagesDao == null || memoryDao == null) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "내보내기 서비스를 사용할 수 없습니다.");
         }
         List<Map<String, Object>> conversations = new ArrayList<>();
-        for (Map<String, Object> session : sessionDao.selectAllOwnerSessions(email)) {
+        for (Map<String, Object> session : sessionsDao.selectAllOwnerSessions(email)) {
             Long id = ((Number) session.get("id")).longValue();
             List<Map<String, Object>> turns = new ArrayList<>();
-            for (Map<String, Object> message : messageDao.selectAllSessionMessages(id)) {
+            for (Map<String, Object> message : sessionMessagesDao.selectAllSessionMessages(id)) {
                 Map<String, Object> turn = new LinkedHashMap<>();
                 turn.put("id", message.get("id"));
                 turn.put("createdAt", message.get("created_at"));
@@ -126,9 +126,9 @@ public class MemberService {
     // 로그인·토큰 갱신과 같은 회원 잠금을 사용해 세션 폐기와의 경합을 막는다.
     public synchronized boolean withdraw(String email) {
         boolean withdrawn = Boolean.TRUE.equals(tx.execute(status -> {
-            if (authSessionDao.selectMemberEmailForUpdate(email) == null) return false;
+            if (authSessionsDao.selectMemberEmailForUpdate(email) == null) return false;
             if (memberDao.deleteMember(email) != 1) return false;
-            authSessionDao.deleteAllSessions(email);
+            authSessionsDao.deleteAllSessions(email);
             return true;
         }));
         if (!withdrawn) return false;
@@ -316,11 +316,11 @@ public class MemberService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "재설정 링크가 만료되었거나 유효하지 않습니다.");
         }
         tx.executeWithoutResult(status -> {
-            if (authSessionDao.selectMemberEmailForUpdate(entry.getEmail()) == null
+            if (authSessionsDao.selectMemberEmailForUpdate(entry.getEmail()) == null
                     || memberDao.updatePassword(entry.getEmail(), passwordEncoder.encode(password)) != 1) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "유효하지 않은 링크입니다.");
             }
-            authSessionDao.deleteAllSessions(entry.getEmail());
+            authSessionsDao.deleteAllSessions(entry.getEmail());
         });
         // DB 커밋 성공 후에만 일회용 링크를 소모한다.
         resetTokens.remove(key);

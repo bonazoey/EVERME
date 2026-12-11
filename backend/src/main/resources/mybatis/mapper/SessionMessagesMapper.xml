@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.conversation.dao.MessageDao">
+<mapper namespace="com.example.everme.conversation.dao.SessionMessagesDao">
     <sql id="contextColumns"><![CDATA[
     id, session_id, sequence_no, created_at, status, metadata::text, pair_no::int AS ordinal, user_text, assistant_text, access_level
   ]]></sql>
@@ -40,14 +40,14 @@
   ]]></update>
 
     <update id="updateOwnerMessageReply"><![CDATA[
-    UPDATE session_messages m SET user_text=#{userText}, assistant_text=#{assistantText},
-      content=COALESCE('ASSISTANT: ' || NULLIF(CAST(#{metadata} AS jsonb)->'response'->>'openingQuestion','') || E'\n','')
-        || 'USER: ' || #{userText} || E'\nASSISTANT: ' || #{assistantText},
-      metadata=m.metadata || CAST(#{metadata} AS jsonb),
-      access_level=(CAST(#{metadata} AS jsonb)->>'access_level')::int,
-      assistant_received_at=now(), embedding=CAST(#{embedding,jdbcType=VARCHAR} AS vector)
+    UPDATE session_messages m SET user_text=#{message.userText}, assistant_text=#{message.assistantText},
+      content=COALESCE('ASSISTANT: ' || NULLIF(CAST(#{message.metadata} AS jsonb)->'response'->>'openingQuestion','') || E'\n','')
+        || 'USER: ' || #{message.userText} || E'\nASSISTANT: ' || #{message.assistantText},
+      metadata=m.metadata || CAST(#{message.metadata} AS jsonb),
+      access_level=(CAST(#{message.metadata} AS jsonb)->>'access_level')::int,
+      assistant_received_at=now(), embedding=CAST(#{message.embedding,jdbcType=VARCHAR} AS vector)
     FROM sessions s
-    WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.session_id=m.session_id
+    WHERE m.id=#{message.id} AND m.session_id=#{message.sessionId} AND s.session_id=m.session_id
       AND s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active=true
       AND m.status='pending' AND m.metadata->>'deleted_at' IS NULL
       AND m.user_text=#{previousUserText} AND m.assistant_text=#{previousAssistantText}
@@ -64,7 +64,7 @@
     <update id="deleteOwnerMessage"><![CDATA[
     UPDATE session_messages m SET metadata=jsonb_set(m.metadata,'{deleted_at}',to_jsonb(now()::text))
     FROM sessions s
-    WHERE m.id=#{id} AND m.session_id=#{sessionId} AND s.session_id=m.session_id
+    WHERE m.id=#{message.id} AND m.session_id=#{message.sessionId} AND s.session_id=m.session_id
       AND s.owner_email=#{ownerEmail} AND s.conversation_type='owner' AND s.is_active=true
       AND m.status='pending' AND m.metadata->>'deleted_at' IS NULL
       AND COALESCE((m.metadata->>'synthetic')::boolean,false)=false

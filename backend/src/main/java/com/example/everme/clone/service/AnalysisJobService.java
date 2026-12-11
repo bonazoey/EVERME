@@ -4,8 +4,8 @@ import com.example.everme.common.JsonUtils;
 import com.example.everme.clone.dao.AnalysisJobDao;
 import com.example.everme.clone.entity.AnalysisJobs;
 import com.example.everme.clone.entity.AnalysisJobItems;
-import com.example.everme.conversation.dao.MessageDao;
-import com.example.everme.conversation.dao.SessionDao;
+import com.example.everme.conversation.dao.SessionMessagesDao;
+import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.exception.ApiException;
 import com.example.everme.clone.support.AnalysisSegment;
 import com.example.everme.clone.support.AnalysisJobEvents;
@@ -39,8 +39,8 @@ public class AnalysisJobService {
     private static final int MIN_ASSESSMENT_PAIRS = 20; // 평가는 원문 분석이 최소 20쌍 쌓이면 진행
     private static final int MAX_ASSESSMENT_PAIRS = 100; // 평가는 원문 분석 최대 100쌍 까지 한 번에 진행
     private final AnalysisJobDao jobs;
-    private final SessionDao sessions;
-    private final MessageDao messages;
+    private final SessionsDao sessions;
+    private final SessionMessagesDao messages;
     private final AnalysisService analysis;
     private final AssessmentService assessments;
     private final ObjectMapper json;
@@ -62,7 +62,7 @@ public class AnalysisJobService {
         }
     }
 
-    public AnalysisJobService(AnalysisJobDao jobs, SessionDao sessions, MessageDao messages, AnalysisService analysis,
+    public AnalysisJobService(AnalysisJobDao jobs, SessionsDao sessions, SessionMessagesDao messages, AnalysisService analysis,
             AssessmentService assessments, ObjectMapper json, TransactionTemplate tx, AnalysisJobEvents events) {
         this.jobs = jobs;
         this.sessions = sessions;

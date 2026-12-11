@@ -43,8 +43,8 @@ import org.springframework.stereotype.Service;
 import com.example.everme.ai.Ai;
 import com.example.everme.common.Vectors;
 import com.example.everme.conversation.dao.MemoryDao;
-import com.example.everme.conversation.dao.MessageDao;
-import com.example.everme.conversation.dao.SessionDao;
+import com.example.everme.conversation.dao.SessionMessagesDao;
+import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.exception.ApiException;
 import com.example.everme.conversation.support.MessageWriter;
 import com.example.everme.conversation.support.KnowledgeToolSession;
@@ -56,8 +56,8 @@ public class ConversationKnowledgeService {
   private static final String ACCESS_LEVEL_KEY = "access_level";
   private final PgVectorStore context;
   private final PgVectorStore memory;
-  private final SessionDao sessionDao;
-  private final MessageDao messageDao;
+  private final SessionsDao sessionDao;
+  private final SessionMessagesDao messageDao;
   private final MemoryDao memoryDao;
   private final Ai ai;
   private final EvidenceDao evidenceDao;
@@ -79,7 +79,7 @@ public class ConversationKnowledgeService {
   });
 
   public ConversationKnowledgeService(@Qualifier("sessionMessageStore") PgVectorStore context,
-      @Qualifier("memoryStore") PgVectorStore memory, SessionDao sessionDao, MessageDao messageDao, MemoryDao memoryDao,
+      @Qualifier("memoryStore") PgVectorStore memory, SessionsDao sessionDao, SessionMessagesDao messageDao, MemoryDao memoryDao,
       Ai ai, ConversationSearchDao knowledge, ObjectMapper json, AiSchemas schemas, TransactionTemplate tx,
       ConversationAccessService access, EvidenceDao evidenceDao) {
     this.context = context;

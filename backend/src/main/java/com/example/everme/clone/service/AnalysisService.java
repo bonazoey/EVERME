@@ -26,9 +26,9 @@ import com.example.everme.ai.AiSchemas;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.common.SqlIdentifiers;
 import com.example.everme.member.dao.MemberDao;
-import com.example.everme.conversation.dao.MessageDao;
+import com.example.everme.conversation.dao.SessionMessagesDao;
 import com.example.everme.clone.dao.ProfileDao;
-import com.example.everme.conversation.dao.SessionDao;
+import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.exception.ApiException;
 import com.example.everme.clone.prompt.AnalysisPrompts;
 import com.example.everme.clone.support.Catalog;
@@ -41,8 +41,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public class AnalysisService {
     private static final Logger log = LoggerFactory.getLogger(AnalysisService.class);
     private final MemberDao memberDao;
-    private final SessionDao sessionDao;
-    private final MessageDao messageDao;
+    private final SessionsDao sessionDao;
+    private final SessionMessagesDao messageDao;
     private final MemberDataService records;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
@@ -54,7 +54,7 @@ public class AnalysisService {
     private final ConversationKnowledgeService memory;
 
     // 대화 조회, AI 분석, 프로필 저장에 필요한 객체를 전달받는다.
-    public AnalysisService(MemberDao memberDao, SessionDao sessionDao, MessageDao messageDao, MemberDataService records,
+    public AnalysisService(MemberDao memberDao, SessionsDao sessionDao, SessionMessagesDao messageDao, MemberDataService records,
             ObjectMapper json, TransactionTemplate tx, Catalog catalog, AiSchemas schemas, Ai ai, Validation validation,
             ProfileDao profileDao, ConversationKnowledgeService memory) {
         this.memberDao = memberDao;

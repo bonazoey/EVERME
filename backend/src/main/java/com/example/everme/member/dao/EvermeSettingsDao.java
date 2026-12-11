@@ -5,6 +5,8 @@ import java.util.Map;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import com.example.everme.member.entity.EvermeSettings;
+
 @Mapper
 public interface EvermeSettingsDao {
 
@@ -23,7 +25,7 @@ public interface EvermeSettingsDao {
     // ------------------------------------------------------------------------------------------------------------------
 
     // 회원의 음성 코드를 변경한다.
-    int updateEvermeSettings(@Param("memberEmail") String memberEmail, @Param("voiceCode") String voiceCode);
+    int updateEvermeSettings(@Param("settings") EvermeSettings settings);
 
     // ------------------------------------------------------------------------------------------------------------------
     // select

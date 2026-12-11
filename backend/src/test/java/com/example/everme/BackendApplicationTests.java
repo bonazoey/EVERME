@@ -19,9 +19,9 @@ class BackendApplicationTests {
     @org.springframework.beans.factory.annotation.Autowired
     org.mybatis.spring.SqlSessionTemplate sql;
     @org.springframework.beans.factory.annotation.Autowired
-    com.example.everme.conversation.dao.SessionDao sessions;
+    com.example.everme.conversation.dao.SessionsDao sessions;
     @org.springframework.beans.factory.annotation.Autowired
-    com.example.everme.conversation.dao.MessageDao messages;
+    com.example.everme.conversation.dao.SessionMessagesDao messages;
     @org.springframework.beans.factory.annotation.Autowired
     com.example.everme.conversation.service.CloneConversationService clones;
     @org.springframework.beans.factory.annotation.Autowired
@@ -93,9 +93,9 @@ class BackendApplicationTests {
         org.junit.jupiter.api.Assertions.assertEquals(3, summaries.getFirst().getSegmentNo());
         org.junit.jupiter.api.Assertions.assertEquals(0, sessions.updateViewerSessionTopic("owner", "other", 1L, "wrong"));
         org.junit.jupiter.api.Assertions.assertEquals(0, sessions.updateViewerSessionTopic("owner", "owner", 2L, "wrong"));
-        org.junit.jupiter.api.Assertions.assertEquals(1, sessions.updateOwnerSessionAutoTopic("owner", 2L, "owner auto"));
-        org.junit.jupiter.api.Assertions.assertEquals(1, sessions.updateOwnerSessionTopic("owner", 2L, "owner manual"));
-        org.junit.jupiter.api.Assertions.assertEquals(0, sessions.updateOwnerSessionAutoTopic("owner", 2L, "late owner auto"));
+        org.junit.jupiter.api.Assertions.assertEquals(1, sessions.updateOwnerSessionAutoTopic(ownerSession(2L, "owner auto")));
+        org.junit.jupiter.api.Assertions.assertEquals(1, sessions.updateOwnerSessionTopic(ownerSession(2L, "owner manual")));
+        org.junit.jupiter.api.Assertions.assertEquals(0, sessions.updateOwnerSessionAutoTopic(ownerSession(2L, "late owner auto")));
         org.junit.jupiter.api.Assertions.assertEquals(1, sessions.updateViewerSessionAutoTopic("owner", "viewer", 1L, "auto title"));
         org.junit.jupiter.api.Assertions.assertEquals(1, sessions.updateViewerSessionTopic("owner", "viewer", 1L, "manual title"));
         org.junit.jupiter.api.Assertions.assertEquals(0, sessions.updateViewerSessionAutoTopic("owner", "viewer", 1L, "late auto title"));
@@ -207,4 +207,13 @@ class BackendApplicationTests {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.message").exists());
     }
 
+
+    // owner 회원의 대화방 엔티티를 만든다.
+    private static com.example.everme.conversation.entity.Sessions ownerSession(Long sessionId, String topic) {
+        com.example.everme.conversation.entity.Sessions session = new com.example.everme.conversation.entity.Sessions();
+        session.setSessionId(sessionId);
+        session.setOwnerEmail("owner");
+        session.setTopic(topic);
+        return session;
+    }
 }

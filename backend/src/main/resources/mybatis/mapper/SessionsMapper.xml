@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
-<mapper namespace="com.example.everme.conversation.dao.SessionDao">
+<mapper namespace="com.example.everme.conversation.dao.SessionsDao">
   <sql id="sessionColumns"><![CDATA[
     session_id AS id, owner_email AS member_email, viewer_email, conversation_type, topic AS stored_topic,
     COALESCE(NULLIF(btrim(topic), ''), (SELECT left(regexp_replace(m.user_text, '\s+', ' ', 'g'), 30)
@@ -22,7 +22,7 @@
   <!-- insert -->
   <insert id="insertOwnerSession"><![CDATA[
     INSERT INTO sessions(session_id,owner_email,viewer_email,conversation_type,topic)
-    VALUES(#{sessionId},#{ownerEmail},#{ownerEmail},'owner',#{topic})
+    VALUES(#{session.sessionId},#{session.ownerEmail},#{session.ownerEmail},'owner',#{session.topic})
   ]]></insert>
 
   <insert id="insertViewerSession"><![CDATA[
@@ -38,16 +38,16 @@
   ]]></update>
 
   <update id="updateOwnerSessionAutoTopic"><![CDATA[
-    UPDATE sessions SET topic=#{topic}
-    WHERE session_id=#{sessionId} AND owner_email=#{ownerEmail} AND conversation_type='owner' AND is_active=true
+    UPDATE sessions SET topic=#{session.topic}
+    WHERE session_id=#{session.sessionId} AND owner_email=#{session.ownerEmail} AND conversation_type='owner' AND is_active=true
       AND COALESCE(analysis->>'topicSource','') != 'manual'
       AND (COALESCE(btrim(topic),'')='' OR analysis->>'topicSource'='provisional')
   ]]></update>
 
   <update id="updateOwnerSessionTopic"><![CDATA[
-    UPDATE sessions SET topic=#{topic},
+    UPDATE sessions SET topic=#{session.topic},
       analysis=jsonb_set(COALESCE(analysis,'{}'::jsonb),'{topicSource}','"manual"'::jsonb)
-    WHERE session_id=#{sessionId} AND owner_email=#{ownerEmail} AND conversation_type='owner' AND is_active=true
+    WHERE session_id=#{session.sessionId} AND owner_email=#{session.ownerEmail} AND conversation_type='owner' AND is_active=true
   ]]></update>
 
   <update id="updateViewerSessionTopic"><![CDATA[
@@ -67,12 +67,12 @@
   <!-- delete (논리 삭제 / 물리 삭제) -->
   <update id="deleteOwnerSession"><![CDATA[
     UPDATE sessions SET is_active=false
-    WHERE session_id=#{sessionId} AND owner_email=#{ownerEmail} AND conversation_type='owner' AND is_active=true
+    WHERE session_id=#{session.sessionId} AND owner_email=#{session.ownerEmail} AND conversation_type='owner' AND is_active=true
   ]]></update>
 
   <update id="deleteEmptyOwnerSession"><![CDATA[
     UPDATE sessions s SET is_active=false
-    WHERE s.session_id=#{sessionId} AND s.owner_email=#{ownerEmail}
+    WHERE s.session_id=#{session.sessionId} AND s.owner_email=#{session.ownerEmail}
       AND s.conversation_type='owner' AND s.is_active=true
       AND NOT EXISTS (SELECT 1 FROM session_messages m
         WHERE m.session_id=s.session_id AND m.metadata->>'deleted_at' IS NULL

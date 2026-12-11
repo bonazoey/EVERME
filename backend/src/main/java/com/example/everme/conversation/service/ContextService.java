@@ -13,8 +13,8 @@ import com.example.everme.ai.Ai;
 import com.example.everme.ai.AiSchemas;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.conversation.dao.ContextDao;
-import com.example.everme.conversation.dao.MessageDao;
-import com.example.everme.conversation.dao.SessionDao;
+import com.example.everme.conversation.dao.SessionMessagesDao;
+import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.conversation.entity.Context;
 import com.example.everme.conversation.entity.ContextSummaries;
 import com.example.everme.exception.ApiException;
@@ -26,8 +26,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 @Service
 public class ContextService {
   // 필드
-  private final SessionDao sessionDao;
-  private final MessageDao messageDao;
+  private final SessionsDao sessionDao;
+  private final SessionMessagesDao messageDao;
   private final ContextDao contextDao;
   private final MemberDataService records;
   private final Ai ai;
@@ -37,7 +37,7 @@ public class ContextService {
 
   // 생성자
   public ContextService(
-      SessionDao sessionDao, MessageDao messageDao, ContextDao contextDao,
+      SessionsDao sessionDao, SessionMessagesDao messageDao, ContextDao contextDao,
       MemberDataService records,
       Ai ai,
       AiSchemas schemas,

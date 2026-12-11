@@ -6,7 +6,7 @@ import com.example.everme.ai.Ai;
 import com.example.everme.ai.AiSchemas;
 import com.example.everme.common.AiUsage;
 import com.example.everme.common.JsonUtils;
-import com.example.everme.conversation.dao.MessageDao;
+import com.example.everme.conversation.dao.SessionMessagesDao;
 import com.example.everme.clone.dao.ProfileDao;
 import com.example.everme.clone.entity.CloneAssessments;
 import com.example.everme.exception.ApiException;
@@ -38,7 +38,7 @@ public class AssessmentService {
     private static final List<String> LEVELS = List.of("유효한 근거 없음", "단편적 언급", "구체적 사례나 조건 일부", "여러 독립 사례와 상황·조건", "다양한 사례와 경계 조건·예외까지 확인");
     private final AnalysisService analysis;
     private final ProfileDao profileDao;
-    private final MessageDao messageDao;
+    private final SessionMessagesDao messageDao;
     private final MemberDataService records;
     private final TransactionTemplate tx;
     private final Ai ai;
@@ -46,7 +46,7 @@ public class AssessmentService {
     private final Catalog catalog;
 
     // 프로필 조회, AI 평가, 결과 저장에 필요한 객체를 전달받는다.
-    public AssessmentService(AnalysisService analysis, ProfileDao profileDao, MessageDao messageDao,
+    public AssessmentService(AnalysisService analysis, ProfileDao profileDao, SessionMessagesDao messageDao,
             MemberDataService records, TransactionTemplate tx, Ai ai, AiSchemas schemas, Catalog catalog) {
         this.analysis = analysis;
         this.profileDao = profileDao;

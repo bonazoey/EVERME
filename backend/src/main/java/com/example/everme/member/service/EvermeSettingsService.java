@@ -34,7 +34,7 @@ public class EvermeSettingsService {
     @Transactional
     public void saveSettings(EvermeSettings settings) {
         evermeSettingsDao.insertEvermeSettings(settings.getMemberEmail());
-        evermeSettingsDao.updateEvermeSettings(settings.getMemberEmail(), settings.getVoiceCode());
+        evermeSettingsDao.updateEvermeSettings(settings);
     }
 
     // 음성 응답에 사용할 회원의 음성 코드를 조회한다. 설정 행이 없으면 기본 목소리(marin)다.

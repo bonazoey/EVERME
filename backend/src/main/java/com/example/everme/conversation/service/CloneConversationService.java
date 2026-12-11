@@ -22,8 +22,8 @@ import com.example.everme.ai.AiSchemas;
 import com.example.everme.ai.OpenAiClient;
 import com.example.everme.common.JsonUtils;
 import com.example.everme.common.Log;
-import com.example.everme.conversation.dao.SessionDao;
-import com.example.everme.conversation.dao.MessageDao;
+import com.example.everme.conversation.dao.SessionsDao;
+import com.example.everme.conversation.dao.SessionMessagesDao;
 import com.example.everme.conversation.dao.EvidenceDao;
 import com.example.everme.conversation.entity.SessionMessages;
 import com.example.everme.conversation.entity.Sessions;
@@ -53,8 +53,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 // 정보이용자 대화와 대변인 답변·근거 확인을 조율한다.
 @Service
 public class CloneConversationService {
-  private final SessionDao sessionDao;
-  private final MessageDao messageDao;
+  private final SessionsDao sessionDao;
+  private final SessionMessagesDao messageDao;
   private final MemberDataService records;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
@@ -68,7 +68,7 @@ public class CloneConversationService {
   private final CloneTools cloneTools;
   private final EvidenceDao evidenceDao;
 
-  public CloneConversationService(SessionDao sessionDao, MessageDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, ContextService contexts, MessageWriter messages, Ai ai, ConversationTitles titles, Catalog catalog, AiSchemas schemas, ConversationKnowledgeService memory, CloneTools cloneTools, EvidenceDao evidenceDao) {
+  public CloneConversationService(SessionsDao sessionDao, SessionMessagesDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, ContextService contexts, MessageWriter messages, Ai ai, ConversationTitles titles, Catalog catalog, AiSchemas schemas, ConversationKnowledgeService memory, CloneTools cloneTools, EvidenceDao evidenceDao) {
     this.sessionDao = sessionDao;
     this.messageDao = messageDao;
     this.records = records;
