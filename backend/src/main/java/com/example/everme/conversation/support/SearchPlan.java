@@ -20,6 +20,9 @@ public final class SearchPlan {
   private final List<String> keywords;
   private final String scope;
   private final boolean clarification;
+  // 대변인 전용: 검색어 생성이 지시 대상을 하나로 정하지 못했다고 답한 경우와 그때 만든 되묻기 문장.
+  private boolean askBack;
+  private String clarifyQuestion = "";
   private long inputTokens;
   private long outputTokens;
   private long cachedTokens;
@@ -37,6 +40,8 @@ public final class SearchPlan {
   public List<String> keywords() { return keywords; }
   public String scope() { return scope; }
   public boolean needsClarification() { return clarification; }
+  public boolean askBack() { return askBack; }
+  public String clarifyQuestion() { return clarifyQuestion; }
   public long inputTokens() { return inputTokens; }
   public long outputTokens() { return outputTokens; }
   public long cachedTokens() { return cachedTokens; }
@@ -61,38 +66,65 @@ public final class SearchPlan {
   // 문맥으로 보완 필요 여부를 판단하되 완결된 질문의 검색 문자열은 서버에서 원문으로 강제한다.
   public static SearchPlan prepare(Ai ai, AiSchemas schemas, String question, Map<String, Object> context,
       BooleanSupplier cancelled) {
+    return prepare(ai, schemas, question, context, cancelled, "generation", false);
+  }
+
+  // 대변인 전용: 문맥 보완 필요 판단만 답변 모델(answer 단계)로 빠르게 하고, 드물게 쓰는 문맥 검색어 생성은 기존 generation 단계 그대로 둔다.
+  // 참고할 이전 대화가 없으면 판단 호출 없이 원문으로 검색한다. 이때 판단 모델이 문맥 필요로 답해도 아래 대체 규칙으로 가므로 그 규칙을 바로 적용한다.
+  // 검색어 생성이 대상을 하나로 정하지 못했다고 답하면(resolved=false) 그 되묻기 문장을 담아 askBack으로 돌려준다.
+  // 그 밖의 실패(형식 오류 등)는 모호함이 아니라 오류라서, 지시어가 없는 질문은 막지 않고 원문으로 검색한다.
+  public static SearchPlan prepareForViewer(Ai ai, AiSchemas schemas, String question, Map<String, Object> context,
+      BooleanSupplier cancelled) {
+    return prepare(ai, schemas, question, context, cancelled, "answer", true);
+  }
+
+  private static SearchPlan prepare(Ai ai, AiSchemas schemas, String question, Map<String, Object> context,
+      BooleanSupplier cancelled, String stage, boolean viewer) {
     long started = System.nanoTime();
     List<Ai.Result> usage = new ArrayList<>();
     SearchPlan plan;
-    boolean resolving = false, restored = false, fallback = false;
-    String resolved = question;
+    boolean resolving = false, restored = false, fallback = false, skipped = false, askBack = false;
+    String resolved = question, clarifyQuestion = "";
     try {
       Map<String, Object> sources = referenceSources(context);
-      Map<String, Object> input = Map.of("question", question, "references", sources);
-      Map<String, Object> decision = call(ai, KnowledgePrompts.SEARCH_QUESTION_DECISION,
-          input, schemas.searchQuestionDecision(), cancelled, usage);
-      if (!(decision.get("needsContext") instanceof Boolean))
-        throw new IllegalArgumentException("검색 질문 판정 형식 오류");
-      resolving = Boolean.TRUE.equals(decision.get("needsContext"));
-      if (resolving) {
-        if (sources.isEmpty()) throw new IllegalArgumentException("문맥 없음");
-        Map<String, Object> generated = call(ai, KnowledgePrompts.CONTEXTUAL_SEARCH_QUERY,
-            input, schemas.contextualSearchQuery(), cancelled, usage);
-        resolved = validateContextualQuery(generated, sources);
-        restored = true;
+      if (viewer && sources.isEmpty()) {
+        skipped = true;
+        plan = new SearchPlan(question, List.of(), "RECENT", unclearTarget(question));
+      } else {
+        Map<String, Object> input = Map.of("question", question, "references", sources);
+        Map<String, Object> decision = call(ai, stage, KnowledgePrompts.SEARCH_QUESTION_DECISION,
+            input, schemas.searchQuestionDecision(), cancelled, usage);
+        if (!(decision.get("needsContext") instanceof Boolean))
+          throw new IllegalArgumentException("검색 질문 판정 형식 오류");
+        resolving = Boolean.TRUE.equals(decision.get("needsContext"));
+        if (resolving) {
+          if (sources.isEmpty()) throw new IllegalArgumentException("문맥 없음");
+          Map<String, Object> generated = call(ai, "generation", KnowledgePrompts.CONTEXTUAL_SEARCH_QUERY,
+              input, schemas.contextualSearchQuery(), cancelled, usage);
+          if (viewer && Boolean.FALSE.equals(generated.get("resolved"))) {
+            askBack = true;
+            clarifyQuestion = clarifyText(generated.get("clarifyQuestion"));
+          } else {
+            resolved = validateContextualQuery(generated, sources);
+            restored = true;
+          }
+        }
+        plan = new SearchPlan(resolved, List.of(), "RECENT", askBack);
       }
-      plan = new SearchPlan(resolved, List.of(), "RECENT", false);
     } catch (RuntimeException failure) {
       checkCancelled(cancelled);
       if (failure instanceof CancellationException) throw failure;
       fallback = true;
-      log.warn("search_plan_fallback req={} resolving={} restored={} reason={}",
-          com.example.everme.common.Log.requestNumber(), resolving, restored, failure.getClass().getSimpleName());
+      log.warn("search_plan_fallback req={} resolving={} restored={} reason={} detail={}",
+          com.example.everme.common.Log.requestNumber(), resolving, restored, failure.getClass().getSimpleName(),
+          failure instanceof IllegalArgumentException ? failure.getMessage() : "");
       // 지시 대상 확인에 실패한 질문은 추측해서 검색하지 않는다.
-      boolean unresolved = !restored && (resolving || question.matches("(?is).*(그 운동|그때|그것|그거|그분|거기|그 사람|that exercise|that time).*" )
-          || question.strip().matches("(?is)(또|다른\\s*(건|것|거)|왜|그래서|그리고|더|그다음|그 다음|그때는|또는|more|why)[?？.!\\s]*"));
+      // 대변인은 모호하다는 답(askBack)을 위에서 따로 받으므로, 여기서는 지시어가 있는 질문만 막는다.
+      boolean unresolved = !restored && ((resolving && !viewer) || unclearTarget(question));
       plan = new SearchPlan(restored ? resolved : question, List.of(), "RECENT", unresolved);
     }
+    plan.askBack = askBack;
+    plan.clarifyQuestion = clarifyQuestion;
     for (Ai.Result result : usage) {
       plan.inputTokens += result.inputTokens();
       plan.outputTokens += result.outputTokens();
@@ -103,14 +135,26 @@ public final class SearchPlan {
     log.info("search_plan req={} questionHash={} queryHash={} restored={} clarification={} scope={} fallback={} elapsedMs={} mode={}",
         com.example.everme.common.Log.requestNumber(), com.example.everme.common.Log.fingerprint(question),
         com.example.everme.common.Log.fingerprint(plan.query), restored, plan.clarification, plan.scope, fallback, plan.elapsedMs,
-        plan.clarification ? "unresolved" : restored ? "contextual" : "original");
+        askBack ? "ask_back" : plan.clarification ? "unresolved" : restored ? "contextual" : skipped ? "original_no_context" : "original");
     return plan;
   }
 
-  private static Map<String, Object> call(Ai ai, String prompt, Map<String, Object> input, Map<String, Object> schema,
+  // 되묻기 문장은 한 문장 길이만 받고, 비었거나 너무 길면 비워 둔다(호출하는 쪽이 기본 문구를 쓴다).
+  private static String clarifyText(Object value) {
+    String text = value instanceof String raw ? raw.strip() : "";
+    return text.length() > 200 ? "" : text;
+  }
+
+  // 이전 대화 없이 지시어나 생략된 후속 질문만 있으면 검색 대상을 추측하지 않는다.
+  private static boolean unclearTarget(String question) {
+    return question.matches("(?is).*(그 운동|그때|그것|그거|그분|거기|그 사람|that exercise|that time).*" )
+        || question.strip().matches("(?is)(또|다른\\s*(건|것|거)|왜|그래서|그리고|더|그다음|그 다음|그때는|또는|more|why)[?？.!\\s]*");
+  }
+
+  private static Map<String, Object> call(Ai ai, String stage, String prompt, Map<String, Object> input, Map<String, Object> schema,
       BooleanSupplier cancelled, List<Ai.Result> usage) {
     checkCancelled(cancelled);
-    Ai.Result result = ai.structured("generation", prompt, input, schema);
+    Ai.Result result = ai.structured(stage, prompt, input, schema);
     if (result != null) usage.add(result);
     checkCancelled(cancelled);
     if (result == null || result.data() == null) throw new IllegalArgumentException("검색 조건 없음");

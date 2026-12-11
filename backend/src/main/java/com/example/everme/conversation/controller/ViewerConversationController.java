@@ -194,7 +194,8 @@ public class ViewerConversationController {
         SseEmitter emitter = new SseEmitter(180_000L);
         // 화면이 다른 대화로 옮겨 연결을 끊어도 답변은 끝까지 만들어 저장한다. 중지 요청(stopStream)만 생성을 멈춘다.
         ViewerAnswerControl control = new ViewerAnswerControl(viewer, conversationId, requestId, request.getContent(),
-                stage -> sendQuietly(emitter, "status", Map.of("stage", stage)));
+                // 진행 알림: 현재 단계와 지금까지의 단계 목록(시작 시각·찾은 건수). 화면은 이 목록을 그대로 그린다.
+                progress -> sendQuietly(emitter, "status", progress));
         // 검증 전 초안(지금까지의 답변 문장 전체). 화면은 "확인 전"으로 보여 주고 done이 오면 바꿔 끼운다.
         control.onDraft(text -> sendQuietly(emitter, "draft", Map.of("text", text)));
         if (activeAnswers.putIfAbsent(requestId, control) != null) {
@@ -259,7 +260,7 @@ public class ViewerConversationController {
     }
 
     // 이 대화에서 아직 만들고 있는 내 답변을 조회한다. 다른 대화를 보다 돌아온 화면이 "답변 생성 중"을 다시 보여 줄 때 쓴다.
-    // 진행 중이면 pending=true와 요청 ID·질문·현재 단계·시작 시각을, 없으면 pending=false만 돌려준다. FR-013, FR-018
+    // 진행 중이면 pending=true와 요청 ID·질문·현재 단계·단계 목록·시작 시각·지난 시간을, 없으면 pending=false만 돌려준다. FR-013, FR-018
     @GetMapping("/{conversationId}/pending")
     public ResponseEntity<ApiResponse> getPendingReply(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId) {
@@ -273,7 +274,10 @@ public class ViewerConversationController {
                     result.put("pending", true);
                     result.put("requestId", control.getRequestId().toString());
                     result.put("question", control.getQuestion());
-                    result.put("stage", control.getStage());
+                    Map<String, Object> progress = control.progress();
+                    result.put("stage", progress.get("stage"));
+                    result.put("steps", progress.get("steps"));
+                    result.put("elapsedMs", progress.get("elapsedMs"));
                     result.put("draft", control.getDraft());
                     result.put("startedAt", control.getStartedAt().toString());
                 }, () -> result.put("pending", false));

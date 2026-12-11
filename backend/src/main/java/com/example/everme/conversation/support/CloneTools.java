@@ -453,12 +453,21 @@ public class CloneTools {
   // 앞뒤 5쌍 창(최대 11쌍)으로 묶어 문서당 3번까지 읽는다. 길면 원문 행과 같은 기준으로 자르고 readConversation 대상으로 남긴다.
   // 짧은 대답 원문의 직전 1쌍을 readConversation(beforePairs=1)과 같은 관계(contextIds·contextOf·position)로 붙이고,
   // 원문 자체는 해석 문맥이 갖춰졌으므로 읽기 필수를 푼다. 직전 문답이 접근 등급 밖이면 읽기 필수로 남긴다.
+  // 대화의 첫 문답은 읽어도 더 나올 직전 문답이 없으므로 읽기 필수를 푼다. 남겨 두면 읽기 대기가 장기기억 전환을 막는다.
   private void inlinePreviousPair(ToolContext context, Map<String, Object> item, String id, Set<String> listed, List<Object> inlined) {
     List<Object> window = retrieval.getConversationWindow(owner(context), (String) context.getContext().get("actorEmail"), false,
         maxAccessLevel(context), Long.valueOf(id), 1, 0);
     Map<String, Object> anchor = null;
     for (Object pair : window) if (id.equals(JsonUtils.text(JsonUtils.path(pair, "messageId")))) anchor = JsonUtils.map(pair);
-    if (anchor == null || JsonUtils.list(anchor.get("contextIds")).isEmpty()) return;
+    if (anchor == null) return;
+    if (JsonUtils.list(anchor.get("contextIds")).isEmpty()) {
+      boolean restricted = window.stream().anyMatch(pair -> JsonUtils.bool(JsonUtils.path(pair, "restricted")));
+      if (!restricted) {
+        item.remove("requiresRead");
+        log.info("knowledge_inline req={} messageId={} firstPair=true", Log.requestNumber(), id);
+      }
+      return;
+    }
     item.put("contextIds", anchor.get("contextIds"));
     item.remove("requiresRead");
     for (Object pair : window) {

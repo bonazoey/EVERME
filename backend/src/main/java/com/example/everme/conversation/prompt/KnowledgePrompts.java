@@ -26,7 +26,10 @@ public final class KnowledgePrompts {
         인물명·사건명은 지시 대상 복원에 꼭 필요하고 references에 실제 등장한 경우만 사용한다.
         질문에 없는 예상 정답·사실·이유·구체적 사례로 확장하지 않는다. 키워드는 생성하지 않는다.
         하나의 의미로 확정할 수 없으면 resolved=false, query='', referenceIds=[]다.
-        복원 가능하면 resolved=true, query는 1000자 이내, referenceIds는 실제 참조한 references 키 1~5개다.
+        이때 clarifyQuestion에 질문이 무엇을 가리키는지 확인하는 짧은 반말 한 문장을 쓴다.
+        references에 실제 나온 대상을 후보로 들어 고르게 한다(예: '노래 아티스트를 말하는 거야, 배우를 말하는 거야?').
+        되묻기에서 기록 내용·예상 정답을 새로 말하거나 소유자에 관한 사실을 묻지 않는다.
+        복원 가능하면 resolved=true, query는 1000자 이내, referenceIds는 실제 참조한 references 키 1~5개, clarifyQuestion=''다.
         """;
 
   /** 서버에 고정된 검색 조건을 답변 모델이 문맥으로 다시 작성하지 않도록 안내한다. */

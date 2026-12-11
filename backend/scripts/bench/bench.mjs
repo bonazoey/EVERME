@@ -30,7 +30,10 @@ const questions = [
   "일할 때 중요하게 생각하는 게 뭐야?",
   "가족이랑은 어떻게 지내?",
   "앞으로 하고 싶은 일이 뭐야?",
-].slice(Number(process.env.BENCH_FROM) || 0).slice(0, Number(process.env.BENCH_LIMIT) || undefined);
+];
+// BENCH_QUESTIONS="질문1|질문2"로 질문 목록을 바꿀 수 있다(후속 질문처럼 문맥이 필요한 흐름 점검용).
+const selected = (process.env.BENCH_QUESTIONS ? process.env.BENCH_QUESTIONS.split("|") : questions)
+  .slice(Number(process.env.BENCH_FROM) || 0).slice(0, Number(process.env.BENCH_LIMIT) || undefined);
 
 async function call(method, path, body, token) {
   const res = await fetch(base + path, {
@@ -52,7 +55,7 @@ if (!token) { console.log("로그인 실패", login.status); process.exit(1); }
 const created = await call("POST", "/api/viewer", { ownerEmail }, token);
 const conversationId = created.json?.sessionId ?? created.json?.data?.sessionId;
 if (!conversationId) { console.log("대화 생성 실패", created.status); process.exit(1); }
-console.log(`대화 ${conversationId} · 질문 ${questions.length}개`);
+console.log(`대화 ${conversationId} · 질문 ${selected.length}개`);
 
 // 스트림 질문 하나를 보내고 이벤트 시각을 잰다. 반환: status, draftMs(첫 초안), ms(답 확정), reliabilityMs(판정 완료), data(답변)
 async function ask(content) {
@@ -64,7 +67,8 @@ async function ask(content) {
     body: JSON.stringify({ content }),
   });
   if (!res.ok || !res.body) return { status: res.status, ms: at() };
-  const out = { status: 200, draftMs: null, ms: null, reliabilityMs: null, data: null };
+  // statuses: 진행 알림이 온 시각과 그때의 단계 이름(단계 목록 화면 확인용)
+  const out = { status: 200, draftMs: null, ms: null, reliabilityMs: null, data: null, statuses: [] };
   const decoder = new TextDecoder();
   let buffer = "";
   for await (const chunk of res.body) {
@@ -75,6 +79,7 @@ async function ask(content) {
       buffer = buffer.slice(boundary + 2);
       const type = frame.match(/^event:(.*)$/m)?.[1].trim();
       const data = frame.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trimStart()).join("\n");
+      if (type === "status") out.statuses.push({ at: at(), ...JSON.parse(data) });
       if (type === "draft" && out.draftMs == null) out.draftMs = at();
       if (type === "done") {
         out.ms = at();
@@ -97,7 +102,7 @@ async function ask(content) {
 }
 
 const results = [];
-for (const [i, content] of questions.entries()) {
+for (const [i, content] of selected.entries()) {
   // 앞 답(판정 포함)이 끝난 뒤 다음 질문을 보낸다. 동시에 보내면 서로의 시간이 섞인다.
   const r = await ask(content);
   results.push({ i: i + 1, content, ...r });
