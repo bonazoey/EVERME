@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.UUID;
 import com.example.everme.member.dao.MemberDao;
 import com.example.everme.member.dao.SocialAccountDao;
+import com.example.everme.member.support.EmailNormalizer;
 import com.example.everme.member.support.GoogleOAuthAttempt;
 import com.example.everme.member.support.GoogleOAuthIdentity;
 import com.example.everme.member.support.GoogleOAuthPending;
@@ -125,7 +126,8 @@ public class GoogleOAuthService {
                 || !(user.get("email") instanceof String email) || email.isBlank() || !Boolean.TRUE.equals(user.get("email_verified"))) {
             throw new IllegalStateException("Google account email is not verified");
         }
-        return new GoogleOAuthIdentity(sub, email, user.get("name") instanceof String name ? name : "");
+        // 일반 가입과 같은 회원 ID가 되도록 Google 이메일도 소문자로 맞춘다.
+        return new GoogleOAuthIdentity(sub, EmailNormalizer.normalize(email), user.get("name") instanceof String name ? name : "");
     }
 
     // Google 계정에 연결된 회원을 조회한다. 탈퇴 회원도 포함하며 연결이 없으면 null이다.

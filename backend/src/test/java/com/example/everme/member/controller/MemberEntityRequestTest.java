@@ -71,6 +71,23 @@ class MemberEntityRequestTest {
     }
 
     @Test
+    void emailInputIsTrimmedAndLowercased() throws Exception {
+        when(members.validateLoginCredentials(any(Member.class))).thenReturn("success");
+        when(jwt.createSessionAndIssueTokens("owner@example.test")).thenReturn("token");
+        mvc.perform(post("/api/member/login").contentType("application/json")
+            .content("{\"email\":\" Owner@Example.TEST \",\"password\":\"Secret1234\"}"))
+            .andExpect(status().isOk());
+        ArgumentCaptor<Member> captured = ArgumentCaptor.forClass(Member.class);
+        verify(members).validateLoginCredentials(captured.capture());
+        assertEquals("owner@example.test", captured.getValue().getEmail());
+        verify(jwt).createSessionAndIssueTokens("owner@example.test");
+        mvc.perform(post("/api/member/password/request").contentType("application/json")
+            .content("{\"email\":\"OWNER@example.test\"}"))
+            .andExpect(status().isAccepted());
+        verify(members).requestPasswordReset("owner@example.test");
+    }
+
+    @Test
     void sessionRevocationUsesAuthSessionEntity() throws Exception {
         UUID id = UUID.randomUUID();
         when(jwt.revokeSession(any(AuthSessions.class))).thenReturn(true);

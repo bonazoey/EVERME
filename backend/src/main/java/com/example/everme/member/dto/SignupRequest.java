@@ -1,5 +1,7 @@
 package com.example.everme.member.dto;
 
+import com.example.everme.member.support.EmailNormalizer;
+
 import lombok.ToString;
 
 import lombok.Data;
@@ -49,5 +51,8 @@ public class SignupRequest {
     @Pattern(regexp = "(?s)^(?=.*[a-zA-Z])(?=.*[0-9]).*$")
     private String password;
 
-    
+    // 이메일은 회원 ID이므로 공백을 지우고 소문자로 맞춰 받는다.
+    public void setEmail(String email) {
+        this.email = EmailNormalizer.normalize(email);
+    }
 }
