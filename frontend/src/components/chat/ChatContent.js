@@ -30,6 +30,7 @@ import ChatInput from "./ChatInput";
 import { playVerifiedAudio } from "./verifiedAudioPlayback.mjs";
 import EvermeMascot from "@/components/EvermeMascot";
 import SelfAnalysisPanel from "./SelfAnalysisPanel";
+import FloatingPanel, { useFloatingPanel } from "./FloatingPanel";
 import Button from "@/components/Button";
 import Badge from "@/components/Badge";
 import Icon from "@/components/Icon";
@@ -408,27 +409,6 @@ function toViewerTurns(history) {
   }));
 }
 
-// 응답 근거 창의 접힘 규칙은 사용자 대화의 "자기 분석 현황" 창(SelfAnalysisPanel)과 같다.
-// 넓은 화면에서 접은 상태는 브라우저에 기억하고, 채팅 영역이 좁으면(1488px 미만) 기본으로 접고 펼쳐도 기억하지 않는다.
-const EVIDENCE_WIDE_MIN = 1488;
-const evidenceCollapsedKey = "everme.evidenceCollapsed";
-const evidenceCollapsedEvent = "everme:evidence-collapsed";
-function subscribeEvidenceCollapsed(onChange) {
-  window.addEventListener("storage", onChange);
-  window.addEventListener(evidenceCollapsedEvent, onChange);
-  return () => {
-    window.removeEventListener("storage", onChange);
-    window.removeEventListener(evidenceCollapsedEvent, onChange);
-  };
-}
-function readEvidenceCollapsed() {
-  try { return window.localStorage.getItem(evidenceCollapsedKey) === "1"; } catch { return false; }
-}
-function saveEvidenceCollapsed(collapsed) {
-  try { window.localStorage.setItem(evidenceCollapsedKey, collapsed ? "1" : "0"); } catch { /* 저장할 수 없으면 이번 화면에서만 바뀐다. */ }
-  window.dispatchEvent(new Event(evidenceCollapsedEvent));
-}
-
 // 새 대화에서 첫 발언으로 대화방이 만들어지면 주소만 바꾸고(replaceState) 화면은 그대로 둔다.
 // 그 뒤 주소가 이 대화방이 아닌 곳(예: 로고·AI 대화 메뉴의 /owner/chat)으로 바뀌면 새 화면으로 다시 만든다.
 // 첫 답변이 취소·실패해 대화방이 지워지면 감시를 먼저 풀고 주소를 되돌려, 입력·오류 문구가 남은 지금 화면을 유지한다.
@@ -573,16 +553,10 @@ function ChatView({
   const [viewerLoadError, setViewerLoadError] = useState("");
   // 지금 등급보다 높은 등급으로 받은 답변이 있는 이전 대화는 읽기만 할 수 있다(서버가 continuable=false로 알려 줌).
   const [viewerContinuable, setViewerContinuable] = useState(true);
-  const storedEvidenceCollapsed = useSyncExternalStore(subscribeEvidenceCollapsed, readEvidenceCollapsed, () => false);
-  const evidenceRef = useRef(null);
-  const [evidenceAreaWidth, setEvidenceAreaWidth] = useState(null);
-  const [evidenceNarrowOpen, setEvidenceNarrowOpen] = useState(false);
-  const evidenceNarrow = evidenceAreaWidth !== null && evidenceAreaWidth < EVIDENCE_WIDE_MIN;
-  const evidenceCollapsed = evidenceNarrow ? !evidenceNarrowOpen : storedEvidenceCollapsed;
-  function setEvidenceCollapsed(collapsed) {
-    if (evidenceNarrow) setEvidenceNarrowOpen(!collapsed);
-    else saveEvidenceCollapsed(collapsed);
-  }
+  // 응답 근거 창의 접힘 상태(사용자 대화 "자기 분석 현황" 창과 같은 FloatingPanel 공통 규칙).
+  const evidencePanel = useFloatingPanel("everme.evidenceCollapsed");
+  const evidenceCollapsed = evidencePanel.collapsed;
+  const setEvidenceCollapsed = evidencePanel.setCollapsed;
   const [evidenceTurn, setEvidenceTurn] = useState(null);
   // 지워지는 턴(중지·다시 묻기)의 응답 근거 창을 닫을 때 그 턴의 위치를 찾으려고 최신 대화 턴을 둔다.
   const viewerTurnsRef = useRef(viewerTurns);
@@ -740,15 +714,6 @@ function ChatView({
   const selectedIndex = evidenceTurn != null && viewerTurns[evidenceTurn]?.response && !viewerTurns[evidenceTurn].response.hidden
     ? evidenceTurn : latestEvidence;
   const selectedTurn = viewerTurns[selectedIndex];
-  // 근거 창이 떠 있는 채팅 영역(부모)의 실제 너비를 따라간다. 사이드바 유무·창 크기 변경을 모두 반영한다.
-  const evidenceShown = viewer && !viewerBlocked;
-  useEffect(() => {
-    const area = evidenceShown ? evidenceRef.current?.parentElement : null;
-    if (!area) return;
-    const observer = new ResizeObserver(([entry]) => setEvidenceAreaWidth(entry.contentRect.width));
-    observer.observe(area);
-    return () => observer.disconnect();
-  }, [evidenceShown]);
   // 접혔을 때 머리에 보일 요약: 고른 답변의 종합 신뢰성 단계(판정 전이면 없음).
   const selectedReliability = selectedTurn?.response ? reliabilityOf(selectedTurn.response) : null;
   const evidenceSummary = selectedReliability === null ? null
@@ -1232,17 +1197,15 @@ function ChatView({
           aria-label={empty ? undefined : "대화 내용"}
           tabIndex={empty ? undefined : 0}
           onScroll={empty ? undefined : (event) => updateScrollPosition(event.currentTarget)}
-          className={`px-7 pt-6 [@media(max-width:_760px)]:px-5 [@media(max-width:_760px)]:pt-5 ${empty ? "mt-auto shrink-0 pb-1" : `min-h-0 flex-1 overflow-y-auto overscroll-contain pb-6 focus-visible:-outline-offset-2 ${viewer ? "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" : ""} [@media(max-width:_760px)]:pb-5 [@media(min-width:_1600px)]:pt-8`}`}
+          className={`px-7 pt-6 [@media(max-width:_760px)]:px-5 [@media(max-width:_760px)]:pt-5 ${empty ? "mt-auto shrink-0 pb-1" : `min-h-0 flex-1 overflow-y-auto overscroll-contain pb-6 focus-visible:-outline-offset-2 [@media(max-width:_760px)]:pb-5 [@media(min-width:_1600px)]:pt-8`}`}
         >
           {empty ? (
             !viewer ? (
                 <section aria-label="새 대화 안내" className="mx-auto w-full max-w-200 text-center">
-                    <span
-                        className="mx-auto mb-5 inline-flex size-24 items-center justify-center rounded-full bg-green-light p-3 [@media(max-width:_760px)]:mb-3 [@media(max-width:_760px)]:size-18"
-                        aria-hidden="true"
-                    >
-                        <EvermeMascot animated={false} thinking />
-                    </span>
+                    {/* 404 화면과 같은 생각하는 마스코트. 말풍선이 오른쪽에 있어 얼굴이 글 가운데 오도록 오른쪽으로 옮긴다. */}
+                    <div className="mx-auto mb-5 w-48 translate-x-[14%] [@media(max-width:_760px)]:mb-3 [@media(max-width:_760px)]:w-36" aria-hidden="true">
+                        <EvermeMascot thinking />
+                    </div>
                     <h1 className="mb-2 text-[clamp(22px,3vw,34px)] font-bold leading-tight tracking-tight text-balance">
                         오늘은 어떤 이야기를 나눠볼까요?
                     </h1>
@@ -1279,12 +1242,10 @@ function ChatView({
                     </div>
                 </section>
             ) : <div className="mx-auto w-full max-w-200 text-center">
-              <span
-                className="mx-auto mb-5 inline-flex size-24 items-center justify-center rounded-full bg-green-light p-3 [@media(max-width:_760px)]:mb-3 [@media(max-width:_760px)]:size-18"
-                aria-hidden="true"
-              >
-                <EvermeMascot animated={false} thinking />
-              </span>
+              {/* 404 화면과 같은 생각하는 마스코트. 말풍선이 오른쪽에 있어 얼굴이 글 가운데 오도록 오른쪽으로 옮긴다. */}
+              <div className="mx-auto mb-5 w-48 translate-x-[14%] [@media(max-width:_760px)]:mb-3 [@media(max-width:_760px)]:w-36" aria-hidden="true">
+                <EvermeMascot thinking />
+              </div>
               <h1 className="mb-2 text-[clamp(22px,3vw,34px)] font-bold leading-tight tracking-tight text-balance">
                 {`${ownerName}님에 대해 무엇이 궁금하세요?`}
               </h1>
@@ -1594,22 +1555,14 @@ function ChatView({
         </p>
       )}
       {viewer && !viewerBlocked && (
-        // 사용자 대화의 "자기 분석 현황" 플로팅 창(SelfAnalysisPanel)과 같은 위치·높이·쌓임 순서·그림자·머리 버튼·접힘 규칙을 쓴다.
+        // 사용자 대화의 "자기 분석 현황" 창과 같은 공용 틀(FloatingPanel)을 쓴다. 너비는 400px.
         // 다만 그 창이 숨는 좁은 화면(1120px 미만·760px 이하)에서도 근거는 봐야 하므로 숨기지 않는다.
-        <aside ref={evidenceRef} aria-label="응답 근거"
-          className={`absolute right-6 top-6 z-10 flex max-h-[calc(100%-48px)] max-w-[calc(100%-48px)] ${evidenceCollapsed ? "w-auto" : "w-[400px]"} flex-col overflow-hidden rounded-2xl border border-line bg-white shadow-[0_8px_28px_#17212b14] [@media(max-width:_760px)]:max-h-[55%]`}>
-          <button type="button" aria-expanded={!evidenceCollapsed} aria-controls="answer-evidence"
-            className="flex w-full shrink-0 cursor-pointer items-center justify-between gap-3 px-5 py-3 text-left hover:bg-green-light focus-visible:-outline-offset-2 focus-visible:outline-2 focus-visible:outline-green"
-            onClick={() => setEvidenceCollapsed(!evidenceCollapsed)}>
-            <span className={evidenceCollapsed && evidenceNarrow && evidenceSummary ? "sr-only" : "text-[15px] font-bold"}>응답 근거</span>
-            <span className="flex items-center gap-2 text-sm text-green">
-              {evidenceCollapsed && evidenceSummary && <strong>{evidenceSummary}</strong>}
-              <span className={`inline-flex transition-transform ${evidenceCollapsed ? "rotate-180" : ""}`}><Icon name="chevron-up" size={18} /></span>
-              <span className="sr-only">{evidenceCollapsed ? "펼치기" : "접기"}</span>
-            </span>
-          </button>
-          <div id="answer-evidence" hidden={evidenceCollapsed}
-            className="min-h-0 flex-col border-t border-line [&:not([hidden])]:flex">
+        // 근거를 확인하는 중(스켈레톤)에는 창을 최대 높이로 펼쳐 둬, 근거가 채워질 때 창 높이가 튀지 않게 한다(좁은 화면은 max-h가 우선).
+        <FloatingPanel panel={evidencePanel} title="응답 근거" bodyId="answer-evidence" widthClass="w-[400px]"
+          className="has-[[data-evidence-skeleton]]:h-[calc(100%-48px)] max-w-[calc(100%-48px)] [@media(max-width:_760px)]:max-h-[55%]"
+          titleHidden={evidenceCollapsed && evidencePanel.narrow && Boolean(evidenceSummary)}
+          summary={evidenceSummary ? <strong>{evidenceSummary}</strong> : null}
+          bodyClassName="min-h-0 flex-col border-t border-line [&:not([hidden])]:flex">
             {!evidenceCollapsed && (selectedTurn ? (
               <EvidencePanel key={selectedTurn.response?.messageId ?? selectedIndex}
                 response={selectedTurn.response ?? {}} pending={!selectedTurn.response}
@@ -1618,8 +1571,7 @@ function ChatView({
             ) : (
               <p className="m-0 w-fit p-5 text-sm text-muted">답변이 도착하면 근거가 여기에 표시됩니다.</p>
             ))}
-          </div>
-        </aside>
+        </FloatingPanel>
       )}
     </div>
   );
@@ -1746,7 +1698,7 @@ function ProfileBasis({ source }) {
     <div className="mt-2 space-y-2">
       {reason && <p className="m-0 text-sm leading-[1.6] text-muted">{reason}</p>}
       {records.length > 0 && (
-        <div>
+        <div className="mt-3">
           <p className="m-0 text-xs font-semibold text-muted">분석에 쓴 대화</p>
           <ul className="m-0 mt-1 space-y-2 p-0">
             {records.map((record) => {
@@ -1774,10 +1726,11 @@ function SkeletonBar({ className = "" }) {
   return <span aria-hidden="true" className={`block rounded-md bg-line motion-safe:animate-pulse ${className}`} />;
 }
 
-function EvidenceSkeleton({ claimCount }) {
-  const cards = Math.min(Math.max(claimCount, 2), 4);
+function EvidenceSkeleton() {
+  // 창이 최대 높이로 펼쳐지므로 문장 카드 자리를 넉넉히(10개) 그려 창을 채운다. 넘치는 부분은 창 밖으로 잘린다(스크롤 없음).
+  const cards = 10;
   return (
-    <div role="status" className="space-y-7 p-6">
+    <div role="status" data-evidence-skeleton className="space-y-10 p-6">
       <span className="sr-only">응답 근거를 분석하고 있어요.</span>
       <div>
         <SkeletonBar className="mb-4 h-5 w-36" />
@@ -1948,7 +1901,7 @@ function EvidencePanel({ response, pending = false, conversationId, level, targe
     const cited = (ids ?? []).map((id) => sources.find((source) => source.id === id)).filter(Boolean);
     if (!cited.length) return null;
     return (
-      <ul className="m-0 mt-2 space-y-2 p-0">
+      <ul className="m-0 mt-4 space-y-2 p-0">
         {cited.map((source) => {
           const match = typeof source.similarity === "number"
             ? Math.round(Math.min(Math.max(source.similarity, 0), 1) * 100)
@@ -1980,16 +1933,17 @@ function EvidencePanel({ response, pending = false, conversationId, level, targe
   return (
     // 너비는 바깥 플로팅 카드(이전 근거 창 기본 너비와 같은 400px)가 정하고, 내용이 길면 이 안에서만 스크롤한다.
     <div className="flex min-h-0 flex-col">
-      <div ref={scrollRef} className="min-h-0 overflow-y-auto overscroll-contain">
+      <div ref={scrollRef} className="min-h-0 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden has-[[data-evidence-skeleton]]:overflow-hidden">
       {/* 근거가 확정되면 화면 낭독기에 알린다(스켈레톤이 내용으로 바뀌는 것만으로는 알 수 없다). */}
       <p className="sr-only" aria-live="polite">{settling ? "" : "응답 근거가 준비됐어요."}</p>
       {settling ? (
-        <EvidenceSkeleton claimCount={claims.length} />
+        <EvidenceSkeleton />
       ) : (
-      <div className="space-y-7 p-6">
+      <div className="space-y-10 p-6">
         <section aria-labelledby="evidence-reliability">
-          <h3 id="evidence-reliability" ref={topRef} tabIndex={-1} className="mt-0 mb-3 text-base font-bold text-green outline-none">
+          <h3 id="evidence-reliability" ref={topRef} tabIndex={-1} className="mt-0 mb-3 flex items-center gap-3 text-base font-bold text-green outline-none">
             기록과 일치하는 정도
+            <span aria-hidden="true" className="h-px flex-1 bg-line" />
           </h3>
           {reliability != null && (
             <>
@@ -2054,8 +2008,9 @@ function EvidencePanel({ response, pending = false, conversationId, level, targe
         {claims.length > 0 && (
           <section aria-labelledby="evidence-claims">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 id="evidence-claims" className="m-0 text-base font-bold text-green">
+              <h3 id="evidence-claims" className="m-0 flex flex-1 items-center gap-3 text-base font-bold text-green">
                 문장별 판단
+                <span aria-hidden="true" className="h-px flex-1 bg-line" />
               </h3>
               {level && <Badge>{level}</Badge>}
             </div>
@@ -2114,7 +2069,7 @@ function EvidencePanel({ response, pending = false, conversationId, level, targe
         {/* 판단 후보를 붙일 추론 문장이 없으면(드묾) 후보 전체를 따로 보여 준다. */}
         {candidateList.length > 0 && alternativeHost < 0 && (
           <section aria-labelledby="evidence-alternatives">
-            <h3 id="evidence-alternatives" className="m-0 text-base font-bold text-green">가능한 판단</h3>
+            <h3 id="evidence-alternatives" className="m-0 flex items-center gap-3 text-base font-bold text-green">가능한 판단<span aria-hidden="true" className="h-px flex-1 bg-line" /></h3>
             <p className="m-0 mt-0.5 text-xs text-muted">기록을 읽는 방식에 따라 이렇게 볼 수 있어요.</p>
             {alternativeList(candidateList, [])}
             {ratioNote}
@@ -2125,8 +2080,9 @@ function EvidencePanel({ response, pending = false, conversationId, level, targe
         {claims.length === 0 && sources.length > 0 && (
           <section aria-labelledby="evidence-cited">
             <div className="mb-3 flex items-center justify-between gap-2">
-              <h3 id="evidence-cited" className="m-0 text-base font-bold text-green">
+              <h3 id="evidence-cited" className="m-0 flex flex-1 items-center gap-3 text-base font-bold text-green">
                 인용 출처
+                <span aria-hidden="true" className="h-px flex-1 bg-line" />
               </h3>
               {level && <Badge>{level}</Badge>}
             </div>
