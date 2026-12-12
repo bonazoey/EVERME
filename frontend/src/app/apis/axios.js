@@ -21,6 +21,13 @@ export function refreshAccessToken() {
       api.defaults.headers.common.Authorization = `Bearer ${data.token}`;
       window.dispatchEvent(new CustomEvent("everme:token", { detail: data.token }));
       return data.token;
+    }).catch((error) => {
+      // 세션이 끝나(다른 기기에서 로그아웃·만료·탈퇴) 재발급이 401이면 AuthContext가 이 브라우저의 로그인 정보를 지우게 알린다.
+      // 그러면 서비스 레이아웃이 로그인 화면으로 보낸다. 네트워크·서버 오류는 로그아웃시키지 않는다.
+      if (error.response?.status === 401 && localStorage.getItem("jwt")) {
+        window.dispatchEvent(new Event("everme:logout"));
+      }
+      throw error;
     }).finally(() => { refreshPromise = null; });
   }
   return refreshPromise;

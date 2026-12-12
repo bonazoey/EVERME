@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useEffect, useState } from "react";
+import { createContext, useEffect, useEffectEvent, useState } from "react";
 import api from "@/app/apis/axios";
 import { getMyMember, revokeCurrentLoginSession } from "@/app/apis/memberApi";
 
@@ -19,6 +19,14 @@ export default function AuthContextProvider({ children }) {
     const updateToken = (event) => setJwt(event.detail);
     window.addEventListener("everme:token", updateToken);
     return () => window.removeEventListener("everme:token", updateToken);
+  }, []);
+
+  // 토큰 재발급이 401로 실패하면(다른 기기에서 이 세션을 로그아웃시킨 경우 등) 새로고침 없이 로그인 정보를 지운다.
+  const handleSessionEnded = useEffectEvent(() => clearAuth());
+  useEffect(() => {
+    const ended = () => handleSessionEnded();
+    window.addEventListener("everme:logout", ended);
+    return () => window.removeEventListener("everme:logout", ended);
   }, []);
 
   useEffect(() => {
