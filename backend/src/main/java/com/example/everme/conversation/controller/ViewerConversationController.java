@@ -374,7 +374,7 @@ public class ViewerConversationController {
     }
 
     // 대변인 답변 음성: 지금 권한·등급을 다시 확인하고, 서버 규칙으로 만든 문장(추론 앞 "제 추측으로는"·"내 생각엔", 불확실 안내)을 읽는다. FR-059
-    // 생성·검증은 소유자 대화와 같은 OwnerAudioService를 쓴다. 읽은 내용의 전사가 문장과 다르면 502로 막는다.
+    // 생성은 소유자 대화와 같은 OwnerAudioService(TTS 모델)를 쓴다.
     // 오류 응답은 JSON으로 받을 수 있게 produces에 application/json도 둔다.
     @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = { "audio/wav", MediaType.APPLICATION_JSON_VALUE })
     public ResponseEntity<byte[]> getMessageAudio(@RequestHeader(value = "Authorization", required = false) String authorization,

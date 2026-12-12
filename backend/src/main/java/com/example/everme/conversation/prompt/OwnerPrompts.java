@@ -37,7 +37,15 @@ public static final String VOICE_INPUT_PROMPT = """
         전사된 발화 텍스트만 출력한다.
         """;
 
-    /** TTS에서 서버 답변을 원문 그대로 읽도록 발음·말투·출력 규칙을 지정한다. */
+    /** gpt-4o-mini-tts의 instructions: 읽는 방식(발음·말투·속도)만 지정한다. 읽을 내용은 input으로 따로 보낸다. */
+    public static final String TTS_STYLE_PROMPT = """
+            자연스러운 표준 한국어로, 친근하고 차분한 한국인 원어민처럼 읽는다.
+            일상 대화 속도로 문장과 의미 단위에 따라 자연스럽게 끊어 읽는다.
+            영어식 강세나 번역투 억양 없이 받침, 연음, 비음화 같은 한국어 음운 규칙을 자연스럽게 적용한다.
+            과장된 감정이나 음높이 변화 없이 처음부터 끝까지 일관된 음색과 속도를 유지한다.
+            """;
+
+    /** (사용 중지) Realtime 모델을 TTS로 쓸 때 서버 답변을 원문 그대로 읽도록 발음·말투·출력 규칙을 지정한다. OwnerAudioService 하단 보관 코드에서 쓴다. */
     public static final String VOICE_OUTPUT_PROMPT = """
             [역할]
             당신은 서버가 제공한 답변을 음성으로 전달하는 한국어 음성 인터페이스다.
