@@ -10,7 +10,6 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
-import com.example.everme.member.dao.MemberDao;
 import com.example.everme.member.dao.SocialIdentitiesDao;
 import com.example.everme.member.support.EmailNormalizer;
 import com.example.everme.member.support.GoogleOAuthAttempt;
@@ -39,7 +38,6 @@ public class GoogleOAuthService {
     // 필드
     // Google 토큰·사용자 정보 API 호출 클라이언트
     private final WebClient webClient;
-    private final MemberDao memberDao;
     private final SocialIdentitiesDao socialIdentitiesDao;
     private final MemberService memberService;
     // Google OAuth 클라이언트 설정
@@ -48,12 +46,11 @@ public class GoogleOAuthService {
     private final String redirectUri;
 
     // 생성자
-    public GoogleOAuthService(WebClient.Builder builder, MemberDao memberDao, SocialIdentitiesDao socialIdentitiesDao, MemberService memberService,
+    public GoogleOAuthService(WebClient.Builder builder, SocialIdentitiesDao socialIdentitiesDao, MemberService memberService,
             @Value("${google.client-id:}") String clientId,
             @Value("${google.client-secret:}") String clientSecret,
             @Value("${google.redirect-uri}") String redirectUri) {
         this.webClient = builder.build();
-        this.memberDao = memberDao;
         this.socialIdentitiesDao = socialIdentitiesDao;
         this.memberService = memberService;
         this.clientId = clientId;
@@ -136,12 +133,12 @@ public class GoogleOAuthService {
     // Google 계정에 연결된 회원을 조회한다. 탈퇴 회원도 포함하며 연결이 없으면 null이다.
     public Member getLinkedMember(GoogleOAuthIdentity identity) {
         String email = socialIdentitiesDao.selectMemberEmail(googleIdentity(null, identity.getSubject()));
-        return email == null ? null : memberDao.selectForLogin(email);
+        return email == null ? null : memberService.getMemberIncludingWithdrawn(email);
     }
 
     // Google 계정과 같은 이메일로 가입한 회원이 있는지 확인한다.
     public boolean emailExists(GoogleOAuthIdentity identity) {
-        return memberDao.selectForLogin(identity.getEmail()) != null;
+        return memberService.getMemberIncludingWithdrawn(identity.getEmail()) != null;
     }
 
     // 회원 계정에 Google 계정이 연결돼 있는지 확인한다.
@@ -163,7 +160,7 @@ public class GoogleOAuthService {
     public Member signup(SocialIdentities socialIdentity, Member member) {
         socialIdentity.setProvider(PROVIDER);
         if (socialIdentitiesDao.selectMemberEmail(socialIdentity) != null
-                || memberDao.selectForLogin(socialIdentity.getMemberEmail()) != null) {
+                || memberService.getMemberIncludingWithdrawn(socialIdentity.getMemberEmail()) != null) {
             throw new DuplicateKeyException("Account already exists");
         }
         member.setEmail(socialIdentity.getMemberEmail());

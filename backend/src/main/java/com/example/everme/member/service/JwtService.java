@@ -200,6 +200,11 @@ public class JwtService {
         return authSessionsDao.selectAllActiveSessions(email);
     }
 
+    // 로그인·토큰 갱신과 같은 회원 잠금을 건다. 트랜잭션 안에서 불러야 하며 활성 회원이 아니면 false다.
+    public boolean lockActiveMember(String email) {
+        return authSessionsDao.selectMemberEmailForUpdate(email) != null;
+    }
+
     public void revokeAllSessions(String email) {
         authSessionsDao.deleteAllSessions(email);
     }
