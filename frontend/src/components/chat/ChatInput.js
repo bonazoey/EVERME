@@ -20,7 +20,7 @@ const buttonInteraction = "cursor-pointer transition-[background-color,box-shado
 const lightButtonInteraction = `${buttonInteraction} enabled:hover:bg-green-light enabled:active:bg-green-light`;
 const greenButtonInteraction = `${buttonInteraction} enabled:hover:bg-[color-mix(in_srgb,var(--green)_88%,black)] enabled:active:bg-[color-mix(in_srgb,var(--green)_78%,black)]`;
 
-export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceStart, onVoiceEnd,
+export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceStart, onVoiceEnd, onVoiceReveal,
   voiceApi = ownerVoiceApi, generating = false, disabled = false }) {
   const [message, setMessage] = useState("");
   const [voiceState, setVoiceState] = useState(null);
@@ -75,10 +75,13 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
           if (segment === 0 && answer.initialAudio) {
             if (answer.initialAudio.error) throw new Error(answer.initialAudio.error);
             const bytes = Uint8Array.from(atob(answer.initialAudio.wav), (character) => character.charCodeAt(0));
-            return { blob: new Blob([bytes], { type: "audio/wav" }), segmentCount: answer.initialAudio.segmentCount };
+            return { blob: new Blob([bytes], { type: "audio/wav" }), segmentCount: answer.initialAudio.segmentCount,
+              segmentEnd: answer.initialAudio.segmentEnd };
           }
           const response = await voiceApi.audio(jwt, answer.conversationId, answer.messageId, signal, segment);
-          return { blob: response.data, segmentCount: Number(response.headers["x-audio-segments"] ?? 1) };
+          const segmentEnd = Number(response.headers["x-audio-segment-end"]);
+          return { blob: response.data, segmentCount: Number(response.headers["x-audio-segments"] ?? 1),
+            segmentEnd: Number.isFinite(segmentEnd) && response.headers["x-audio-segment-end"] != null ? segmentEnd : undefined };
         } catch (failure) {
           const body = failure.response?.data;
           if (body instanceof Blob) {
@@ -88,6 +91,7 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
           throw failure;
         }
       },
+      onReveal: (answer, end) => onVoiceReveal?.(end),
       onAudioStop: (answer) => voiceApi.stopAudio(jwt, answer.conversationId, answer.messageId),
       onTurn: onVoiceTurn, onInterrupt: () => onStop?.(),
       onState: (state) => { setVoiceState(state); if (state === "speaking" || state === "replying") setError(""); },

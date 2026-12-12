@@ -217,7 +217,7 @@ public class OwnerConversationController {
                 .cacheControl(CacheControl.noStore()).body(audioService.getVoicePreview(email, voice));
     }
 
-    /** FR-011: 사용자 대화 AI 응답 음성 조회. 구간 수는 X-Audio-Segments 헤더로 알린다. */
+    /** FR-011: 사용자 대화 AI 응답 음성 조회. 구간 수는 X-Audio-Segments, 이 구간이 끝나는 답변 글자 위치는 X-Audio-Segment-End 헤더로 알린다. */
     @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = "audio/wav")
     public ResponseEntity<byte[]> audio(
             @RequestHeader(value = "Authorization", required = false) String authorization,
@@ -228,6 +228,7 @@ public class OwnerConversationController {
         String answer = conversationService.getAssistantText(email, conversationId, messageId);
         // segment가 없으면 답변 전체를 한 구간으로 읽는다. 음수는 @Min(0) 파라미터 검증에서 거절한다.
         int segmentCount = 1;
+        int segmentEnd = answer.length();
         String speech = answer;
         if (segment != null) {
             List<String> segments = audioService.splitAnswerIntoAudioSegments(answer);
@@ -236,10 +237,16 @@ public class OwnerConversationController {
             }
             segmentCount = segments.size();
             speech = segments.get(segment);
+            // 화면이 음성 재생에 맞춰 답변을 보여 줄 수 있게 이 구간까지의 누적 길이를 알린다.
+            segmentEnd = 0;
+            for (int index = 0; index <= segment; index++) {
+                segmentEnd += segments.get(index).length();
+            }
         }
         byte[] wav = audioService.getOrGenerateAnswerAudio(email, conversationId, messageId, speech);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
                 .header("X-Audio-Segments", Integer.toString(segmentCount))
+                .header("X-Audio-Segment-End", Integer.toString(segmentEnd))
                 .header("Cache-Control", "private, no-store").body(wav);
     }
 

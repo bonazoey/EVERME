@@ -27,7 +27,7 @@ import {
   viewerErrorMessage,
 } from "@/app/apis/viewerApi";
 import ChatInput from "./ChatInput";
-import { playVerifiedAudio } from "./verifiedAudioPlayback.mjs";
+import { playSegmentedAudio } from "./segmentedAudioPlayback.mjs";
 import EvermeMascot from "@/components/EvermeMascot";
 import SelfAnalysisPanel from "./SelfAnalysisPanel";
 import FloatingPanel, { useFloatingPanel } from "./FloatingPanel";
@@ -450,6 +450,8 @@ function ChatView({
   const authenticated = Boolean(jwt);
   const currentToken = useEffectEvent(() => jwt);
   const [sending, setSending] = useState(false);
+  // 음성 대화의 마지막 답변을 음성 구간에 맞춰 보여 줄 글자 수. null이면 숨기지 않는다.
+  const [voiceReveal, setVoiceReveal] = useState(null);
   const [voiceActive, setVoiceActive] = useState(false);
   const [loading, setLoading] = useState(!viewer && /^\d+$/.test(conversationId ?? ""));
   const [error, setError] = useState("");
@@ -703,6 +705,14 @@ function ChatView({
   const resumedAnswer = !viewer && !sending ? pendingAnswer : null;
   const ownerBusy = sending || Boolean(resumedAnswer);
   const turns = viewer ? viewerTurns : resumedAnswer ? [...sentTurns, resumedAnswer] : sentTurns;
+  // 음성 대화에서 아직 음성으로 다 읽지 않은 마지막 답변의 위치와 지금 보여 줄 글
+  const voiceHiddenIndex = !viewer && voiceReveal ? turns.length - 1 : -1;
+  const visibleAssistant = (turn, index) =>
+    index === voiceHiddenIndex ? (turn.assistant ?? "").slice(0, voiceReveal.shown) : turn.assistant;
+  // 음성이 재생을 시작한 구간 끝(end)까지 답변을 보여 준다. end가 null이면 숨김을 풀어 전부 보여 준다.
+  function revealVoiceAnswer(end) {
+    setVoiceReveal((current) => (current && end != null ? { shown: Math.max(current.shown, end) } : null));
+  }
   // 첫 답변을 작성 중인 새 대화방으로 돌아오면 아직 저장 전인 추천 질문을 공유받은 값으로 보여 준다.
   const shownOpeningQuestion = openingQuestion ?? (sentTurns.length === 0 ? resumedAnswer?.openingQuestion ?? null : null);
   // 대변인 질문은 스트림으로 보낸다. 음성 세션은 시작할 때 받은 함수를 계속 쓰므로,
@@ -901,6 +911,8 @@ function ChatView({
       const requestId = createUuid();
       streamRef.current = { controller, requestId };
       setSending(true);
+      // 음성 턴은 답변 글을 숨겨 두었다가 음성이 재생되는 구간까지만 보여 준다.
+      setVoiceReveal(voice ? { shown: 0 } : null);
       setError("");
       // 작성 중인 답변을 대화방 ID로 공유해, 다른 방에 갔다가 돌아온 화면과 사이드바("답변 중")에서도 보이게 한다.
       // 새 대화는 서버가 첫 발언으로 대화방을 만들면(session 이벤트) 그 ID로 공유를 시작하고 사이드바·주소에 바로 반영한다.
@@ -965,6 +977,7 @@ function ChatView({
           return false;
         }
         if (!data) {
+          setVoiceReveal(null);
           setSentTurns((previous) => previous.slice(0, -1));
           setMessage("");
           setError("");
@@ -981,6 +994,7 @@ function ChatView({
         return voice ? { text: lastTurn?.assistant_text, conversationId: data.id, messageId: lastTurn?.id,
           initialAudio: data.initialAudio } : true;
       } catch (failure) {
+        setVoiceReveal(null);
         discardCreatedRoom();
         setSentTurns((previous) => previous.slice(0, -1));
         setMessage("");
@@ -1035,7 +1049,7 @@ function ChatView({
     if (warmingAudioRef.current.size > 32) {
       warmingAudioRef.current.delete(warmingAudioRef.current.keys().next().value);
     }
-    // 재생은 클릭할 때만 시작한다. 요청 결과는 서버의 짧은 검증 음성 캐시에 남긴다.
+    // 재생은 클릭할 때만 시작한다. 요청 결과는 서버의 짧은 음성 캐시에 남긴다.
     void getOwnerMessageAudio(jwt, id, messageId, undefined, 0).catch(() => {
       if (warmingAudioRef.current.get(cacheKey) === now) warmingAudioRef.current.delete(cacheKey);
     });
@@ -1053,7 +1067,7 @@ function ChatView({
       active.player = new Audio();
       const clickedAt = performance.now();
       let playbackMeasured = false;
-      await playVerifiedAudio({ audio: active.player, signal: active.controller.signal,
+      await playSegmentedAudio({ audio: active.player, signal: active.controller.signal,
         onPlaying: () => {
           if (playbackMeasured) return;
           playbackMeasured = true;
@@ -1428,12 +1442,12 @@ function ChatView({
                           </>
                         )
                       ) : (
-                        !turn.assistant && ((ownerBusy && index === turns.length - 1) || (turn.id && regeneratingTurn === turn.id)) ? (
+                        !visibleAssistant(turn, index) && ((ownerBusy && index === turns.length - 1) || index === voiceHiddenIndex || (turn.id && regeneratingTurn === turn.id)) ? (
                           <OwnerProgress />
                         ) : (
                         <>
                           <p>
-                            {turn.assistant ??
+                            {visibleAssistant(turn, index) ??
                               "가족과 함께한 따뜻한 시간이었겠어요. 오늘 저녁에서 가장 기억에 남는 순간은 무엇인가요?"}
                           </p>
                         </>
@@ -1441,7 +1455,7 @@ function ChatView({
                       )}
                     </div>
                     <div className="-mt-2 flex items-center gap-1 text-muted opacity-0 pointer-events-none group-hover/message:opacity-100 group-hover/message:pointer-events-auto group-focus-within/message:opacity-100 group-focus-within/message:pointer-events-auto [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto">
-                      {!viewer && turn.id && turn.assistant && <button type="button"
+                      {!viewer && turn.id && turn.assistant && index !== voiceHiddenIndex && <button type="button"
                         className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green"
                         aria-label={audioMessageId === turn.id ? "음성 중단" : "답변 음성 재생"}
                         title={audioMessageId === turn.id ? "음성 중단" : "답변 음성 재생"}
@@ -1480,7 +1494,7 @@ function ChatView({
                       >
                         <Icon name="copy" size={17} />
                       </button>
-                      {!viewer && turn.id && turn.assistant && <button
+                      {!viewer && turn.id && turn.assistant && index !== voiceHiddenIndex && <button
                         type="button"
                         className="inline-flex size-8 items-center justify-center rounded-lg hover:bg-green-light hover:text-green focus-visible:outline-2 focus-visible:outline-green disabled:opacity-50"
                         aria-label="답변 새로고침"
@@ -1534,7 +1548,8 @@ function ChatView({
               onVoiceTurn={viewer && !clone ? undefined : (text) => sendRef.current(text, { voice: true })}
               voiceApi={viewer ? viewerVoiceApi : undefined}
               onVoiceStart={() => { stopAudio(); setVoiceActive(true); }}
-              onVoiceEnd={() => { setVoiceActive(false); }}
+              onVoiceEnd={() => { setVoiceActive(false); setVoiceReveal(null); }}
+              onVoiceReveal={viewer ? undefined : revealVoiceAnswer}
               generating={viewer ? viewerPending : ownerBusy} disabled={loading || editing} />
           )}
           <small className="ui-muted text-muted">

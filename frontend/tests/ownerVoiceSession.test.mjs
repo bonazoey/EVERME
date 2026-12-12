@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createOwnerVoiceSession } from "../src/components/chat/ownerVoiceSession.mjs";
+import { createOwnerVoiceSession, isIncidentalSpeech } from "../src/components/chat/ownerVoiceSession.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function fixture(overrides = {}) {
@@ -22,13 +22,13 @@ function fixture(overrides = {}) {
     connect: async () => ({ id: "local-id", sdp: "v=0" }),
     disconnect: async (id) => { disconnected.push(id); },
     onTurn: async (text) => { turns.push(text); return { text: "저장된 답변", conversationId: 42, messageId: 7 }; },
-    onAudio: async (answer) => { audioRequests.push(answer); return { blob: new Blob(["verified audio"]), segmentCount: 1 }; },
+    onAudio: async (answer) => { audioRequests.push(answer); return { blob: new Blob(["answer audio"]), segmentCount: 1 }; },
     onAudioStop: async () => {},
     onInterrupt: () => {}, onState: (state) => states.push(state), onError: (error) => errors.push(error),
     onAudioError: (error) => audioErrors.push(error),
     mediaDevices: { getUserMedia: async () => stream }, PeerConnection: Peer,
     createAudio: () => ({ pause() {}, removeAttribute() {}, async play() { played.push(this.src); } }),
-    createUrl: () => "blob:verified", revokeUrl: (url) => revoked.push(url),
+    createUrl: () => "blob:answer", revokeUrl: (url) => revoked.push(url),
     setTimer: () => 1, clearTimer: () => {}, ...overrides,
   });
   const event = (data) => channel.onmessage({ data: JSON.stringify(data) });
@@ -44,7 +44,7 @@ test("continuous speech automatically uses the existing dialogue and speaks only
   await tick();
   assert.deepEqual(f.turns, ["안녕하세요"]);
   assert.deepEqual(f.audioRequests, [{ text: "저장된 답변", conversationId: 42, messageId: 7 }]);
-  assert.deepEqual(f.played, ["blob:verified"]);
+  assert.deepEqual(f.played, ["blob:answer"]);
   assert.ok(!f.sent.some((e) => e.type === "response.create"));
   f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "중복" });
   await tick();
@@ -129,25 +129,25 @@ test("closing during answer generation prevents playback and later callbacks", a
   assert.equal(f.states.length, states);
 });
 
-test("a verification rejection never plays audio or falls back to live generation", async () => {
-  const f = fixture({ onAudio: async () => { throw new Error("화면 답변과 다른 음성이 생성되어 재생을 차단했습니다."); } });
+test("an audio generation failure never plays audio or falls back to live generation", async () => {
+  const f = fixture({ onAudio: async () => { throw new Error("AI 응답 음성을 만들지 못했습니다."); } });
   await f.session.start();
   f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
   f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "안녕" });
   await tick();
   assert.equal(f.played.length, 0);
-  assert.match(f.audioErrors[0], /재생을 차단/);
+  assert.match(f.audioErrors[0], /음성을 만들지 못했습니다/);
   assert.deepEqual(f.errors, []);
   assert.equal(f.states.at(-1), "listening");
   assert.notEqual(f.track.stopped, true);
   assert.ok(!f.sent.some((e) => e.type === "response.create"));
 });
 
-test("an audio verification failure does not prevent the next voice turn from playing", async () => {
+test("an audio generation failure does not prevent the next voice turn from playing", async () => {
   let requests = 0;
   const f = fixture({ onAudio: async () => {
-    if (++requests === 1) throw new Error("화면 답변과 다른 음성");
-    return { blob: new Blob(["verified"]), segmentCount: 1 };
+    if (++requests === 1) throw new Error("AI 응답 음성을 만들지 못했습니다.");
+    return { blob: new Blob(["answer"]), segmentCount: 1 };
   } });
   await f.session.start();
   f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
@@ -165,7 +165,7 @@ test("an audio verification failure does not prevent the next voice turn from pl
   f.session.close();
 });
 
-test("interrupting a pending verified audio request aborts it and ignores late audio", async () => {
+test("interrupting a pending audio request aborts it and ignores late audio", async () => {
   let resolveAudio, signal;
   const f = fixture({ onAudio: (answer, controllerSignal) => {
     signal = controllerSignal;
@@ -176,6 +176,8 @@ test("interrupting a pending verified audio request aborts it and ignores late a
   f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "안녕" });
   await tick();
   f.event({ type: "input_audio_buffer.speech_started", item_id: "two" });
+  assert.equal(signal.aborted, false);
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "two", transcript: "잠깐만요 다른 얘기" });
   assert.equal(signal.aborted, true);
   resolveAudio(new Blob(["late"]));
   await tick();
@@ -237,4 +239,38 @@ test("a new audio job waits for the interrupted job's stop request", async () =>
   await tick();
   assert.equal(f.audioRequests.length, 2);
   f.session.close();
+});
+
+test("backchannels and echoed answer audio during playback do not cut the answer", async () => {
+  let resolveAudio, signal;
+  const f = fixture({
+    onTurn: async (text) => { f.turns.push(text); return { text: "오늘 산책은 어땠는지 궁금해요.", conversationId: 42, messageId: 7 }; },
+    onAudio: (answer, controllerSignal) => {
+      signal = controllerSignal;
+      return new Promise((resolve) => { resolveAudio = resolve; });
+    },
+  });
+  await f.session.start();
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "안녕" });
+  await tick();
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "two" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "two", transcript: "음." });
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "three" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "three", transcript: "산책은 어땠는지" });
+  await tick();
+  assert.equal(signal.aborted, false);
+  assert.deepEqual(f.turns, ["안녕"]);
+  resolveAudio({ blob: new Blob(["ok"]), segmentCount: 1 });
+  await tick();
+  assert.equal(f.played.length, 1);
+  f.session.close();
+});
+
+test("incidental speech detection keeps real requests", () => {
+  assert.equal(isIncidentalSpeech("네.", ""), true);
+  assert.equal(isIncidentalSpeech("", ""), true);
+  assert.equal(isIncidentalSpeech("그만해", "다른 답변"), false);
+  assert.equal(isIncidentalSpeech("다른 얘기 하자", "오늘 날씨가 좋아요"), false);
+  assert.equal(isIncidentalSpeech("날씨가 좋아", "오늘 날씨가 좋아요"), true);
 });

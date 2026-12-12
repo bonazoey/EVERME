@@ -1,18 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { playVerifiedAudio } from "../src/components/chat/verifiedAudioPlayback.mjs";
+import { playSegmentedAudio } from "../src/components/chat/segmentedAudioPlayback.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function fixture(load) {
   const played = [], revoked = [];
   const controller = new AbortController();
   const audio = { pause() {}, removeAttribute() {}, async play() { played.push(this.src); } };
-  const done = playVerifiedAudio({ audio, load, signal: controller.signal,
+  const done = playSegmentedAudio({ audio, load, signal: controller.signal,
     createUrl: (blob) => `blob:${blob}`, revokeUrl: (url) => revoked.push(url) });
   return { audio, done, controller, played, revoked };
 }
 
-test("starts the first verified segment while prefetching the next and plays in order", async () => {
+test("starts the first segment while prefetching the next and plays in order", async () => {
   const requested = [];
   let finishNext;
   const f = fixture(async (index) => {
@@ -64,4 +64,20 @@ test("a rejected segment is never played and cleans up the current player", asyn
   await rejected;
   assert.deepEqual(f.played, ["blob:0"]);
   assert.deepEqual(f.revoked, ["blob:0"]);
+});
+
+test("reports each segment index and its text end when that segment starts playing", async () => {
+  const playing = [];
+  const audio = { pause() {}, removeAttribute() {}, async play() {} };
+  const done = playSegmentedAudio({ audio, signal: new AbortController().signal,
+    load: async (index) => ({ blob: index, segmentCount: 2, segmentEnd: index === 0 ? 12 : 30 }),
+    onPlaying: (index, value) => playing.push([index, value.segmentEnd]),
+    createUrl: (blob) => `blob:${blob}`, revokeUrl: () => {} });
+  await tick();
+  assert.deepEqual(playing, [[0, 12]]);
+  audio.onended();
+  await tick();
+  assert.deepEqual(playing, [[0, 12], [1, 30]]);
+  audio.onended();
+  await done;
 });

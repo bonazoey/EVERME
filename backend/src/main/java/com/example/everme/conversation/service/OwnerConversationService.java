@@ -689,7 +689,7 @@ public class OwnerConversationService {
     }
     if (wav == null || cancelled.get())
       return;
-    events.audio(wav, segments.size());
+    events.audio(wav, segments.size(), segments.getFirst().length());
     log.info("owner_audio_prepared requestId={} preparationMs={} waitAfterSaveMs={}",
         requestId, prepared.elapsedMs(), (System.nanoTime() - waitingAt) / 1_000_000);
   }

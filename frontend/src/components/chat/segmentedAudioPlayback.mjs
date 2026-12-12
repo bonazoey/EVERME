@@ -1,5 +1,5 @@
-// Each segment is generated from the saved answer and verified by the server before playback.
-export async function playVerifiedAudio({ audio, load, signal, onPlaying,
+// Plays a saved answer segment by segment: the next segment is fetched while the current one plays.
+export async function playSegmentedAudio({ audio, load, signal, onPlaying,
   createUrl = (blob) => URL.createObjectURL(blob), revokeUrl = (url) => URL.revokeObjectURL(url) }) {
   const controller = new AbortController();
   let finish;
@@ -28,7 +28,8 @@ export async function playVerifiedAudio({ audio, load, signal, onPlaying,
         audio.onended = resolve;
         audio.onerror = () => reject(new Error("답변 음성을 재생하지 못했습니다."));
         Promise.resolve(audio.play()).then(() => {
-          if (!controller.signal.aborted) onPlaying?.();
+          // 몇 번째 구간이 재생되기 시작했는지와 그 구간 정보(segmentEnd 등)를 알린다.
+          if (!controller.signal.aborted) onPlaying?.(index, value);
         }, reject);
       });
       finish = undefined;

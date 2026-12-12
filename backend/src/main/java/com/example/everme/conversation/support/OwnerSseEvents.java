@@ -27,8 +27,9 @@ public final class OwnerSseEvents implements OwnerStreamEvents {
   public void delta(String text) { send("delta", Map.of("text", text)); }
 
   @Override
-  public void audio(byte[] wav, int segmentCount) {
-    send("audio", Map.of("wav", Base64.getEncoder().encodeToString(wav), "segmentCount", segmentCount));
+  public void audio(byte[] wav, int segmentCount, int segmentEnd) {
+    send("audio", Map.of("wav", Base64.getEncoder().encodeToString(wav), "segmentCount", segmentCount,
+        "segmentEnd", segmentEnd));
   }
 
   @Override
