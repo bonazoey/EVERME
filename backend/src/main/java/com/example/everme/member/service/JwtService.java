@@ -101,8 +101,11 @@ public class JwtService {
         Claims claims = parseToken(refreshToken, "refresh");
         String email = claims.getSubject();
         UUID id = UUID.fromString(claims.getId());
+        AuthSessions current = new AuthSessions();
+        current.setId(id);
+        current.setMemberEmail(email);
         if (authSessionsDao.selectMemberEmailForUpdate(email) == null
-                || !authSessionsDao.selectSessionActive(id, email) || authSessionsDao.deleteSession(id, email) != 1) {
+                || !authSessionsDao.selectSessionActive(id, email) || authSessionsDao.deleteSession(current) != 1) {
             throw new JwtException("종료된 로그인 세션입니다.");
         }
         return createSessionAndIssueTokens(email);
@@ -197,14 +200,11 @@ public class JwtService {
         return authSessionsDao.selectAllActiveSessions(email);
     }
 
-    public boolean revokeSession(String email, UUID id) {
-        return authSessionsDao.deleteSession(id, email) == 1;
-    }
-
     public void revokeAllSessions(String email) {
         authSessionsDao.deleteAllSessions(email);
     }
+    // 컨트롤러가 만든 AuthSessions 엔티티(세션 ID·본인 이메일)로 지정 로그인 세션을 종료한다. 이미 종료됐거나 남의 세션이면 false다.
     public boolean revokeSession(AuthSessions session) {
-        return revokeSession(session.getMemberEmail(), session.getId());
+        return authSessionsDao.deleteSession(session) == 1;
     }
 }

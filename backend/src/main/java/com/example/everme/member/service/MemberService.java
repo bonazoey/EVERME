@@ -155,12 +155,13 @@ public class MemberService {
         return memberDao.isTwoFactorEnabled(email);
     }
 
-    // 2단계 인증 사용 여부를 저장한다. 메일 발송 설정이 없으면 켤 수 없다.
-    public boolean updateTwoFactor(String email, boolean enabled) {
-        if (enabled && sender.isBlank()) {
+    // 컨트롤러가 만든 Member 엔티티(이메일·사용 여부)로 2단계 인증 사용 여부를 저장한다. 메일 발송 설정이 없으면 켤 수 없다.
+    public boolean updateTwoFactor(Member member) {
+        member.setTwoFactorEnabled(Boolean.TRUE.equals(member.getTwoFactorEnabled()));
+        if (member.getTwoFactorEnabled() && sender.isBlank()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "이메일 발송 설정이 필요합니다.");
         }
-        return memberDao.updateTwoFactorEnabled(email, enabled) == 1;
+        return memberDao.updateTwoFactorEnabled(member) == 1;
     }
 
     // 저장된 프로필 이미지 바이트와 Content-Type을 조회한다.
@@ -307,8 +308,9 @@ public class MemberService {
         resetTokens.put(digestResetToken(token), new MailLinkToken(email, now.plusSeconds(900), now));
     }
 
-    // 유효한 재설정 링크로 비밀번호를 바꾸고 기존 로그인 세션을 모두 종료한다.
-    public synchronized void resetPassword(String token, String password) {
+    // 유효한 재설정 링크로 컨트롤러가 만든 Member 엔티티의 새 비밀번호로 바꾸고 기존 로그인 세션을 모두 종료한다.
+    // 대상 회원은 요청 값이 아니라 링크의 이메일로 정하고, 비밀번호는 암호화해 저장한다.
+    public synchronized void resetPassword(String token, Member member) {
         String key = digestResetToken(token);
         MailLinkToken entry = resetTokens.get(key);
         if (entry == null || !entry.getExpiresAt().isAfter(Instant.now())) {
@@ -316,8 +318,10 @@ public class MemberService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "재설정 링크가 만료되었거나 유효하지 않습니다.");
         }
         tx.executeWithoutResult(status -> {
+            member.setEmail(entry.getEmail());
+            member.setPassword(passwordEncoder.encode(member.getPassword()));
             if (authSessionsDao.selectMemberEmailForUpdate(entry.getEmail()) == null
-                    || memberDao.updatePassword(entry.getEmail(), passwordEncoder.encode(password)) != 1) {
+                    || memberDao.updatePassword(member) != 1) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "유효하지 않은 링크입니다.");
             }
             authSessionsDao.deleteAllSessions(entry.getEmail());
@@ -336,15 +340,5 @@ public class MemberService {
         }
         if (!db.getIsActive()) return "withdrawn";
         return "success";
-    }
-
-    // 컨트롤러가 만든 Member 엔티티로 2단계 인증 사용 여부를 저장한다.
-    public boolean updateTwoFactor(Member member) {
-        return updateTwoFactor(member.getEmail(), Boolean.TRUE.equals(member.getTwoFactorEnabled()));
-    }
-
-    // 컨트롤러가 만든 Member 엔티티의 새 비밀번호로 재설정한다.
-    public synchronized void resetPassword(String token, Member member) {
-        resetPassword(token, member.getPassword());
     }
 }
