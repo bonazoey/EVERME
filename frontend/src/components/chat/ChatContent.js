@@ -219,6 +219,13 @@ function ViewerProgress({ steps, startedAt, compact }) {
   );
 }
 
+// 사용자 대화의 답변 대기 표시. 서버가 단계를 보내지 않으므로 대변인과 같은 모양의 "답변을 준비하고 있어요" 한 줄과
+// 표시를 시작한 뒤 지난 초만 보여 준다(다른 방에 갔다 돌아오면 초는 다시 센다).
+function OwnerProgress() {
+  const [startedAt] = useState(() => Date.now());
+  return <ViewerProgress steps={[{ stage: "preparing", atMs: 0 }]} startedAt={startedAt} />;
+}
+
 // 확정된 답변 위에 접어 두는 진행 요약(예: "기록 3건 확인 · 6.1초"). 펼치면 단계별 찾은 건수·걸린 시간을 본다.
 // 이 기능 전에 저장된 답변에는 요약이 없어 보이지 않는다.
 function ProgressSummary({ progress }) {
@@ -1213,9 +1220,14 @@ function ChatView({
                     <p className="m-0 mt-2 text-sm text-muted">나눈 이야기가 쌓일수록 AI 클론이 나를 더 잘 이해해요.</p>
                     {/* 위 안내와 추천 질문을 구분선과 라벨로 나눈다. */}
                     <div aria-hidden="true" className="mx-auto mt-8 mb-5 flex w-full max-w-120 items-center gap-3 text-xs font-medium text-muted before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">
-                        {questionSkipped ? "자유롭게 이야기하기" : "오늘의 추천 질문"}
+                        <span key={questionSkipped ? "free" : "question"} className="transition-opacity duration-300 ease-out starting:opacity-0 motion-reduce:transition-none">
+                            {questionSkipped ? "자유롭게 이야기하기" : "오늘의 추천 질문"}
+                        </span>
                     </div>
                     <div aria-live="polite" aria-atomic="true" className="flex w-full flex-col items-center leading-[1.8]">
+                        {/* "추천 질문 보기"·"자유롭게 이야기하기"로 바꾸면 새 내용이 살짝 아래에서 떠오르며 나타난다(key로 다시 그려 @starting-style 적용). */}
+                        <div key={questionSkipped ? "free" : "question"}
+                            className="flex w-full flex-col items-center transition-[opacity,translate] duration-300 ease-out starting:translate-y-2 starting:opacity-0 motion-reduce:transition-none">
                         {questionSkipped ? <>
                             <p className="m-0 text-[17px] font-normal">나누고 싶은 이야기를 편하게 들려주세요.</p>
                             <Button variant="secondary" className="mt-4 [&.ui-button]:h-8 [&.ui-button]:w-40 [&.ui-button]:min-h-8 [&.ui-button]:rounded-full [&.ui-button]:px-3 [&.ui-button]:py-1 [&.ui-button]:text-xs [&.ui-button]:font-medium" onClick={() => {
@@ -1227,8 +1239,12 @@ function ChatView({
                                 <p className="m-0 text-muted">질문을 불러오지 못했어요. 직접 이야기를 시작해도 좋아요.</p>
                                 <Button variant="secondary" className="mt-2 [&.ui-button]:min-h-8 [&.ui-button]:rounded-full [&.ui-button]:px-3 [&.ui-button]:py-1 [&.ui-button]:text-xs [&.ui-button]:font-medium" onClick={() => setTopicsRetry((current) => current + 1)}>다시 시도</Button>
                             </div> : <>
-                                <strong className="rounded-full bg-green-light px-3 py-0.5 text-xs font-bold text-green">나의 {featuredQuestion.label}</strong>
-                                <p className="m-0 mt-2 text-[17px] font-normal text-balance">“{featuredQuestion.text}”</p>
+                                {/* "다음 질문"으로 넘기면 새 질문이 오른쪽에서 밀려 들어온다. 버튼은 제자리에 둔다. */}
+                                <div key={featuredQuestion.domain}
+                                    className="flex flex-col items-center transition-[opacity,translate] duration-300 ease-out starting:translate-x-6 starting:opacity-0 motion-reduce:transition-none">
+                                    <strong className="rounded-full bg-green-light px-3 py-0.5 text-xs font-bold text-green">나의 {featuredQuestion.label}</strong>
+                                    <p className="m-0 mt-2 text-[17px] font-normal text-balance">“{featuredQuestion.text}”</p>
+                                </div>
                                 <div className="mt-4 flex items-center justify-center gap-2 [&_.ui-button]:min-h-8 [&_.ui-button]:rounded-full [&_.ui-button]:px-3 [&_.ui-button]:py-1 [&_.ui-button]:text-xs [&_.ui-button]:font-medium">
                                     <Button variant="secondary" className="[&.ui-button]:h-8 [&.ui-button]:w-40" onClick={() => {
                                         setSelectedQuestion(null);
@@ -1239,6 +1255,7 @@ function ChatView({
                                     </Button>
                                 </div>
                             </>}
+                        </div>
                     </div>
                 </section>
             ) : <div className="mx-auto w-full max-w-200 text-center">
@@ -1351,8 +1368,8 @@ function ChatView({
                   >
                     {index === turns.length - 1 && (
                       <div className="absolute left-0 top-5 size-14 rounded-full bg-green-light p-0.5 [@media(max-width:_760px)]:size-10">
-                        {/* 대변인이 답변을 만드는 동안에는 마스코트가 가끔 눈을 깜빡이고 둘러본다(움직임 줄이기 설정이면 멈춤). */}
-                        <EvermeMascot animated={viewer && Boolean(turn.pending)} />
+                        {/* 대변인·사용자 대화 모두 답변을 만드는 동안에는 마스코트가 가끔 눈을 깜빡이고 둘러본다(움직임 줄이기 설정이면 멈춤). */}
+                        <EvermeMascot animated={viewer ? Boolean(turn.pending) : ownerBusy} />
                       </div>
                     )}
                     <span className="block text-[12px] font-medium text-muted">
@@ -1412,7 +1429,7 @@ function ChatView({
                         )
                       ) : (
                         !turn.assistant && ((ownerBusy && index === turns.length - 1) || (turn.id && regeneratingTurn === turn.id)) ? (
-                          <p role="status" className="text-muted">답변을 준비하고 있어요</p>
+                          <OwnerProgress />
                         ) : (
                         <>
                           <p>
@@ -1558,12 +1575,14 @@ function ChatView({
         // 사용자 대화의 "자기 분석 현황" 창과 같은 공용 틀(FloatingPanel)을 쓴다. 너비는 400px.
         // 다만 그 창이 숨는 좁은 화면(1120px 미만·760px 이하)에서도 근거는 봐야 하므로 숨기지 않는다.
         // 근거를 확인하는 중(스켈레톤)에는 창을 최대 높이로 펼쳐 둬, 근거가 채워질 때 창 높이가 튀지 않게 한다(좁은 화면은 max-h가 우선).
-        <FloatingPanel panel={evidencePanel} title="응답 근거" bodyId="answer-evidence" widthClass="w-[400px]"
-          className="has-[[data-evidence-skeleton]]:h-[calc(100%-48px)] max-w-[calc(100%-48px)] [@media(max-width:_760px)]:max-h-[55%]"
+        // 접고 펼 때 움직인다(animated). 스켈레톤 높이 고정은 펼친 동안만 걸어 접히는 동안 빈 창이 남지 않게 하고,
+        // 내용은 접히는 애니메이션이 끝날 때까지 남겨 둔다(bodyMounted). 아주 좁은 화면에서는 본문이 창 너비를 넘지 않게 한다.
+        <FloatingPanel panel={evidencePanel} title="응답 근거" bodyId="answer-evidence" widthClass="w-[400px]" animated
+          className={`${evidenceCollapsed ? "" : "has-[[data-evidence-skeleton]]:h-[calc(100%-48px)]"} max-w-[calc(100%-48px)] [@media(max-width:_760px)]:max-h-[55%]`}
           titleHidden={evidenceCollapsed && evidencePanel.narrow && Boolean(evidenceSummary)}
           summary={evidenceSummary ? <strong>{evidenceSummary}</strong> : null}
-          bodyClassName="min-h-0 flex-col border-t border-line [&:not([hidden])]:flex">
-            {!evidenceCollapsed && (selectedTurn ? (
+          bodyClassName="flex min-h-0 flex-col border-t border-line [@media(max-width:_760px)]:max-w-full">
+            {evidencePanel.bodyMounted && (selectedTurn ? (
               <EvidencePanel key={selectedTurn.response?.messageId ?? selectedIndex}
                 response={selectedTurn.response ?? {}} pending={!selectedTurn.response}
                 conversationId={viewerSessionId} level={level}
