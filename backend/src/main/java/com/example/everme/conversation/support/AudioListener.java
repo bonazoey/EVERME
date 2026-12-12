@@ -14,6 +14,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.example.everme.conversation.prompt.OwnerPrompts;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -32,6 +34,8 @@ public class AudioListener implements WebSocket.Listener {
     private final StringBuilder incoming = new StringBuilder();
     private final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
     private String transcript = "";
+    // 음성에서 소리대로 읽혀 전사 표기가 달라질 수 있는 숫자·영문 덩어리
+    private static final Pattern SPELLED_OUT = Pattern.compile("[0-9a-z]+");
     private volatile WebSocket socket;
     private volatile boolean closed;
     // 유휴 목록에 돌려놓을 때마다 증가한다. 그사이 재사용된 연결을 유휴 만료 타이머가 닫지 않게 한다.
@@ -209,8 +213,8 @@ public class AudioListener implements WebSocket.Listener {
             }
             if (!"completed".equals(event.path("response").path("status").asText()) || pcm.size() == 0) {
                 job.getCompleted().completeExceptionally(new IllegalStateException("음성 응답이 완료되지 않았습니다."));
-            } else if (transcript.isBlank() || !normalizeTranscript(answer).equals(normalizeTranscript(transcript))) {
-                // 표기 차이를 제외하고 음성 모델이 문장을 다시 쓴 경우 해당 PCM을 전달하지 않는다.
+            } else if (transcript.isBlank() || !matchesAnswer(answer, transcript)) {
+                // 표기 차이를 넘어 음성 모델이 문장을 바꾸거나 덧붙인 경우 해당 PCM을 전달하지 않는다.
                 job.getCompleted().completeExceptionally(new TranscriptMismatchException());
             } else {
                 job.getCompleted().complete(wav(pcm.toByteArray()));
@@ -218,12 +222,50 @@ public class AudioListener implements WebSocket.Listener {
         }
     }
 
-    // 표기 차이를 정규화하되 숫자 발음이나 다른 단어까지 같은 것으로 취급하지 않는다.
-    private String normalizeTranscript(String text) {
+    // 전사가 원문과 같은 내용인지 판단한다. 기본으로 10%(최소 1자)까지 다른 글자를 허용하고,
+    // 숫자·영문은 소리대로 적히면 길이가 바뀌므로 덩어리마다 (길이 + 2)자를 더 허용한다.
+    // 이보다 많이 다르면 문장을 바꾸거나 덧붙인 것으로 본다.
+    public static boolean matchesAnswer(String answer, String transcript) {
+        String expected = normalizeTranscript(answer);
+        String actual = normalizeTranscript(transcript);
+        int allowed = Math.max(1, Math.max(expected.length(), actual.length()) / 10);
+        Matcher spelled = SPELLED_OUT.matcher(expected);
+        while (spelled.find()) {
+            allowed += spelled.group().length() + 2;
+        }
+        if (Math.abs(expected.length() - actual.length()) > allowed) {
+            return false;
+        }
+        return editDistance(expected, actual) <= allowed;
+    }
+
+    // 대소문자·문장부호·기호(이모지·~ 등)·공백을 지워 표기 차이를 비교에서 뺀다. %는 읽는 소리인 퍼센트로 맞춘다.
+    private static String normalizeTranscript(String text) {
         return Normalizer
                 .normalize(text, Normalizer.Form.NFKC)
                 .toLowerCase(Locale.ROOT)
-                .replaceAll("[\\p{P}\\p{Z}\\s]", "");
+                .replace("%", "퍼센트")
+                .replaceAll("[\\p{P}\\p{S}\\p{Z}\\s]", "");
+    }
+
+    // 두 문자열의 글자 편집거리(삽입·삭제·교체 횟수)를 두 줄 배열로 계산한다.
+    private static int editDistance(String left, String right) {
+        int[] previous = new int[right.length() + 1];
+        int[] current = new int[right.length() + 1];
+        for (int j = 0; j <= right.length(); j++) {
+            previous[j] = j;
+        }
+        for (int i = 1; i <= left.length(); i++) {
+            current[0] = i;
+            for (int j = 1; j <= right.length(); j++) {
+                int replace = previous[j - 1] + (left.charAt(i - 1) == right.charAt(j - 1) ? 0 : 1);
+                current[j] = Math.min(replace, Math.min(previous[j], current[j - 1]) + 1);
+            }
+            int[] swap = previous;
+            previous = current;
+            current = swap;
+        }
+        return previous[right.length()];
     }
 
     // 24kHz·16bit·모노 PCM에 44바이트 WAV 헤더를 붙인다.

@@ -72,6 +72,15 @@ class OwnerAudioConnectionTest {
     }
 
     @Test
+    void allowsSpokenNotationButRejectsAddedSentence() {
+        assertTrue(AudioListener.matchesAnswer("오늘 3시에 만나요 😊", "오늘 세 시에 만나요."));
+        assertTrue(AudioListener.matchesAnswer("정확도는 20%예요.", "정확도는 이십 퍼센트예요."));
+        assertTrue(AudioListener.matchesAnswer("AI 분석은 2026년에 끝나요.", "에이아이 분석은 이천이십육 년에 끝나요."));
+        assertFalse(AudioListener.matchesAnswer("오늘 3시에 만나요.", "오늘 3시에 만나요. 더 궁금한 점 있으세요?"));
+        assertFalse(AudioListener.matchesAnswer("좋아요.", "싫어요."));
+    }
+
+    @Test
     void idleErrorsDoNotThrowAndInvalidateConnection() {
         AudioListener listener = new AudioListener(json, "marin");
         WebSocket socket = socket();
