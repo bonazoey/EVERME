@@ -68,7 +68,7 @@
     </update>
 
     <update id="updatePassword">
-        UPDATE member SET password = #{password} WHERE email = #{email} AND is_active = true
+        UPDATE member SET password = #{member.password} WHERE email = #{member.email} AND is_active = true
     </update>
     <update id="updateProfile">
         UPDATE member SET name = #{name}, birth_date = #{birthDate}, nationality = #{nationality},
@@ -94,8 +94,8 @@
         WHERE email = #{email} AND is_active = true
     </update>
     <update id="updateTwoFactorEnabled">
-        UPDATE member SET two_factor_enabled = #{enabled}
-        WHERE email = #{email} AND is_active = true
+        UPDATE member SET two_factor_enabled = #{member.twoFactorEnabled}
+        WHERE email = #{member.email} AND is_active = true
     </update>
     <update id="deleteMember">
         UPDATE member SET is_active = false WHERE email = #{email} AND is_active = true

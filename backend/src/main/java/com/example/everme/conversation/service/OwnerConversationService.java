@@ -45,11 +45,9 @@ import com.example.everme.common.Vectors;
 import com.example.everme.conversation.dao.SessionMessagesDao;
 import com.example.everme.clone.dao.ProfileDao;
 import com.example.everme.conversation.dao.SessionsDao;
-import com.example.everme.conversation.dto.QueryResponse;
 import com.example.everme.clone.entity.CloneAssessmentDomains;
 import com.example.everme.clone.entity.CloneAssessments;
 import com.example.everme.conversation.entity.SessionMessages;
-import com.example.everme.conversation.entity.Sessions;
 import com.example.everme.exception.ApiException;
 import com.example.everme.conversation.prompt.OwnerPrompts;
 import com.example.everme.conversation.support.AssistantTextStream;
@@ -58,7 +56,7 @@ import com.example.everme.conversation.support.ConversationTitles;
 import com.example.everme.common.TextValidation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-// 사용자 대화·원문 저장과 스트리밍 실행·취소·음성 전달·후속 문맥 동기화를 관리한다.
+// 사용자 대화·원문 저장과 스트리밍 실행·취소·음성 전달·후속 문맥 동기화를 관리한다. 대화방 관리는 OwnerSessionService가 맡는다.
 @Service
 public class OwnerConversationService {
   // 상수
@@ -75,6 +73,8 @@ public class OwnerConversationService {
   private final ConversationKnowledgeService conversationKnowledgeService;
   private final AssessmentService assessmentService;
   private final OwnerAudioService audioService;
+  // 대화방 생성·조회·비활성화
+  private final OwnerSessionService ownerSessionService;
   // AI 호출·출력 스키마·검색 도구
   private final Ai ai;
   private final AiSchemas schemas;
@@ -93,7 +93,8 @@ public class OwnerConversationService {
       ObjectMapper json, TransactionTemplate tx, AiSchemas schemas, Ai ai, ConversationTitles titles, MessageWriter messages,
       ContextService contextService, ConversationKnowledgeService conversationKnowledgeService, ProfileDao profileDao,
       OwnerAudioService audioService, AssessmentService assessmentService,
-      CloneTools cloneTools) {
+      CloneTools cloneTools, OwnerSessionService ownerSessionService) {
+    this.ownerSessionService = ownerSessionService;
     this.cloneTools = cloneTools;
     this.audioService = audioService;
     this.assessmentService = assessmentService;
@@ -133,30 +134,13 @@ public class OwnerConversationService {
     return questions;
   }
 
-  // 본인 대화방 제목을 변경한다. 제목의 빈 값·길이는 TitleRequest(@NotBlank, @Size)에서 검증한다.
-  public void rename(String email, Sessions session) {
-    // 소유자는 요청 값이 아니라 인증된 회원으로 정한다.
-    session.setOwnerEmail(email);
-    session.setTopic(session.getTopic().trim());
-    if (sessionsDao.updateOwnerSessionTopic(session) == 0) {
-      throw new ApiException(404, "대화방을 찾을 수 없습니다.");
-    }
-  }
-
-  // 논리 삭제: 본인 대화방을 비활성화하고 대화 문맥에서도 제외한다.
-  public void deactivate(String email, Long sessionId) {
-    tx.executeWithoutResult(status -> {
-      if (sessionsDao.deleteOwnerSession(ownerSession(email, sessionId, null)) == 0)
-        throw new ApiException(404, "대화방을 찾을 수 없습니다.");
-      contextService.deactivateSession(sessionId);
-    });
-  }
-
   // 정정·재생성 공통 처리: 해당 발언 이전 문맥으로 답변을 다시 만들고 원문·임베딩·기억 요청을 함께 갱신한다.
   // 분석에 이미 반영된 발언은 바꾸지 않으며, 그사이 메시지가 바뀌었으면 충돌로 거절한다.
   // 답변은 onDelta로 스트리밍하고, 저장 전에 취소되면 아무것도 바꾸지 않는다.
-  private Map<String, Object> rewriteMessage(String email, Long sessionId, Long messageId,
-      String requestedContent, boolean regenerate, Consumer<String> onDelta, BooleanSupplier cancelled) {
+  private Map<String, Object> rewriteMessage(String email, SessionMessages target, boolean regenerate,
+      Consumer<String> onDelta, BooleanSupplier cancelled) {
+    Long sessionId = target.getSessionId();
+    Long messageId = target.getId();
     Map<String, Object> member = memberDataService.requireMember(email);
     Map<String, Object> session = memberDataService.requireOwnerSession(email, sessionId);
     Map<String, Object> message = sessionMessagesDao.selectOwnerMessage(email, sessionId, messageId);
@@ -164,7 +148,7 @@ public class OwnerConversationService {
       throw new ApiException(404, "메시지를 찾을 수 없습니다.");
     if (!mutableMessage(session, message))
       throw ApiException.conflict("이미 분석된 발언은 수정하거나 답변을 재생성할 수 없습니다.");
-    String content = regenerate ? JsonUtils.text(message.get("user_text")) : requestedContent;
+    String content = regenerate ? JsonUtils.text(message.get("user_text")) : target.getUserText();
     TextValidation.text(content, 8000, "메시지");
     Map<String, Object> input = new LinkedHashMap<>(contextService.prepareContextBeforeMessage(sessionId, messageId));
     input.put("memberInformation", JsonUtils.parseMap(json, member.get("information")));
@@ -205,20 +189,17 @@ public class OwnerConversationService {
     } catch (RuntimeException failure) {
       log.warn("owner_correction_embedding_deferred", failure);
     }
-    SessionMessages corrected = new SessionMessages();
-    corrected.setId(messageId);
-    corrected.setSessionId(sessionId);
-    corrected.setUserText(content);
-    corrected.setAssistantText(reply);
-    corrected.setMetadata(JsonUtils.write(json, metadata));
-    corrected.setEmbedding(vector);
+    target.setUserText(content);
+    target.setAssistantText(reply);
+    target.setMetadata(JsonUtils.write(json, metadata));
+    target.setEmbedding(vector);
     if (cancelled.getAsBoolean())
       throw new CancellationException();
     tx.executeWithoutResult(status -> {
       memberDataService.lockMember(email);
       sessionsDao.selectSessionForUpdate(sessionId);
       // 이전 원문이 그대로일 때만 갱신해 동시에 바뀐 발언을 덮어쓰지 않는다.
-      if (sessionMessagesDao.updateOwnerMessageReply(email, corrected,
+      if (sessionMessagesDao.updateOwnerMessageReply(email, target,
           JsonUtils.text(message.get("user_text")), JsonUtils.text(message.get("assistant_text"))) != 1)
         throw ApiException.conflict("메시지가 변경되었습니다. 다시 시도해 주세요.");
       contextService.correctMessage(messageId, content, reply);
@@ -228,7 +209,7 @@ public class OwnerConversationService {
       if (cancelled.getAsBoolean())
         throw new CancellationException();
     });
-    return getConversation(email, sessionId);
+    return ownerSessionService.getConversation(email, sessionId);
   }
 
   // 사용자가 "기억해 줘"라고 요청한 내용을 답변 결과에서 꺼낸다. 없으면 빈 문자열이다.
@@ -251,7 +232,9 @@ public class OwnerConversationService {
   }
 
   // 논리 삭제: 분석 전 메시지를 비활성화하고 기억 요청을 지운다. 대화방이 비면 대화방도 비활성화하고 true를 반환한다.
-  public boolean deactivateMessage(String email, Long sessionId, Long messageId) {
+  public boolean deactivateMessage(String email, SessionMessages target) {
+    Long sessionId = target.getSessionId();
+    Long messageId = target.getId();
     Map<String, Object> session = memberDataService.requireOwnerSession(email, sessionId);
     Map<String, Object> message = sessionMessagesDao.selectOwnerMessage(email, sessionId, messageId);
     if (message == null)
@@ -260,14 +243,11 @@ public class OwnerConversationService {
       throw ApiException.conflict("이미 분석된 발언은 비활성화할 수 없습니다.");
     return Boolean.TRUE.equals(tx.execute(status -> {
       sessionsDao.selectSessionForUpdate(sessionId);
-      SessionMessages target = new SessionMessages();
-      target.setId(messageId);
-      target.setSessionId(sessionId);
       if (sessionMessagesDao.deleteOwnerMessage(email, target) != 1)
         throw ApiException.conflict("메시지가 변경되었습니다. 다시 시도해 주세요.");
       contextService.deactivateMessage(messageId);
       memberDataService.updateRequestedMemory(email, messageId, "", "");
-      boolean deleted = sessionsDao.deleteEmptyOwnerSession(ownerSession(email, sessionId, null)) == 1;
+      boolean deleted = sessionsDao.deleteEmptyOwnerSession(OwnerSessionService.ownerSession(email, sessionId, null)) == 1;
       if (deleted)
         contextService.deactivateSession(sessionId);
       return deleted;
@@ -363,7 +343,7 @@ public class OwnerConversationService {
         throw new CancellationException();
       Long batch = storeTurns(user, topic, existing, target, original, turns, receivedAt, Instant.now(), cancelled);
       timing.mark("store_turns_including_topic");
-      Map<String, Object> response = getConversation(user, batch);
+      Map<String, Object> response = ownerSessionService.getConversation(user, batch);
       response.put("metrics", AiUsage.metrics(result));
       timing.mark("read_response_from_db");
       timing.success();
@@ -402,9 +382,9 @@ public class OwnerConversationService {
             firstOpeningQuestion = JsonUtils.text(JsonUtils.path(turns.getFirst(), "openingQuestion"));
           } else {
             firstUserText = JsonUtils.text(original.getFirst().get("user_text"));
-            firstOpeningQuestion = openingQuestion(original.getFirst());
+            firstOpeningQuestion = ownerSessionService.openingQuestion(original.getFirst());
           }
-          resolvedTopic = provisionalTopic(firstUserText, firstOpeningQuestion);
+          resolvedTopic = OwnerSessionService.provisionalTopic(firstUserText, firstOpeningQuestion);
         }
       }
       if (needsTopic && original.size() + turns.size() >= 3) {
@@ -414,7 +394,7 @@ public class OwnerConversationService {
             break;
           Map<String, Object> titleTurn = pair(turn.get("user_text"), turn.get("assistant_text"));
           // 첫 쌍이 추천 질문에 대한 답이면 제목 생성 입력에 질문을 함께 넘긴다.
-          String titleOpeningQuestion = titleTurns.isEmpty() ? openingQuestion(turn) : "";
+          String titleOpeningQuestion = titleTurns.isEmpty() ? ownerSessionService.openingQuestion(turn) : "";
           if (!titleOpeningQuestion.isBlank())
             titleTurn.put("openingQuestion", titleOpeningQuestion);
           titleTurns.add(titleTurn);
@@ -455,7 +435,7 @@ public class OwnerConversationService {
             memberDataService.lockMember(user);
             int n = 0;
             if (existing == null) {
-              sessionsDao.insertOwnerSession(ownerSession(user, batch, storedTopic));
+              sessionsDao.insertOwnerSession(OwnerSessionService.ownerSession(user, batch, storedTopic));
             } else {
               sessionsDao.selectSessionForUpdate(batch);
               Map<String, Object> now = memberDataService.requireOwnerSession(user, batch);
@@ -490,7 +470,7 @@ public class OwnerConversationService {
               sessionMessagesDao.updateMessagesPending(batch);
               n = ((Number) now.get("turn_count")).intValue();
               if (!storedTopic.equals(JsonUtils.text(now.getOrDefault("stored_topic", now.get("topic"))))) {
-                if (sessionsDao.updateOwnerSessionAutoTopic(ownerSession(user, batch, storedTopic)) != 1)
+                if (sessionsDao.updateOwnerSessionAutoTopic(OwnerSessionService.ownerSession(user, batch, storedTopic)) != 1)
                   throw ApiException.conflict("대화 제목이 변경되었습니다. 다시 시도해 주세요.");
               }
             }
@@ -536,83 +516,6 @@ public class OwnerConversationService {
       timing.success();
       return batch;
     }
-  }
-
-  // 소유자의 대화 세션 목록을 조회한다.
-  public List<QueryResponse.Session> getConversations(String user) {
-    memberDataService.requireMember(user);
-    List<QueryResponse.Session> sessions = new ArrayList<>();
-    for (Map<String, Object> row : sessionsDao.selectAllOwnerSessions(user)) {
-      sessions.add(QueryResponse.Session.from(row));
-    }
-    return sessions;
-  }
-
-  // 세션의 원문과 분석 초안을 조회한다.
-  public Map<String, Object> getConversation(String user, Long batch) {
-    Map<String, Object> row = memberDataService.requireOwnerSession(user, batch);
-    Map<String, Object> r = new LinkedHashMap<>(row);
-    r.put("analysis", JsonUtils.parse(json, row.get("analysis")));
-    List<Map<String, Object>> turns = sessionMessagesDao.selectAllSessionMessages(batch);
-    r.put("turns", turns);
-    // 첫 발언 전에 AI가 던진 추천 질문은 대화방을 다시 열 때 첫 AI 말풍선으로 보여 준다.
-    if (!turns.isEmpty()) {
-      String openingQuestion = openingQuestion(turns.getFirst());
-      if (!openingQuestion.isBlank())
-        r.put("openingQuestion", openingQuestion);
-    }
-    return r;
-  }
-
-  // 첫 발언(추천 질문으로 시작했으면 그 질문)의 앞 30자로 임시 제목을 만든다. 짧은 답보다 질문이 대화를 잘 나타낸다.
-  private static String provisionalTopic(String firstUserText, String openingQuestion) {
-    String titleSource = openingQuestion == null || openingQuestion.isBlank() ? firstUserText : openingQuestion;
-    String compact = titleSource.strip().replaceAll("\\s+", " ");
-    return compact.substring(0, compact.offsetByCodePoints(0,
-        Math.min(30, compact.codePointCount(0, compact.length()))));
-  }
-
-  // 새 대화의 첫 발언을 받으면 답변 생성 전에 빈 대화방을 만든다. 화면이 대화방 ID로 작성 중인 답변을 추적할 수 있게 한다.
-  // 임시 제목 표시(topicSource=provisional)를 남겨 첫 답변 저장과 3쌍 이후 자동 제목 확정이 새 대화와 같게 동작한다.
-  private Long createOwnerSession(String email, String topic) {
-    memberDataService.requireMember(email);
-    Long sessionId = memberDataService.getNextSequenceValue("sessions", "session_id");
-    Map<String, Object> analysis = new LinkedHashMap<>();
-    analysis.put("topicSource", "provisional");
-    tx.executeWithoutResult(s -> {
-      sessionsDao.insertOwnerSession(ownerSession(email, sessionId, topic));
-      sessionsDao.updateSessionAnalysis(sessionId, JsonUtils.write(json, analysis));
-    });
-    return sessionId;
-  }
-
-  // 미리 만든 대화방에 첫 답변이 저장되지 않았으면(취소·실패) 대화방을 비활성화한다. 저장된 원문이 있으면 그대로 둔다.
-  private void discardEmptyOwnerSession(String email, Long sessionId) {
-    if (sessionId == null)
-      return;
-    try {
-      tx.executeWithoutResult(s -> {
-        if (sessionsDao.deleteEmptyOwnerSession(ownerSession(email, sessionId, null)) == 1)
-          contextService.deactivateSession(sessionId);
-      });
-    } catch (RuntimeException failure) {
-      log.warn("owner_empty_session_discard_failed ownerEmail={} sessionId={}", email, sessionId, failure);
-    }
-  }
-
-  // DAO에 넘길 소유자 대화방 엔티티를 만든다. 주제가 필요 없는 삭제에는 topic에 null을 넘긴다.
-  private static Sessions ownerSession(String ownerEmail, Long sessionId, String topic) {
-    Sessions session = new Sessions();
-    session.setSessionId(sessionId);
-    session.setOwnerEmail(ownerEmail);
-    session.setTopic(topic);
-    return session;
-  }
-
-  // 저장된 메시지 행의 metadata에서 첫 발언 전 추천 질문을 읽는다. 없으면 빈 문자열이다.
-  private String openingQuestion(Map<String, Object> message) {
-    Map<String, Object> metadata = JsonUtils.parseMap(json, message.get("metadata"));
-    return JsonUtils.text(JsonUtils.path(metadata, "response", "openingQuestion"));
   }
 
   // 추천 질문을 준비하고 저장 성공 후 문맥 동기화를 비동기로 이어 간다.
@@ -698,8 +601,8 @@ public class OwnerConversationService {
       }
       Long sessionId = message.getSessionId();
       if (sessionId == null) {
-        String topic = provisionalTopic(message.getUserText(), selectedQuestion);
-        createdSessionId = createOwnerSession(email, topic);
+        String topic = OwnerSessionService.provisionalTopic(message.getUserText(), selectedQuestion);
+        createdSessionId = ownerSessionService.createOwnerSession(email, topic);
         sessionId = createdSessionId;
         events.session(sessionId, topic);
       }
@@ -737,7 +640,7 @@ public class OwnerConversationService {
     } finally {
       // 취소·실패로 첫 답변이 저장되지 않았으면 미리 만든 빈 대화방을 남기지 않는다.
       if (!saved)
-        discardEmptyOwnerSession(email, createdSessionId);
+        ownerSessionService.discardEmptyOwnerSession(email, createdSessionId);
     }
   }
 
@@ -747,9 +650,7 @@ public class OwnerConversationService {
       OwnerStreamEvents events, AtomicBoolean cancelled) {
     try {
       events.ready(requestId);
-      String content = regenerate ? null : message.getUserText();
-      Map<String, Object> result = rewriteMessage(email, message.getSessionId(), message.getId(), content,
-          regenerate, events::delta, cancelled::get);
+      Map<String, Object> result = rewriteMessage(email, message, regenerate, events::delta, cancelled::get);
       if (cancelled.get()) {
         events.complete();
         return;

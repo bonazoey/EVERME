@@ -34,6 +34,7 @@ import com.example.everme.conversation.entity.SessionMessages;
 import com.example.everme.conversation.entity.Sessions;
 import com.example.everme.conversation.service.OwnerAudioService;
 import com.example.everme.conversation.service.OwnerConversationService;
+import com.example.everme.conversation.service.OwnerSessionService;
 import com.example.everme.conversation.support.ActiveConversationStream;
 import com.example.everme.conversation.support.OwnerSseEvents;
 
@@ -45,13 +46,15 @@ public class OwnerConversationController {
     // Authorization 헤더에서 인증된 회원 이메일을 꺼낸다.
     private final ApiMemberContext apiMemberContext;
     private final OwnerConversationService conversationService;
+    private final OwnerSessionService sessionService;
     private final OwnerAudioService audioService;
 
     // 생성자
     public OwnerConversationController(ApiMemberContext apiMemberContext, OwnerConversationService conversationService,
-            OwnerAudioService audioService) {
+            OwnerSessionService sessionService, OwnerAudioService audioService) {
         this.apiMemberContext = apiMemberContext;
         this.conversationService = conversationService;
+        this.sessionService = sessionService;
         this.audioService = audioService;
     }
 
@@ -81,7 +84,7 @@ public class OwnerConversationController {
         String email = apiMemberContext.email(authorization);
         int page = request.getPage();
         int size = request.getSize();
-        List<QueryResponse.Session> sessions = conversationService.getConversations(email);
+        List<QueryResponse.Session> sessions = sessionService.getConversations(email);
         int from = (int) Math.min((long) page * size, sessions.size());
         int to = (int) Math.min((long) from + size, sessions.size());
         return ResponseEntity.ok(sessions.subList(from, to));
@@ -126,7 +129,7 @@ public class OwnerConversationController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId) {
         String email = apiMemberContext.email(authorization);
-        QueryResponse.Detail detail = QueryResponse.Detail.from(conversationService.getConversation(email, conversationId));
+        QueryResponse.Detail detail = QueryResponse.Detail.from(sessionService.getConversation(email, conversationId));
         return ResponseEntity.ok(detail);
     }
 
@@ -139,7 +142,7 @@ public class OwnerConversationController {
         String email = apiMemberContext.email(authorization);
         Sessions session = sessionEntity(conversationId);
         session.setTopic(request.getTitle());
-        conversationService.rename(email, session);
+        sessionService.rename(email, session);
         return ResponseEntity.noContent().build();
     }
 
@@ -148,7 +151,7 @@ public class OwnerConversationController {
     public ResponseEntity<Void> deactivate(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId) {
-        conversationService.deactivate(apiMemberContext.email(authorization), conversationId);
+        sessionService.deactivate(apiMemberContext.email(authorization), conversationId);
         return ResponseEntity.noContent().build();
     }
 
@@ -200,7 +203,7 @@ public class OwnerConversationController {
             @PathVariable Long conversationId,
             @PathVariable Long messageId) {
         boolean deleted = conversationService.deactivateMessage(apiMemberContext.email(authorization),
-                conversationId, messageId);
+                messageEntity(conversationId, messageId));
         return ResponseEntity.ok(Map.of("conversationDeleted", deleted));
     }
 

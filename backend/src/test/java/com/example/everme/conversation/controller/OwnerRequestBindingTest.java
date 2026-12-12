@@ -5,6 +5,7 @@ import com.example.everme.conversation.entity.SessionMessages;
 import com.example.everme.conversation.entity.Sessions;
 import com.example.everme.conversation.service.OwnerAudioService;
 import com.example.everme.conversation.service.OwnerConversationService;
+import com.example.everme.conversation.service.OwnerSessionService;
 import com.example.everme.conversation.support.ActiveConversationStream;
 import java.util.List;
 import java.util.UUID;
@@ -36,20 +37,24 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class OwnerRequestBindingTest {
     private final ApiMemberContext members = mock(ApiMemberContext.class);
     private final OwnerConversationService conversations = mock(OwnerConversationService.class);
+    private final OwnerSessionService sessions = mock(OwnerSessionService.class);
     private final OwnerAudioService audio = mock(OwnerAudioService.class);
     private MockMvc mvc;
 
     @BeforeEach
     void setup() {
         when(members.email(any())).thenReturn("owner@example.test");
-        mvc = MockMvcBuilders.standaloneSetup(new OwnerConversationController(members, conversations, audio)).build();
+        mvc = MockMvcBuilders.standaloneSetup(new OwnerConversationController(members, conversations, sessions, audio)).build();
     }
 
     @Test
     void messageIdentifiersComeFromPathAndCannotBeOverriddenByQuery() throws Exception {
         mvc.perform(delete("/api/owner/12/messages/34").param("conversationId", "99").param("messageId", "88"))
             .andExpect(status().isOk());
-        verify(conversations).deactivateMessage("owner@example.test", 12L, 34L);
+        ArgumentCaptor<SessionMessages> message = ArgumentCaptor.forClass(SessionMessages.class);
+        verify(conversations).deactivateMessage(eq("owner@example.test"), message.capture());
+        assertEquals(12L, message.getValue().getSessionId());
+        assertEquals(34L, message.getValue().getId());
     }
 
     @Test
@@ -75,7 +80,7 @@ class OwnerRequestBindingTest {
             .content("{\"title\":\"New title\"}").param("conversationId", "99"))
             .andExpect(status().isNoContent());
         ArgumentCaptor<Sessions> captured = ArgumentCaptor.forClass(Sessions.class);
-        verify(conversations).rename(eq("owner@example.test"), captured.capture());
+        verify(sessions).rename(eq("owner@example.test"), captured.capture());
         assertEquals(12L, captured.getValue().getSessionId());
         assertEquals("New title", captured.getValue().getTopic());
     }

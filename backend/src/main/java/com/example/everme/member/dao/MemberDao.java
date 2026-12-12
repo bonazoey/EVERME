@@ -27,7 +27,7 @@ public interface MemberDao {
     int updateMemoryInformation(@Param("email") String email, @Param("memories") String memories,
         @Param("overview") String overview, @Param("overviewLevel") String overviewLevel);
 
-    int updatePassword(@Param("email") String email, @Param("password") String password);
+    int updatePassword(@Param("member") Member member);
 
     int updateProfile(Member member);
 
@@ -40,7 +40,7 @@ public interface MemberDao {
 
     boolean isTwoFactorEnabled(@Param("email") String email);
 
-    int updateTwoFactorEnabled(@Param("email") String email, @Param("enabled") boolean enabled);
+    int updateTwoFactorEnabled(@Param("member") Member member);
 
     int deleteMember(@Param("email") String email);
 

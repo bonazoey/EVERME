@@ -10,13 +10,13 @@ import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
-import com.example.everme.member.dao.MemberDao;
 import com.example.everme.member.dao.SocialIdentitiesDao;
 import com.example.everme.member.support.EmailNormalizer;
 import com.example.everme.member.support.GoogleOAuthAttempt;
 import com.example.everme.member.support.GoogleOAuthIdentity;
 import com.example.everme.member.support.GoogleOAuthPending;
 import com.example.everme.member.entity.Member;
+import com.example.everme.member.entity.SocialIdentities;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.MediaType;
@@ -32,11 +32,12 @@ public class GoogleOAuthService {
     // 상수
     // state·PKCE verifier 생성에 사용하는 난수 생성기
     private static final SecureRandom RANDOM = new SecureRandom();
+    // social_identities.provider에 저장하는 Google 제공자 값
+    private static final String PROVIDER = "google";
 
     // 필드
     // Google 토큰·사용자 정보 API 호출 클라이언트
     private final WebClient webClient;
-    private final MemberDao memberDao;
     private final SocialIdentitiesDao socialIdentitiesDao;
     private final MemberService memberService;
     // Google OAuth 클라이언트 설정
@@ -45,12 +46,11 @@ public class GoogleOAuthService {
     private final String redirectUri;
 
     // 생성자
-    public GoogleOAuthService(WebClient.Builder builder, MemberDao memberDao, SocialIdentitiesDao socialIdentitiesDao, MemberService memberService,
+    public GoogleOAuthService(WebClient.Builder builder, SocialIdentitiesDao socialIdentitiesDao, MemberService memberService,
             @Value("${google.client-id:}") String clientId,
             @Value("${google.client-secret:}") String clientSecret,
             @Value("${google.redirect-uri}") String redirectUri) {
         this.webClient = builder.build();
-        this.memberDao = memberDao;
         this.socialIdentitiesDao = socialIdentitiesDao;
         this.memberService = memberService;
         this.clientId = clientId;
@@ -132,41 +132,54 @@ public class GoogleOAuthService {
 
     // Google 계정에 연결된 회원을 조회한다. 탈퇴 회원도 포함하며 연결이 없으면 null이다.
     public Member getLinkedMember(GoogleOAuthIdentity identity) {
-        String email = socialIdentitiesDao.selectMemberEmail("google", identity.getSubject());
-        return email == null ? null : memberDao.selectForLogin(email);
+        String email = socialIdentitiesDao.selectMemberEmail(googleIdentity(null, identity.getSubject()));
+        return email == null ? null : memberService.getMemberIncludingWithdrawn(email);
     }
 
     // Google 계정과 같은 이메일로 가입한 회원이 있는지 확인한다.
     public boolean emailExists(GoogleOAuthIdentity identity) {
-        return memberDao.selectForLogin(identity.getEmail()) != null;
+        return memberService.getMemberIncludingWithdrawn(identity.getEmail()) != null;
     }
 
     // 회원 계정에 Google 계정이 연결돼 있는지 확인한다.
-    public boolean isConnected(String email) { return socialIdentitiesDao.selectProviderUserId("google", email) != null; }
+    public boolean isConnected(String email) { return socialIdentitiesDao.selectProviderUserId(googleIdentity(email, null)) != null; }
 
-    // 회원과 Google 계정이 모두 아직 연결되지 않았을 때만 연결한다.
-    public void linkGoogleAccount(String email, GoogleOAuthIdentity identity) {
-        if (isConnected(email) || socialIdentitiesDao.selectMemberEmail("google", identity.getSubject()) != null) throw new DuplicateKeyException("Already linked");
-        socialIdentitiesDao.insertSocialAccount("google", identity.getSubject(), email);
+    // 회원과 Google 계정이 모두 아직 연결되지 않았을 때만 연결한다. 제공자는 요청 값이 아니라 서버가 Google로 정한다.
+    public void linkGoogleAccount(SocialIdentities socialIdentity) {
+        socialIdentity.setProvider(PROVIDER);
+        if (isConnected(socialIdentity.getMemberEmail()) || socialIdentitiesDao.selectMemberEmail(socialIdentity) != null) throw new DuplicateKeyException("Already linked");
+        socialIdentitiesDao.insertSocialAccount(socialIdentity);
     }
 
     // 회원의 Google 계정 연결을 해제한다.
-    public void unlinkGoogleAccount(String email) { socialIdentitiesDao.deleteSocialAccount("google", email); }
+    public void unlinkGoogleAccount(String email) { socialIdentitiesDao.deleteSocialAccount(googleIdentity(email, null)); }
 
     // Google 계정으로 회원을 가입시키고 계정 연결을 같은 트랜잭션에서 저장한다.
+    // socialIdentity의 회원 이메일은 인증된 Google 이메일, 제공자 사용자 식별자는 Google sub다.
     @Transactional
-    public Member signup(GoogleOAuthIdentity identity, Member member) {
-        if (socialIdentitiesDao.selectMemberEmail("google", identity.getSubject()) != null || emailExists(identity)) {
+    public Member signup(SocialIdentities socialIdentity, Member member) {
+        socialIdentity.setProvider(PROVIDER);
+        if (socialIdentitiesDao.selectMemberEmail(socialIdentity) != null
+                || memberService.getMemberIncludingWithdrawn(socialIdentity.getMemberEmail()) != null) {
             throw new DuplicateKeyException("Account already exists");
         }
-        member.setEmail(identity.getEmail());
+        member.setEmail(socialIdentity.getMemberEmail());
         member.setName(member.getName().trim());
         member.setNationality(member.getNationality().trim());
         member.setPhone(member.getPhone().trim());
         // 임의 비밀번호를 넣어 회원이 직접 비밀번호를 설정하기 전에는 비밀번호 로그인을 막는다.
         member.setPassword(UUID.randomUUID().toString() + "A1");
         memberService.signup(member);
-        socialIdentitiesDao.insertSocialAccount("google", identity.getSubject(), identity.getEmail());
+        socialIdentitiesDao.insertSocialAccount(socialIdentity);
         return member;
+    }
+
+    // DAO 조회·삭제에 넘길 Google 연결 엔티티를 만든다. 조건에 쓰지 않는 값은 null이다.
+    private static SocialIdentities googleIdentity(String memberEmail, String providerUserId) {
+        SocialIdentities socialIdentity = new SocialIdentities();
+        socialIdentity.setProvider(PROVIDER);
+        socialIdentity.setMemberEmail(memberEmail);
+        socialIdentity.setProviderUserId(providerUserId);
+        return socialIdentity;
     }
 }

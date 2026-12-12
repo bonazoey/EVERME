@@ -37,7 +37,6 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.example.everme.member.dao.MemberDao;
-import com.example.everme.member.dao.AuthSessionsDao;
 import com.example.everme.conversation.dao.MemoryDao;
 import com.example.everme.conversation.dao.SessionMessagesDao;
 import com.example.everme.conversation.dao.SessionsDao;
@@ -52,7 +51,7 @@ import lombok.extern.slf4j.Slf4j;
 public class MemberService {
     // 필드
     private final MemberDao memberDao;
-    private final AuthSessionsDao authSessionsDao;
+    private final JwtService jwtService;
     // 데이터 내보내기용 DAO. 빈이 없는 환경에서는 null이며 내보내기만 막는다.
     private final SessionsDao sessionsDao;
     private final SessionMessagesDao sessionMessagesDao;
@@ -73,7 +72,7 @@ public class MemberService {
 
     // 생성자
     public MemberService(MemberDao memberDao, EvermeSettingsService evermeSettingsService, @Nullable SessionsDao sessionsDao, @Nullable SessionMessagesDao sessionMessagesDao,
-            @Nullable MemoryDao memoryDao, AuthSessionsDao authSessionsDao, TransactionTemplate tx, JavaMailSender mail,
+            @Nullable MemoryDao memoryDao, JwtService jwtService, TransactionTemplate tx, JavaMailSender mail,
             @Value("${spring.mail.username:}") String sender,
             @Value("${app.frontend-url:http://localhost:3000}") String baseUrl) {
         this.memberDao = memberDao;
@@ -81,7 +80,7 @@ public class MemberService {
         this.sessionsDao = sessionsDao;
         this.sessionMessagesDao = sessionMessagesDao;
         this.memoryDao = memoryDao;
-        this.authSessionsDao = authSessionsDao;
+        this.jwtService = jwtService;
         this.tx = tx;
         this.mail = mail;
         this.sender = sender;
@@ -117,6 +116,11 @@ public class MemberService {
                 "memories", memoryDao.selectAllExportMemories(email));
     }
 
+    // 탈퇴 회원을 포함해 이메일로 회원을 조회한다. 없으면 null이다.
+    public Member getMemberIncludingWithdrawn(String email) {
+        return memberDao.selectForLogin(email);
+    }
+
     // 이메일로 회원을 조회한다. 없으면 null이다.
     public Member getMember(String email){
         return memberDao.selectActiveMemberByEmail(email);
@@ -126,9 +130,9 @@ public class MemberService {
     // 로그인·토큰 갱신과 같은 회원 잠금을 사용해 세션 폐기와의 경합을 막는다.
     public synchronized boolean withdraw(String email) {
         boolean withdrawn = Boolean.TRUE.equals(tx.execute(status -> {
-            if (authSessionsDao.selectMemberEmailForUpdate(email) == null) return false;
+            if (!jwtService.lockActiveMember(email)) return false;
             if (memberDao.deleteMember(email) != 1) return false;
-            authSessionsDao.deleteAllSessions(email);
+            jwtService.revokeAllSessions(email);
             return true;
         }));
         if (!withdrawn) return false;
@@ -155,12 +159,13 @@ public class MemberService {
         return memberDao.isTwoFactorEnabled(email);
     }
 
-    // 2단계 인증 사용 여부를 저장한다. 메일 발송 설정이 없으면 켤 수 없다.
-    public boolean updateTwoFactor(String email, boolean enabled) {
-        if (enabled && sender.isBlank()) {
+    // 컨트롤러가 만든 Member 엔티티(이메일·사용 여부)로 2단계 인증 사용 여부를 저장한다. 메일 발송 설정이 없으면 켤 수 없다.
+    public boolean updateTwoFactor(Member member) {
+        member.setTwoFactorEnabled(Boolean.TRUE.equals(member.getTwoFactorEnabled()));
+        if (member.getTwoFactorEnabled() && sender.isBlank()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "이메일 발송 설정이 필요합니다.");
         }
-        return memberDao.updateTwoFactorEnabled(email, enabled) == 1;
+        return memberDao.updateTwoFactorEnabled(member) == 1;
     }
 
     // 저장된 프로필 이미지 바이트와 Content-Type을 조회한다.
@@ -307,8 +312,9 @@ public class MemberService {
         resetTokens.put(digestResetToken(token), new MailLinkToken(email, now.plusSeconds(900), now));
     }
 
-    // 유효한 재설정 링크로 비밀번호를 바꾸고 기존 로그인 세션을 모두 종료한다.
-    public synchronized void resetPassword(String token, String password) {
+    // 유효한 재설정 링크로 컨트롤러가 만든 Member 엔티티의 새 비밀번호로 바꾸고 기존 로그인 세션을 모두 종료한다.
+    // 대상 회원은 요청 값이 아니라 링크의 이메일로 정하고, 비밀번호는 암호화해 저장한다.
+    public synchronized void resetPassword(String token, Member member) {
         String key = digestResetToken(token);
         MailLinkToken entry = resetTokens.get(key);
         if (entry == null || !entry.getExpiresAt().isAfter(Instant.now())) {
@@ -316,11 +322,13 @@ public class MemberService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "재설정 링크가 만료되었거나 유효하지 않습니다.");
         }
         tx.executeWithoutResult(status -> {
-            if (authSessionsDao.selectMemberEmailForUpdate(entry.getEmail()) == null
-                    || memberDao.updatePassword(entry.getEmail(), passwordEncoder.encode(password)) != 1) {
+            member.setEmail(entry.getEmail());
+            member.setPassword(passwordEncoder.encode(member.getPassword()));
+            if (!jwtService.lockActiveMember(entry.getEmail())
+                    || memberDao.updatePassword(member) != 1) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "유효하지 않은 링크입니다.");
             }
-            authSessionsDao.deleteAllSessions(entry.getEmail());
+            jwtService.revokeAllSessions(entry.getEmail());
         });
         // DB 커밋 성공 후에만 일회용 링크를 소모한다.
         resetTokens.remove(key);
@@ -336,15 +344,5 @@ public class MemberService {
         }
         if (!db.getIsActive()) return "withdrawn";
         return "success";
-    }
-
-    // 컨트롤러가 만든 Member 엔티티로 2단계 인증 사용 여부를 저장한다.
-    public boolean updateTwoFactor(Member member) {
-        return updateTwoFactor(member.getEmail(), Boolean.TRUE.equals(member.getTwoFactorEnabled()));
-    }
-
-    // 컨트롤러가 만든 Member 엔티티의 새 비밀번호로 재설정한다.
-    public synchronized void resetPassword(String token, Member member) {
-        resetPassword(token, member.getPassword());
     }
 }

@@ -31,6 +31,7 @@ import com.example.everme.member.support.GoogleOAuthIdentity;
 import com.example.everme.member.support.GoogleOAuthPending;
 import com.example.everme.member.dto.GoogleSignupRequest;
 import com.example.everme.member.entity.Member;
+import com.example.everme.member.entity.SocialIdentities;
 import com.example.everme.member.service.GoogleOAuthService;
 import com.example.everme.member.service.JwtService;
 import com.example.everme.member.service.MemberService;
@@ -153,7 +154,10 @@ public class GoogleOAuthController {
                 if (member == null || !member.getIsActive()) {
                     return redirect("/settings?google=error");
                 }
-                googleOAuthService.linkGoogleAccount(attempt.getLinkEmail(), identity);
+                SocialIdentities socialIdentity = new SocialIdentities();
+                socialIdentity.setMemberEmail(attempt.getLinkEmail());
+                socialIdentity.setProviderUserId(identity.getSubject());
+                googleOAuthService.linkGoogleAccount(socialIdentity);
                 return redirect("/settings?google=connected");
             }
             Member linked = googleOAuthService.getLinkedMember(identity);
@@ -249,7 +253,10 @@ public class GoogleOAuthController {
                 member.setNationality(body.getNationality());
                 member.setPhone(body.getPhone());
                 member.setGender(body.getGender());
-                member = googleOAuthService.signup(pending.getIdentity(), member);
+                SocialIdentities socialIdentity = new SocialIdentities();
+                socialIdentity.setMemberEmail(pending.getIdentity().getEmail());
+                socialIdentity.setProviderUserId(pending.getIdentity().getSubject());
+                member = googleOAuthService.signup(socialIdentity, member);
                 session.removeAttribute(PENDING);
                 return ResponseEntity.status(201).cacheControl(CacheControl.noStore())
                         .body(Map.of("token", jwtService.createSessionAndIssueTokens(member.getEmail())));

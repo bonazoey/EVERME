@@ -9,7 +9,6 @@ import DefaultProfileImage from "@/components/DefaultProfileImage";
 import EvermeMascot from "@/components/EvermeMascot";
 import Icon from "@/components/Icon";
 import Modal from "@/components/Modal";
-import Field from "@/components/Field";
 import Button from "@/components/Button";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
 import { useOwnerPendingIds } from "@/app/context/ownerPendingAnswers";
@@ -54,8 +53,13 @@ export default function AppSidebar({ viewer, active, chat }) {
   const pendingIds = useOwnerPendingIds();
   const mode = viewer ? "viewer" : "user";
   const [conversationAction, setConversationAction] = useState(null);
-  const [conversationTitle, setConversationTitle] = useState("");
   const [conversationError, setConversationError] = useState("");
+  // 목록에서 바로 고치는 대화 제목: { id, value, original }. 저장에 실패하면 titleError로 그 줄 아래에 알린다.
+  const [editingTitle, setEditingTitle] = useState(null);
+  const [titleError, setTitleError] = useState(null);
+  // 편집이 끝났는지 즉시 확인하는 값. Enter·Escape로 끝낸 뒤 입력창이 사라지며 생기는 blur가 다시 저장하지 않게 한다.
+  const editingTitleRef = useRef(null);
+  const titleInputRef = useRef(null);
   const [savingConversation, setSavingConversation] = useState(false);
   const [historyMenu, setHistoryMenu] = useState(null);
   const historyMenuRef = useRef(null);
@@ -120,44 +124,77 @@ export default function AppSidebar({ viewer, active, chat }) {
     () => setConversationAction(null),
     [],
   );
-  function openConversationAction(action, conversation) {
+  // 삭제는 되돌릴 수 없어 확인 모달을 연다.
+  function openDeleteConfirm(conversation) {
     setHistoryMenu(null);
     historyTriggerRef.current?.focus({ preventScroll: true });
-    setConversationTitle(viewer ? (conversation.rawTitle ?? conversation.title) : conversation.title);
     setConversationError("");
-    setConversationAction({ action, conversation });
+    setConversationAction({ action: "delete", conversation });
   }
   async function confirmConversationAction(event) {
     event.preventDefault();
     if (savingConversation || !conversationAction) return;
-    const { action, conversation } = conversationAction;
-    if (action === "edit" && !conversationTitle.trim()) return;
+    const { conversation } = conversationAction;
     setSavingConversation(true);
     setConversationError("");
     try {
-        if (action === "edit") {
-          const rename = viewer ? renameViewerConversation : renameOwnerConversation;
-          await rename(jwt, conversation.id, conversationTitle.trim());
-          renameConversation(mode, conversation.id, conversationTitle.trim());
-        } else {
-          const remove = viewer ? deleteViewerConversation : deleteOwnerConversation;
-          await remove(jwt, conversation.id);
-          deleteConversation(mode, conversation.id);
-          if (selectedConversation === String(conversation.id)) {
-              router.replace(viewer
-                  ? newConversationPath("/viewer/chat", startConversation())
-                  : "/owner/chat");
-          }
+        const remove = viewer ? deleteViewerConversation : deleteOwnerConversation;
+        await remove(jwt, conversation.id);
+        deleteConversation(mode, conversation.id);
+        if (selectedConversation === String(conversation.id)) {
+            router.replace(viewer
+                ? newConversationPath("/viewer/chat", startConversation())
+                : "/owner/chat");
         }
     } catch (failure) {
-        setConversationError(failure.response?.data?.message ?? (action === "edit"
-            ? "대화 제목을 변경하지 못했습니다."
-            : "대화방을 삭제하지 못했습니다."));
+        setConversationError(failure.response?.data?.message ?? "대화방을 삭제하지 못했습니다.");
         return;
     } finally {
         setSavingConversation(false);
     }
     closeConversationModal();
+  }
+
+  // 제목 수정: 그 줄의 제목을 입력창으로 바꾸고 글자를 모두 선택한다. 정보이용자 대화는 클론 이름을 뺀 원래 제목을 고친다.
+  // viaKeyboard: 메뉴를 키보드로 골랐는지. 마우스로 시작했으면 끝난 뒤 링크로 포커스를 옮기지 않아 포커스 테두리가 남지 않는다.
+  function startTitleEdit(conversation, viaKeyboard) {
+    setHistoryMenu(null);
+    setTitleError(null);
+    const original = viewer ? (conversation.rawTitle ?? conversation.title) : conversation.title;
+    const next = { id: conversation.id, value: original, original, viaKeyboard };
+    editingTitleRef.current = next;
+    setEditingTitle(next);
+  }
+  useEffect(() => {
+    if (!editingTitle) return;
+    titleInputRef.current?.focus({ preventScroll: true });
+    titleInputRef.current?.select();
+  }, [editingTitle?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 편집을 끝낸다. 키보드로 시작해 Enter·Escape로 끝냈으면 그 대화 링크로 포커스를 돌려보낸다.
+  function finishTitleEdit(returnFocus) {
+    const id = editingTitleRef.current?.id;
+    const viaKeyboard = editingTitleRef.current?.viaKeyboard;
+    editingTitleRef.current = null;
+    setEditingTitle(null);
+    if (returnFocus && viaKeyboard && id != null) {
+      requestAnimationFrame(() =>
+        document.querySelector(`[data-conversation-link="${CSS.escape(String(id))}"]`)?.focus({ preventScroll: true }));
+    }
+  }
+  // Enter·바깥 클릭으로 저장한다. 비었거나 그대로면 저장하지 않는다.
+  // 목록에 먼저 반영하고 서버 저장이 실패하면 원래 제목으로 되돌린 뒤 그 줄 아래에 알린다.
+  function saveTitleEdit(returnFocus) {
+    const editing = editingTitleRef.current;
+    if (!editing) return;
+    const title = editing.value.trim();
+    finishTitleEdit(returnFocus);
+    if (!title || title === editing.original) return;
+    renameConversation(mode, editing.id, title);
+    const rename = viewer ? renameViewerConversation : renameOwnerConversation;
+    rename(jwt, editing.id, title).catch((failure) => {
+      renameConversation(mode, editing.id, editing.original);
+      setTitleError({ id: editing.id, message: failure.response?.data?.message ?? "대화 제목을 변경하지 못했어요." });
+    });
   }
 
   const recentConversations =
@@ -328,83 +365,121 @@ export default function AppSidebar({ viewer, active, chat }) {
                     <span className={collapsed ? "w-full whitespace-normal break-words text-balance" : undefined}>{label}</span>
                   </Link>
                 )}
-                {key === "chat" && historyOpen && !collapsed && (
+                {key === "chat" && !collapsed && (
+                  // 목록은 항상 그려 두고 행 높이(0fr↔1fr)로 접고 편다. 데스크톱은 남은 높이까지, 모바일은 내용 높이까지 늘어난다.
+                  // 펼칠 때는 0.25초, 접을 때는 0.1초로 빠르게 움직이고, 다 접힌 뒤 invisible로 포커스·화면 낭독기에서 뺀다.
+                  // 사용자·정보이용자 모드가 같은 사이드바를 써서 두 모드에 함께 적용된다.
                   <div
-                    className="flex min-h-0 flex-1 flex-col pl-6 pr-3 [&_>_small]:text-green-light [&_>_small]:block [&_>_small]:p-[0_4px] [&_>_small]:mb-3 [@media(max-width:_760px)]:flex-none"
                     id="recent-conversations"
+                    className={`grid min-h-0 flex-1 motion-safe:transition-[grid-template-rows,visibility] [@media(max-width:_760px)]:flex-none ${historyOpen ? "visible grid-rows-[1fr] motion-safe:duration-250 motion-safe:ease-out" : "invisible grid-rows-[0fr] motion-safe:duration-100 motion-safe:ease-in"}`}
                   >
-                    <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [@media(max-width:_760px)]:max-h-[404px] [@media(max-width:_760px)]:flex-none">
-                      {datedConversations.map((conversation, i) => {
-                        const conversationPath = conversation.path ?? base + "/chat";
-                        const isSelected =
-                          pathname === conversationPath &&
-                          selectedConversation === conversation.id;
-                        return (
-                          <Fragment key={conversation.id}>
-                            {historyPeriod(conversation) &&
-                              (i === 0 ||
-                                historyPeriod(datedConversations[i - 1]) !==
-                                historyPeriod(conversation)) && (
-                                <h3 className="m-0 flex h-7 items-center px-[5px] text-[11px] font-medium text-green-light/95">
-                                  {historyPeriod(conversation)}
-                                </h3>
-                              )}
-                            <div
-                              className={`${historyItemClasses} ${isSelected ? "ui-appsidebar-selected" : "hover:bg-sidebar-hover"}`}
-                              key={conversation.id}
-                            >
-                              <Link
-                                className="flex min-w-0 flex-1 items-center gap-2 rounded-none active:bg-sidebar-pressed"
-                                aria-current={isSelected ? "page" : undefined}
-                                href={
-                                  conversationPath +
-                                  "?conversation=" +
-                                  encodeURIComponent(conversation.id)
-                                }
-                              >
-                                <span
-                                  className="flex w-2 shrink-0 items-center justify-center"
-                                  aria-hidden="true"
-                                >
-                                  {isSelected ? (
-                                    <span className="h-4 w-[3px] rounded-none bg-green-light" />
-                                  ) : (
-                                    "·"
-                                  )}
-                                </span>
-                                <span className="min-w-0 truncate">
-                                  {conversation.title}
-                                </span>
-                                {!viewer && pendingIds.includes(conversation.id) && (
-                                  <span className="ml-auto flex shrink-0 items-center gap-1 text-[11px] font-normal text-green-light/95">
-                                    <span className="size-1.5 animate-pulse rounded-full bg-green-light" aria-hidden="true" />
-                                    답변 중
-                                  </span>
+                    <div className="flex min-h-0 flex-col overflow-hidden pl-6 pr-3 [&_>_small]:text-green-light [&_>_small]:block [&_>_small]:p-[0_4px] [&_>_small]:mb-3">
+                      <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [@media(max-width:_760px)]:max-h-[404px] [@media(max-width:_760px)]:flex-none">
+                        {datedConversations.map((conversation, i) => {
+                          const conversationPath = conversation.path ?? base + "/chat";
+                          const isSelected =
+                            pathname === conversationPath &&
+                            selectedConversation === conversation.id;
+                          return (
+                            <Fragment key={conversation.id}>
+                              {historyPeriod(conversation) &&
+                                (i === 0 ||
+                                  historyPeriod(datedConversations[i - 1]) !==
+                                  historyPeriod(conversation)) && (
+                                  <h3 className="m-0 flex h-7 items-center px-[5px] text-[11px] font-medium text-green-light/95">
+                                    {historyPeriod(conversation)}
+                                  </h3>
                                 )}
-                              </Link>
-                              <button
-                                className="ui-history-menu-trigger shrink-0 cursor-pointer text-[18px] leading-none rounded-none hover:bg-sidebar-hover active:bg-sidebar-pressed aria-expanded:bg-sidebar-selected"
-                                type="button"
-                                aria-label={conversation.title + " 메뉴"}
-                                aria-haspopup="menu"
-                                aria-expanded={
-                                  historyMenu?.conversation.id === conversation.id
-                                }
-                                aria-controls={
-                                  historyMenu?.conversation.id === conversation.id
-                                    ? "conversation-menu"
-                                    : undefined
-                                }
-                                onClick={(event) =>
-                                  toggleHistoryMenu(event, conversation)
-                                }
+                              <div
+                                className={`${historyItemClasses} ${isSelected ? "ui-appsidebar-selected" : "hover:bg-sidebar-hover"}`}
+                                key={conversation.id}
                               >
-                                ···
-                              </button>
-                            </div>
-                          </Fragment>
-                        );
-                      })}
+                                {editingTitle?.id === conversation.id ? (
+                                  <form className="flex min-w-0 flex-1 items-center gap-2"
+                                    onSubmit={(event) => { event.preventDefault(); saveTitleEdit(true); }}>
+                                    <span className="flex w-2 shrink-0 items-center justify-center" aria-hidden="true">
+                                      {isSelected ? <span className="h-4 w-[3px] rounded-none bg-green-light" /> : "·"}
+                                    </span>
+                                    <input
+                                      ref={titleInputRef}
+                                      aria-label="대화 제목"
+                                      maxLength={1000}
+                                      value={editingTitle.value}
+                                      onChange={(event) => {
+                                        const next = { ...editingTitle, value: event.target.value };
+                                        editingTitleRef.current = next;
+                                        setEditingTitle(next);
+                                      }}
+                                      onBlur={() => saveTitleEdit(false)}
+                                      onKeyDown={(event) => {
+                                        if (event.key !== "Escape") return;
+                                        event.preventDefault();
+                                        finishTitleEdit(true);
+                                      }}
+                                      className="h-6 min-w-0 flex-1 rounded-sm border border-green-light bg-sidebar-selected px-1 text-[14px] text-green-light outline-none focus-visible:outline-none"
+                                    />
+                                  </form>
+                                ) : (
+                                <Link
+                                  data-conversation-link={conversation.id}
+                                  className="flex min-w-0 flex-1 items-center gap-2 rounded-none active:bg-sidebar-pressed"
+                                  aria-current={isSelected ? "page" : undefined}
+                                  href={
+                                    conversationPath +
+                                    "?conversation=" +
+                                    encodeURIComponent(conversation.id)
+                                  }
+                                >
+                                  <span
+                                    className="flex w-2 shrink-0 items-center justify-center"
+                                    aria-hidden="true"
+                                  >
+                                    {isSelected ? (
+                                      <span className="h-4 w-[3px] rounded-none bg-green-light" />
+                                    ) : (
+                                      "·"
+                                    )}
+                                  </span>
+                                  <span className="min-w-0 truncate">
+                                    {conversation.title}
+                                  </span>
+                                  {!viewer && pendingIds.includes(conversation.id) && (
+                                    <span className="ml-auto flex shrink-0 items-center gap-1 text-[11px] font-normal text-green-light/95">
+                                      <span className="size-1.5 animate-pulse rounded-full bg-green-light" aria-hidden="true" />
+                                      답변 중
+                                    </span>
+                                  )}
+                                </Link>
+                                )}
+                                {editingTitle?.id !== conversation.id && <button
+                                  className="ui-history-menu-trigger shrink-0 cursor-pointer text-[18px] leading-none rounded-none hover:bg-sidebar-hover active:bg-sidebar-pressed aria-expanded:bg-sidebar-selected"
+                                  type="button"
+                                  aria-label={conversation.title + " 메뉴"}
+                                  aria-haspopup="menu"
+                                  aria-expanded={
+                                    historyMenu?.conversation.id === conversation.id
+                                  }
+                                  aria-controls={
+                                    historyMenu?.conversation.id === conversation.id
+                                      ? "conversation-menu"
+                                      : undefined
+                                  }
+                                  onClick={(event) =>
+                                    toggleHistoryMenu(event, conversation)
+                                  }
+                                >
+                                  ···
+                                </button>}
+                              </div>
+                              {titleError?.id === conversation.id && (
+                                <p role="alert" className="m-0 whitespace-normal py-1 pl-[18px] pr-[5px] text-[12px] leading-snug text-green-light">
+                                  {titleError.message}
+                                </p>
+                              )}
+                            </Fragment>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -517,9 +592,7 @@ export default function AppSidebar({ viewer, active, chat }) {
             <button
               type="button"
               role="menuitem"
-              onClick={() =>
-                openConversationAction("edit", historyMenu.conversation)
-              }
+              onClick={(event) => startTitleEdit(historyMenu.conversation, event.detail === 0)}
             >
               제목 수정
             </button>
@@ -527,9 +600,7 @@ export default function AppSidebar({ viewer, active, chat }) {
               type="button"
               role="menuitem"
               className="text-[#b83232]"
-              onClick={() =>
-                openConversationAction("delete", historyMenu.conversation)
-              }
+              onClick={() => openDeleteConfirm(historyMenu.conversation)}
             >
               삭제
             </button>
@@ -537,38 +608,16 @@ export default function AppSidebar({ viewer, active, chat }) {
           document.body,
         )}
       {conversationAction && (
-        <Modal
-          title={
-            conversationAction.action === "edit"
-              ? "대화 제목 수정"
-              : "대화를 삭제하시겠어요?"
-          }
-          onClose={closeConversationModal}
-        >
+        <Modal title="대화를 삭제하시겠어요?" onClose={closeConversationModal}>
           <form onSubmit={confirmConversationAction}>
-            {conversationAction.action === "edit" ? (
-              <Field
-                label="대화 제목"
-                value={conversationTitle}
-                onChange={(event) => setConversationTitle(event.target.value)}
-                required
-              />
-            ) : (
-              <p className="text-muted">삭제한 대화는 다시 확인할 수 없어요.</p>
-            )}
+            <p className="text-muted">삭제한 대화는 다시 확인할 수 없어요.</p>
             {conversationError && <p role="alert" className="text-red-700">{conversationError}</p>}
             <div className="flex gap-3 mt-9 [&_.ui-button]:flex-1">
               <Button variant="secondary" onClick={closeConversationModal}>
                 취소
               </Button>
-              <Button
-                type="submit"
-                disabled={savingConversation}
-                variant={
-                  conversationAction.action === "delete" ? "danger" : "primary"
-                }
-              >
-                {conversationAction.action === "delete" ? "삭제" : "저장"}
+              <Button type="submit" disabled={savingConversation} variant="danger">
+                삭제
               </Button>
             </div>
           </form>

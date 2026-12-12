@@ -23,7 +23,7 @@ public interface AuthSessionsDao {
   int updateRevokeDeviceSessions(@Param("email") String email, @Param("deviceId") UUID deviceId);
 
   // 논리 삭제: 본인의 지정 세션을 종료한다.
-  int deleteSession(@Param("id") UUID id, @Param("email") String email);
+  int deleteSession(@Param("session") AuthSessions session);
 
   // 논리 삭제: 본인의 모든 로그인 세션을 종료한다.
   int deleteAllSessions(@Param("email") String email);

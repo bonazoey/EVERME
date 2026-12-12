@@ -78,7 +78,7 @@ export default function SelfAnalysisPanel() {
     if (!jwt) return null;
     return (
         <FloatingPanel panel={panel} title="자기 분석 현황" bodyId="self-analysis-body" busy={loading} hidden={!visible}
-            widthClass="w-80" className="[@media(max-width:_760px)]:hidden"
+            widthClass="w-80" animated className="[@media(max-width:_760px)]:hidden"
             titleHidden={panel.collapsed && panel.narrow}
             summary={!loading && !current?.error ? <strong className="tabular-nums">이해도 {current.overallScore}%</strong> : null}
             bodyClassName="min-h-0 overflow-y-auto overscroll-contain border-t border-line [&_h2]:m-0 [&_h2]:text-[15px] [&_h2]:font-bold">

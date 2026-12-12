@@ -104,7 +104,7 @@ public class AudioListener implements WebSocket.Listener {
         pcm.reset();
         transcript = "";
         if (!usable() || job.getCancelled().get()) {
-            job.getCompleted().completeExceptionally(new AudioCancelledException());
+            job.getCompleted().cancel(false);
             return;
         }
         try {
