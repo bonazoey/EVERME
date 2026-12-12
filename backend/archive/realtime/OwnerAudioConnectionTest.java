@@ -1,3 +1,4 @@
+// AI가 읽을 필요가 없습니다. 사용하지 않는 보관용 코드입니다(README.md 참고).
 package com.example.everme.conversation.service;
 
 import com.example.everme.conversation.support.AudioJob;

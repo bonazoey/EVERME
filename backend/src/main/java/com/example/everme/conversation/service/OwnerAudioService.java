@@ -65,7 +65,7 @@ public class OwnerAudioService {
   private final String realtimeModel;
   private final String transcriptionModel;
   private final String ttsModel;
-  // OpenAI 음성 API 호출에 쓰는 HTTP·WebSocket 클라이언트
+  // OpenAI 음성 API 호출에 쓰는 HTTP 클라이언트
   private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
   // 발급한 실시간 마이크 연결 ID → 사용자·공급자 통화 정보
   private final ConcurrentHashMap<UUID, AudioCall> calls = new ConcurrentHashMap<>();
@@ -112,7 +112,7 @@ public class OwnerAudioService {
   }
 
   // 사용자·목소리·원문이 모두 같은 생성 완료 음성만 재사용하며 진행 중 요청도 공유한다.
-  byte[] cachedAudio(String email, String voice, String text, Supplier<byte[]> generate) {
+  private byte[] cachedAudio(String email, String voice, String text, Supplier<byte[]> generate) {
     AudioCacheKey key = new AudioCacheKey(email, voice, text);
     CachedAudio entry;
     boolean producer;
@@ -307,133 +307,4 @@ public class OwnerAudioService {
         .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.discarding())
         .exceptionally(failure -> null);
   }
-
-  // ===== 보관: Realtime 모델로 답변을 읽던 이전 TTS 구현 =====
-  // 사용 중지 이유
-  // - gpt-realtime-2.1-mini는 대화 모델이라 "원문 그대로 읽기"를 프롬프트로만 지시할 수 있다.
-  //   질문으로 끝나는 답변에 대답하거나 문장을 바꿔 말하는 경우가 있어 전사(transcript)를 원문과 비교하고,
-  //   다르면 재생성·차단하는 장치가 필요했다.
-  // - 비교를 위해 구간 음성을 끝까지 생성하고 전사를 받은 뒤에야 재생할 수 있어 첫 소리까지 오래 걸렸고,
-  //   불일치면 한 번 더 생성해 대기가 두 배가 됐다.
-  // - gpt-4o-mini-tts는 입력 텍스트를 읽기만 하는 전용 모델이라 위 검증 없이 원문을 읽는다.
-  // 다시 쓰게 되는 경우
-  // - gpt-4o-mini-tts는 2027-01-06 종료 예정이며 공식 대체 모델이 gpt-realtime-2.1-mini다.
-  //   종료 이후에는 아래 코드를 복구한다: AudioListener·AudioConnectionKey·TranscriptMismatchException import,
-  //   idleAudioConnections 필드, 아래 메서드, closeAudioConnections(@PreDestroy)로 cancelAudioJobs 교체,
-  //   generateAudio·synthesizeSpeech·wav를 아래 generateAudio·retryMismatchedAudio·generateAudioAttempt로 교체.
-  //
-  // // 다음 요청에 재사용할 사용자·목소리별 Realtime WebSocket 연결. this로 동기화한다.
-  // private final Map<AudioConnectionKey, AudioListener> idleAudioConnections = new LinkedHashMap<>();
-  //
-  // // 유휴 연결을 꺼내 재사용한다. 만료·종료된 연결은 닫고 null을 반환한다.
-  // private synchronized AudioListener takeAudioConnection(AudioConnectionKey key) {
-  //   AudioListener listener = idleAudioConnections.remove(key);
-  //   if (listener == null || listener.usable()) return listener;
-  //   listener.close();
-  //   return null;
-  // }
-  //
-  // // 성공한 연결을 유휴 목록에 돌려놓는다. 최대 32개까지 두고 30초 동안 쓰이지 않으면 닫는다.
-  // private synchronized void releaseAudioConnection(AudioConnectionKey key, AudioListener listener) {
-  //   if (!listener.usable()) { listener.close(); return; }
-  //   listener.clearJob();
-  //   AudioListener previous = idleAudioConnections.put(key, listener);
-  //   long idleVersion = listener.markIdle();
-  //   if (previous != null) previous.close();
-  //   while (idleAudioConnections.size() > 32) {
-  //     Iterator<AudioListener> iterator = idleAudioConnections.values().iterator();
-  //     AudioListener oldest = iterator.next();
-  //     iterator.remove();
-  //     oldest.close();
-  //   }
-  //   CompletableFuture.delayedExecutor(30, TimeUnit.SECONDS).execute(() -> {
-  //     synchronized (OwnerAudioService.this) {
-  //       // 그사이 다시 사용됐다가 반환된 연결(idleVersion 변경)은 닫지 않는다.
-  //       if (listener.getIdleVersion() == idleVersion && idleAudioConnections.remove(key, listener)) listener.close();
-  //     }
-  //   });
-  // }
-  //
-  // // 서버 종료 시 유휴 연결을 닫고 진행 중인 음성 생성을 중단한다.
-  // @PreDestroy
-  // synchronized void closeAudioConnections() {
-  //   for (AudioListener listener : idleAudioConnections.values()) listener.close();
-  //   idleAudioConnections.clear();
-  //   for (AudioJob job : active.values()) job.cancel();
-  // }
-  //
-  // // 같은 키의 생성이 진행 중이면 거절하고, 원문 불일치일 때만 한 번 더 시도해 음성을 만든다.
-  // private byte[] generateAudio(AudioKey key, String answer, String voice) {
-  //   if (answer.length() > 4096) throw ApiException.badRequest("음성으로 읽을 답변이 너무 깁니다.");
-  //   AudioJob parent = new AudioJob();
-  //   if (active.putIfAbsent(key, parent) != null) throw ApiException.conflict("이미 음성을 생성 중입니다.");
-  //   try {
-  //     return retryMismatchedAudio(() -> generateAudioAttempt(parent, key.getEmail(), answer, voice));
-  //   } finally {
-  //     active.remove(key, parent);
-  //   }
-  // }
-  //
-  // // 일시적인 원문 불일치만 한 번 재생성한다. 취소·네트워크 오류는 재시도하지 않는다.
-  // byte[] retryMismatchedAudio(Supplier<byte[]> generate) {
-  //   for (int attempt = 0; attempt < 2; attempt++) {
-  //     try { return generate.get(); }
-  //     catch (TranscriptMismatchException failure) {
-  //       if (attempt == 1) break;
-  //       log.warn("owner_audio_transcript_mismatch retry=1");
-  //     }
-  //   }
-  //   throw ApiException.badGateway("화면 답변과 다른 음성이 생성되어 재생을 차단했습니다. 다시 시도해 주세요.");
-  // }
-  //
-  // // 유휴 연결을 재사용하거나 새 WebSocket을 열어 음성 한 번을 생성한다.
-  // // 성공한 연결만 유휴 목록에 돌려놓고 실패·취소된 연결은 닫는다.
-  // private byte[] generateAudioAttempt(AudioJob parent, String email, String answer, String voice) {
-  //   AudioJob job = new AudioJob();
-  //   parent.getChild().set(job);
-  //   if (parent.getCancelled().get() || Thread.currentThread().isInterrupted()) {
-  //     job.cancel();
-  //     throw ApiException.conflict("음성 생성이 중단됐습니다.");
-  //   }
-  //   AudioConnectionKey connectionKey = new AudioConnectionKey(email, voice);
-  //   AudioListener listener = takeAudioConnection(connectionKey);
-  //   AudioListener selected = listener == null ? new AudioListener(json, voice) : listener;
-  //   try {
-  //     if (selected.getSocket() == null) {
-  //       URI endpoint = URI.create(apiBase.replaceFirst("^http", "ws") + "/realtime?model=" + realtimeModel);
-  //       http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10))
-  //         .header("Authorization", "Bearer " + apiKey)
-  //         .buildAsync(endpoint, selected).whenComplete((socket, failure) -> {
-  //           if (failure != null) selected.fail(failure);
-  //           else {
-  //             job.getSocket().set(socket);
-  //             if (job.getCancelled().get()) socket.abort();
-  //           }
-  //         });
-  //     } else job.getSocket().set(selected.getSocket());
-  //     selected.getReady().get(10, TimeUnit.SECONDS);
-  //     selected.start(job, answer);
-  //     return job.getCompleted().get(90, TimeUnit.SECONDS);
-  //   } catch (InterruptedException failure) {
-  //     Thread.currentThread().interrupt();
-  //     job.cancel();
-  //     throw ApiException.badGateway("음성 생성이 중단됐습니다.");
-  //   } catch (CancellationException failure) {
-  //     throw ApiException.conflict("음성 생성이 중단됐습니다.");
-  //   } catch (ExecutionException | TimeoutException failure) {
-  //     boolean cancelled = parent.getCancelled().get() || job.getCancelled().get();
-  //     job.cancel();
-  //     if (cancelled) {
-  //       throw ApiException.conflict("음성 생성이 중단됐습니다.");
-  //     }
-  //     if (failure.getCause() instanceof TranscriptMismatchException mismatch) {
-  //       throw mismatch;
-  //     }
-  //     throw ApiException.badGateway("AI 응답 음성을 만들지 못했습니다.");
-  //   } finally {
-  //     if (!job.getCancelled().get() && job.getCompleted().isDone() && !job.getCompleted().isCompletedExceptionally()) {
-  //       releaseAudioConnection(connectionKey, selected);
-  //     } else selected.close();
-  //   }
-  // }
 }

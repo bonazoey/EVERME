@@ -8,7 +8,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 
-// 첫 문장의 검증된 음성을 미리 만들되 저장된 최종 답변과 일치할 때만 반환한다.
+// 첫 구간의 음성을 미리 만들되 저장된 최종 답변과 일치할 때만 반환한다.
 public final class StreamingAnswerAudio implements AutoCloseable {
   private final Function<String, byte[]> generate;
   private final StringBuilder text = new StringBuilder();
