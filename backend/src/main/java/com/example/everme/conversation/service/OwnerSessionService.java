@@ -1,5 +1,6 @@
 package com.example.everme.conversation.service;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -8,9 +9,11 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.example.everme.common.JsonUtils;
+import com.example.everme.conversation.dao.MemoryDao;
 import com.example.everme.conversation.dao.SessionMessagesDao;
 import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.conversation.dto.QueryResponse;
@@ -19,7 +22,7 @@ import com.example.everme.exception.ApiException;
 import com.example.everme.member.service.MemberDataService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-// 소유자 대화방의 목록·상세 조회, 제목 변경, 생성·비활성화를 관리한다. 답변 생성 흐름은 OwnerConversationService가 맡는다.
+// 소유자 대화방의 목록·상세 조회, 제목 변경, 생성·비활성화, 내보내기를 관리한다. 답변 생성 흐름은 OwnerConversationService가 맡는다.
 @Service
 public class OwnerSessionService {
   // 상수
@@ -28,16 +31,18 @@ public class OwnerSessionService {
   // 필드
   private final SessionsDao sessionsDao;
   private final SessionMessagesDao sessionMessagesDao;
+  private final MemoryDao memoryDao;
   private final MemberDataService memberDataService;
   private final ContextService contextService;
   private final ObjectMapper json;
   private final TransactionTemplate tx;
 
   // 생성자
-  public OwnerSessionService(SessionsDao sessionsDao, SessionMessagesDao sessionMessagesDao,
+  public OwnerSessionService(SessionsDao sessionsDao, SessionMessagesDao sessionMessagesDao, MemoryDao memoryDao,
       MemberDataService memberDataService, ContextService contextService, ObjectMapper json, TransactionTemplate tx) {
     this.sessionsDao = sessionsDao;
     this.sessionMessagesDao = sessionMessagesDao;
+    this.memoryDao = memoryDao;
     this.memberDataService = memberDataService;
     this.contextService = contextService;
     this.json = json;
@@ -67,6 +72,32 @@ public class OwnerSessionService {
         r.put("openingQuestion", openingQuestion);
     }
     return r;
+  }
+
+  // 회원의 대화방·메시지·기억을 내려받을 JSON 구조로 모은다.
+  @Transactional(readOnly = true)
+  public Map<String, Object> exportConversations(String email) {
+    List<Map<String, Object>> conversations = new ArrayList<>();
+    for (Map<String, Object> session : sessionsDao.selectAllOwnerSessions(email)) {
+      Long id = ((Number) session.get("id")).longValue();
+      List<Map<String, Object>> turns = new ArrayList<>();
+      for (Map<String, Object> message : sessionMessagesDao.selectAllSessionMessages(id)) {
+        Map<String, Object> turn = new LinkedHashMap<>();
+        turn.put("id", message.get("id"));
+        turn.put("createdAt", message.get("created_at"));
+        turn.put("user", message.get("user_text"));
+        turn.put("assistant", message.get("assistant_text"));
+        turns.add(turn);
+      }
+      Map<String, Object> conversation = new LinkedHashMap<>();
+      conversation.put("id", id);
+      conversation.put("title", session.get("topic"));
+      conversation.put("createdAt", session.get("created_at"));
+      conversation.put("messages", turns);
+      conversations.add(conversation);
+    }
+    return Map.of("formatVersion", 1, "exportedAt", Instant.now(), "conversations", conversations,
+        "memories", memoryDao.selectAllExportMemories(email));
   }
 
   // 본인 대화방 제목을 변경한다. 제목의 빈 값·길이는 TitleRequest(@NotBlank, @Size)에서 검증한다.
