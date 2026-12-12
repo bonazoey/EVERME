@@ -21,25 +21,18 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.mail.MailException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.lang.Nullable;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.example.everme.member.dao.MemberDao;
-import com.example.everme.conversation.dao.MemoryDao;
-import com.example.everme.conversation.dao.SessionMessagesDao;
-import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.member.support.MailLinkToken;
 import com.example.everme.member.entity.Member;
 
@@ -53,9 +46,6 @@ public class MemberService {
     private final MemberDao memberDao;
     private final JwtService jwtService;
     // 데이터 내보내기용 DAO. 빈이 없는 환경에서는 null이며 내보내기만 막는다.
-    private final SessionsDao sessionsDao;
-    private final SessionMessagesDao sessionMessagesDao;
-    private final MemoryDao memoryDao;
     private final EvermeSettingsService evermeSettingsService;
     private final TransactionTemplate tx;
     private final JavaMailSender mail;
@@ -71,49 +61,17 @@ public class MemberService {
     private final Map<String, MailLinkToken> recoveryTokens = new HashMap<>();
 
     // 생성자
-    public MemberService(MemberDao memberDao, EvermeSettingsService evermeSettingsService, @Nullable SessionsDao sessionsDao, @Nullable SessionMessagesDao sessionMessagesDao,
-            @Nullable MemoryDao memoryDao, JwtService jwtService, TransactionTemplate tx, JavaMailSender mail,
+    public MemberService(MemberDao memberDao, EvermeSettingsService evermeSettingsService,
+            JwtService jwtService, TransactionTemplate tx, JavaMailSender mail,
             @Value("${spring.mail.username:}") String sender,
             @Value("${app.frontend-url:http://localhost:3000}") String baseUrl) {
         this.memberDao = memberDao;
         this.evermeSettingsService = evermeSettingsService;
-        this.sessionsDao = sessionsDao;
-        this.sessionMessagesDao = sessionMessagesDao;
-        this.memoryDao = memoryDao;
         this.jwtService = jwtService;
         this.tx = tx;
         this.mail = mail;
         this.sender = sender;
         this.baseUrl = baseUrl.replaceAll("/+$", "");
-    }
-
-    // 회원의 대화방·메시지·기억을 내려받을 JSON 구조로 모은다.
-    @Transactional(readOnly = true)
-    public Map<String, Object> exportData(String email) {
-        if (sessionsDao == null || sessionMessagesDao == null || memoryDao == null) {
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "내보내기 서비스를 사용할 수 없습니다.");
-        }
-        List<Map<String, Object>> conversations = new ArrayList<>();
-        for (Map<String, Object> session : sessionsDao.selectAllOwnerSessions(email)) {
-            Long id = ((Number) session.get("id")).longValue();
-            List<Map<String, Object>> turns = new ArrayList<>();
-            for (Map<String, Object> message : sessionMessagesDao.selectAllSessionMessages(id)) {
-                Map<String, Object> turn = new LinkedHashMap<>();
-                turn.put("id", message.get("id"));
-                turn.put("createdAt", message.get("created_at"));
-                turn.put("user", message.get("user_text"));
-                turn.put("assistant", message.get("assistant_text"));
-                turns.add(turn);
-            }
-            Map<String, Object> conversation = new LinkedHashMap<>();
-            conversation.put("id", id);
-            conversation.put("title", session.get("topic"));
-            conversation.put("createdAt", session.get("created_at"));
-            conversation.put("messages", turns);
-            conversations.add(conversation);
-        }
-        return Map.of("formatVersion", 1, "exportedAt", Instant.now(), "conversations", conversations,
-                "memories", memoryDao.selectAllExportMemories(email));
     }
 
     // 탈퇴 회원을 포함해 이메일로 회원을 조회한다. 없으면 null이다.
