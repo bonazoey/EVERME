@@ -13,6 +13,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -36,6 +37,7 @@ import com.example.everme.conversation.support.AudioCall;
 import com.example.everme.conversation.support.AudioJob;
 import com.example.everme.conversation.support.AudioKey;
 import com.example.everme.conversation.support.CachedAudio;
+import com.example.everme.conversation.support.SpeechText;
 import com.example.everme.exception.ApiException;
 import com.example.everme.member.service.EvermeSettingsService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -69,8 +71,9 @@ public class OwnerAudioService {
   private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
   // 발급한 실시간 마이크 연결 ID → 사용자·공급자 통화 정보
   private final ConcurrentHashMap<UUID, AudioCall> calls = new ConcurrentHashMap<>();
-  // 진행 중인 음성 생성 작업. 같은 키의 중복 생성을 막고 중단 요청에 사용한다.
-  private final ConcurrentHashMap<AudioKey, AudioJob> active = new ConcurrentHashMap<>();
+  // 진행 중인 음성 생성 작업. 한 답변의 여러 구간이 동시에 만들어질 수 있어 키마다 여러 작업을 두고, 중단 요청 때 함께 취소한다.
+  // 같은 문장의 중복 생성은 cachedAudio가 진행 중인 결과를 공유해 막는다.
+  private final ConcurrentHashMap<AudioKey, Set<AudioJob>> active = new ConcurrentHashMap<>();
   // 사용자·목소리·원문별 생성 음성 캐시. audioCache 객체로 동기화한다.
   private final Map<AudioCacheKey, CachedAudio> audioCache = new LinkedHashMap<>();
 
@@ -93,7 +96,9 @@ public class OwnerAudioService {
   // 서버 종료 시 진행 중인 음성 생성을 중단한다.
   @PreDestroy
   void cancelAudioJobs() {
-    for (AudioJob job : active.values()) job.cancel();
+    for (Set<AudioJob> jobs : active.values()) {
+      for (AudioJob job : jobs) job.cancel();
+    }
   }
 
   // 저장된 답변을 TTS 모델로 읽은 WAV를 반환한다. 짧은 답변은 캐시를 함께 쓴다.
@@ -178,15 +183,25 @@ public class OwnerAudioService {
         () -> generateAudio(new AudioKey(email, null, null), VOICE_PREVIEW_TEXT, voice));
   }
 
-  // 같은 키의 생성이 진행 중이면 거절하고, TTS 모델로 원문을 읽은 음성을 만든다.
+  // 읽으면 안 되는 표기(마크다운·이모지·주소)를 정리한 뒤 TTS 모델로 읽은 음성을 만든다.
+  // 정리 후 읽을 내용이 없으면(이모지만 있는 구간 등) 구간 순서를 유지하도록 0.1초 무음을 돌려준다.
   private byte[] generateAudio(AudioKey key, String answer, String voice) {
-    if (answer.length() > 4096) throw ApiException.badRequest("음성으로 읽을 답변이 너무 깁니다.");
+    String speech = SpeechText.forTts(answer);
+    if (speech.length() > 4096) throw ApiException.badRequest("음성으로 읽을 답변이 너무 깁니다.");
+    if (speech.isEmpty()) return wav(new byte[4800]);
     AudioJob job = new AudioJob();
-    if (active.putIfAbsent(key, job) != null) throw ApiException.conflict("이미 음성을 생성 중입니다.");
+    active.compute(key, (ignored, jobs) -> {
+      Set<AudioJob> running = jobs == null ? ConcurrentHashMap.newKeySet() : jobs;
+      running.add(job);
+      return running;
+    });
     try {
-      return synthesizeSpeech(job, answer, voice);
+      return synthesizeSpeech(job, speech, voice);
     } finally {
-      active.remove(key, job);
+      active.computeIfPresent(key, (ignored, jobs) -> {
+        jobs.remove(job);
+        return jobs.isEmpty() ? null : jobs;
+      });
     }
   }
 
@@ -235,11 +250,11 @@ public class OwnerAudioService {
     return header.array();
   }
 
-  // 진행 중인 음성 생성만 중단한다. 이미 내려간 오디오 재생은 클라이언트가 멈춰야 한다.
+  // 진행 중인 음성 생성만 중단한다(그 답변의 모든 구간). 이미 내려간 오디오 재생은 클라이언트가 멈춰야 한다.
   public boolean cancelAudioGeneration(String email, Long conversationId, Long messageId) {
-    AudioJob job = active.get(new AudioKey(email, conversationId, messageId));
-    if (job == null) return false;
-    job.cancel();
+    Set<AudioJob> jobs = active.get(new AudioKey(email, conversationId, messageId));
+    if (jobs == null || jobs.isEmpty()) return false;
+    for (AudioJob job : jobs) job.cancel();
     return true;
   }
 
