@@ -30,7 +30,6 @@ import com.example.everme.conversation.prompt.OwnerPrompts;
 import com.example.everme.conversation.support.AnswerAudioSegments;
 import com.example.everme.conversation.support.AudioCacheKey;
 import com.example.everme.conversation.support.AudioCall;
-import com.example.everme.conversation.support.AudioCancelledException;
 import com.example.everme.conversation.support.AudioConnectionKey;
 import com.example.everme.conversation.support.AudioJob;
 import com.example.everme.conversation.support.AudioKey;
@@ -270,7 +269,7 @@ public class OwnerAudioService {
     } catch (ExecutionException | TimeoutException failure) {
       boolean cancelled = parent.getCancelled().get() || job.getCancelled().get();
       job.cancel();
-      if (cancelled || failure.getCause() instanceof AudioCancelledException) {
+      if (cancelled) {
         throw ApiException.conflict("음성 생성이 중단됐습니다.");
       }
       if (failure.getCause() instanceof TranscriptMismatchException mismatch) {

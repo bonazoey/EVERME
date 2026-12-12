@@ -19,7 +19,7 @@ public class AudioJob {
     // 작업과 하위 재시도를 취소하고 연결된 소켓을 끊는다.
     public void cancel() {
         cancelled.set(true);
-        completed.completeExceptionally(new AudioCancelledException());
+        completed.cancel(false);
         AudioJob attempt = child.get();
         if (attempt != null) {
             attempt.cancel();
