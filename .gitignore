@@ -126,3 +126,7 @@ backend/legacy/
 # typescript
 /frontend/**/*.tsbuildinfo
 /frontend/**/next-env.d.ts
+
+# dump
+/backend/db/dump/*
+!/backend/db/dump/RESTORE.md

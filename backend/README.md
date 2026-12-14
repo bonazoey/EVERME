@@ -1,99 +1,116 @@
 # EVERME 백엔드
 
-Java 21·Spring Boot 기반 API 서버입니다. 전체 구현 상태는 [루트 README](../README.md)를 참고합니다.
-
-분석 refresh는 영속 백그라운드 작업으로 등록합니다. 신규 DB는 `db/sql/analysis-jobs.sql`, 기존 3개 테이블 버전을 적용한 DB는 `db/sql/analysis-jobs-merge-items.sql`을 서버 중지 후 수동 적용합니다. 계정별 실행 순서, 버튼을 통한 중단 작업 재개, 작업 상태 API와 양방향 도넛은 [분석·평가 작업](docs/ANALYSIS_JOBS.md)을 참고합니다.
-
-대화의 원문·문맥 검색과 LLM 검색 도구는 `ConversationKnowledgeService`에서 처리합니다. 스키마 적용, 전체 이력 전환, 기능 플래그와 실제 AI 검증 명령은 [대화 지식 검색](docs/KNOWLEDGE_SEARCH.md)을 참고합니다. 기존 `vector_store`는 이번 전환에서도 유지합니다.
+Java 21·Spring Boot 기반 API 서버입니다. 제품 배경과 통합 흐름은 [프로젝트 소개](../README.md)를 참고합니다.
 
 ## 실행 준비
 
-- JDK 21과 PostgreSQL·pgvector를 준비합니다. Gradle Wrapper를 사용합니다.
-- `src/main/resources/application.properties`의 데이터소스를 실행 환경에 맞게 설정합니다. `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`로 덮어쓸 수 있습니다.
-- `design/everme.sql`, `design/everme.dbml`, `design/everme.dbdiagram`은 스키마 참고 자료입니다. 실행 DB와 비교하고 필요한 변경만 적용합니다. 대화 메모리 테이블도 필요합니다.
-- 벡터 저장소는 `session_messages`, `vector_store`를 사용합니다. 현재 1536차원이며 `initializeSchema(false)`로 자동 스키마 생성을 끕니다. 임베딩 모델 변경 시 차원 호환성을 확인합니다.
+1. JDK 21과 PostgreSQL·pgvector를 준비합니다. Gradle Wrapper를 사용합니다.
+2. 신규 DB는 `db/sql/everme.sql`을 기준으로 스키마를 준비하고, 분석 작업용 `db/sql/analysis-jobs.sql`을 확인·적용합니다. 기존 DB에는 전체 생성 SQL을 재실행하지 않습니다.
+3. 기존 분석 작업 3테이블 구조를 전환할 때는 서버를 중지하고 `db/sql/analysis-jobs-merge-items.sql`을 사용합니다. 이미 전환된 DB에 중복 적용하지 않습니다.
+4. 지식 검색 스키마와 실행 DB의 일치 여부를 확인합니다. `db/sql/knowledge-search.sql`과 [지식 검색 안내](docs/KNOWLEDGE_SEARCH.md)를 참고합니다.
+5. 데이터소스와 외부 서비스 환경 변수를 지정한 뒤 서버를 실행합니다. 마이그레이션과 시나리오 SQL은 자동 실행되지 않습니다.
 
-## 외부 서비스 설정
+DB 설계는 `db/everme.dbml`·`db/everme.dbdiagram`, 생성 SQL은 `db/sql/everme.sql`입니다. `conversation_starters`·`clone_validation_cases`는 현재 생성 SQL과 설계에서 제거되어 있습니다. 추천 질문은 별도 두 테이블 없이 기존 평가·대화 흐름에서 제공합니다.
 
-| 환경 변수 | 용도 |
+벡터 저장소는 `session_messages`·`vector_store` 및 문맥 검색용 `conversation_search_documents`를 사용합니다. 벡터 차원은 현재 1536이며 자동 벡터 스키마 생성을 끕니다. 모델 변경 시 실제 차원을 확인합니다.
+
+## 환경 변수
+
+환경 변수는 서버를 실행할 터미널에서 설정합니다. 데이터소스 기본값은 팀 개발 DB이므로 개인 환경에서는 반드시 덮어씁니다.
+
+| 변수 | 용도 |
 | --- | --- |
-| OPENAI_API_KEY | AI 응답·분석·임베딩·음성 호출 |
-| JWT_SECRET_KEY | JWT 서명 키. HMAC 키 길이 요건을 충족해야 함 |
-| MAIL_USERNAME, MAIL_PASSWORD | 이메일 확인·계정 메일용 SMTP 인증 |
-| FRONTEND_URL | 프론트엔드 주소 |
-| GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI | Google OAuth |
-| SESSION_COOKIE_SECURE | HTTPS 환경의 보안 쿠키 |
-| AI_OPENAI_BASE_URL | AI API 주소 재정의 |
-| AI_ANSWER_MODEL, AI_GENERATION_MODEL, AI_ANALYSIS_MODEL | 답변·생성·분석 모델 |
-| AI_EMBEDDING_MODEL, AI_REALTIME_MODEL, AI_TRANSCRIPTION_MODEL | 임베딩·실시간 음성·음성 인식 모델 |
+| `SPRING_DATASOURCE_URL` | PostgreSQL JDBC 주소 |
+| `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD` | DB 접속 계정 |
+| `OPENAI_API_KEY` | 답변·분석·임베딩·음성 API 인증 |
+| `JWT_SECRET_KEY` | JWT 서명 키. HMAC 알고리즘이 요구하는 길이 충족 |
+| `MAIL_USERNAME`, `MAIL_PASSWORD` | SMTP 이메일 확인·복구·보안 메일 |
+| `FRONTEND_URL` | 기본 `http://localhost:3000` |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google OAuth. 기본 콜백 `/api/member/oauth/google/callback` |
+| `SESSION_COOKIE_SECURE` | HTTPS 환경의 보안 쿠키 설정 |
+| `AI_OPENAI_BASE_URL` | AI API 주소 재정의 |
+| `AI_ANSWER_MODEL`, `AI_GENERATION_MODEL`, `AI_ANALYSIS_MODEL` | 답변·생성·분석 모델 |
+| `AI_EMBEDDING_MODEL`, `AI_REALTIME_MODEL`, `AI_TRANSCRIPTION_MODEL` | 임베딩·실시간 음성·전사 모델 |
+| `AI_GENERATION_REASONING_EFFORT`, `AI_ANALYSIS_REASONING_EFFORT`, `AI_SUMMARY_REASONING_EFFORT`, `AI_ANSWER_REASONING_EFFORT` | 단계별 추론 수준 |
 
-기본값과 reasoning 설정은 `application.properties`를 확인합니다. 모델명은 프로젝트 설정이며 현재 API 지원 여부를 보증하지 않습니다. 실제 호출 전 공식 사양과 계정 사용 권한을 확인합니다. 키·비밀번호는 문서나 커밋에 넣지 않습니다.
+설정명과 기본값의 기준은 `src/main/resources/application.properties`입니다. 모델명은 프로젝트 설정이며 현재 API 지원 보증이 아닙니다. 비밀값을 문서·커밋·공유 로그에 넣지 않습니다.
 
 ```powershell
+# backend 폴더에서, 필요한 환경 변수 지정 후
 .\gradlew.bat bootRun
 ```
 
-기본 포트는 8080이며 일반 개발 실행은 기본 프로필을 사용합니다.
+기본 포트는 8080입니다. 색인을 중지한 개발 실행은 다음과 같습니다.
 
-## 구조
+```powershell
+.\gradlew.bat bootRun --args="--knowledge.index.enabled=false"
+```
 
-| 도메인/패키지 | 역할 |
+`knowledge.search.enabled`·`knowledge.index.enabled`는 각각 지식 검색·색인을 제어하며 기본값은 소스의 `@Value` 설정을 확인합니다. 색인에는 실제 AI 호출 비용이 발생할 수 있습니다.
+
+## 도메인과 책임
+
+Controller → Service → Dao → PostgreSQL 흐름이며 SQL은 MyBatis XML로 관리합니다.
+
+| 패키지 | 책임 |
 | --- | --- |
-| member | 회원·인증·JWT·Google OAuth·계정 설정·복구 |
-| conversation | 소유자·대변인 대화·메시지·문맥·음성·RAG·근거 |
-| clone | 원문 분석·프로필·충분성 평가·영속 작업·대시보드 |
-| access | 초대·개인/그룹 권한·접근 통제·접근 이력 |
-| ai | AI 통신·모델 어댑터·출력 스키마 |
-| conf, common, exception | Spring 설정·기술 공통 처리·공통 예외 |
+| `member` | 회원·인증·JWT·OAuth·설정·복구, 명시적 기억 저장 |
+| `conversation` | 소유자·대변인 대화, 세션·메시지, 음성, 문맥·RAG·출처 |
+| `clone` | 원문 분석, 프로필, 충분성 평가, 영속 작업·대시보드 |
+| `access` | 초대·개인/그룹 권한·접근 통제·접근 이력 |
+| `ai` | AI 통신·구조화 출력 스키마·모델 어댑터 |
+| `conf`, `common`, `exception` | Spring 설정·공통 처리·예외 |
 
-도메인 안에 필요한 controller·service·dao·dto·entity·support·prompt를 둡니다. owner/viewer/auth/knowledge 하위 디렉터리나 단순 위임 클래스를 추가하지 않습니다. 기존 MemberController와 공유 SessionsDao·SessionMessagesDao·ContextDao를 유지합니다. 공통 ApiResponse는 common, ApiMemberContext는 member.support, CloneTools는 conversation.support에 있습니다. 테스트도 대상 도메인 패키지를 따릅니다.
+## 주요 처리와 API
 
-SQL은 `src/main/resources/mybatis/mapper`에 있고 `mybatis_config.xml`에서 등록합니다. 분석 카탈로그는 `src/main/resources/analysis/catalog.json`입니다. 변경 시 [AGENTS.md](AGENTS.md)를 적용합니다.
+| 기능 | 주요 클래스 | 경로 |
+| --- | --- | --- |
+| 회원·설정 | `MemberController`, `MemberService`, `EvermeSettingsService` | `/api/member` |
+| Google 연동 | `GoogleOAuthController`, `GoogleOAuthService` | `/api/member/oauth/google` |
+| 소유자 답변·정정·재생성 | `OwnerConversationService` | `/api/owner` |
+| 소유자 세션·이력·제목·삭제·내보내기 | `OwnerSessionService` | `/api/owner` 및 회원 내보내기 흐름 |
+| 실시간 음성 | `OwnerAudioService` | `/api/owner/realtime`, `/api/viewer/realtime` |
+| 클론 대시보드·목록 | `CloneController`, `AssessmentService` | `/api/clone`, `/api/viewer/clones` |
+| 분석 등록·최근 작업·SSE·요소 점수 | `AnalysisController`, `AnalysisJobService`, `AnalysisService` | `/api/analysis` |
+| 초대 | `InvitationController`, `InvitationService` | `/api/invitation` |
+| 개인·그룹 권한·이력 | `AccessController`, `AccessService`, `AccessHistoryService` | `/api/access` |
+| 대변인 답변·이력·문맥·출처 | `ViewerConversationController`, `CloneConversationService` | `/api/viewer` |
+| 검색·도구 | `ConversationKnowledgeService`, `CloneTools` | 서버 내부 검색·Tool Calling |
 
-## 주요 서비스와 경로
+세부 메소드·입력은 Controller와 요청 DTO를 기준으로 확인합니다. [API 안내](docs/API_ENDPOINTS.md)는 탐색용 문서입니다.
 
-- `OwnerConversationService`: 대화 생성·저장, 기록·주제·정정·재생성 관리. 컨트롤러 기본 경로 `/api/owner`.
-- `OwnerConversationService`는 dev의 대화·스트리밍·음성 처리를 유지하고 저장 후 문맥 동기화를 비동기로 수행합니다. 분석 작업은 버튼 요청으로만 등록합니다. 분석·평가와 수동 작업 등록은 `AnalysisJobService`가 처리합니다.
-- `AnalysisService`: 대화 구간 분석, 프로필 조회·초기화·점수 병합·저장.
-- `AssessmentService`: 작업에 저장된 입력으로 프로필 정보 충분성을 평가하고 전체·영역별 결과를 저장하며, 평가·통계·추천 질문을 조회합니다. 평가 시점은 `AnalysisJobService`가 최대 100쌍 단위로 정하고 마지막 20~99쌍도 평가하며, 20쌍 미만은 이월합니다. 평가 입력에는 반영 원문 ID를 보존하고, 이전 데이터에 전체 ID 기록이 없으면 마지막 평가 근거 ID 이후 원문을 신규로 취급합니다. 자세한 기준은 [분석·평가 작업](docs/ANALYSIS_JOBS.md)을 참고합니다.
-- `AnalysisController`: `/api/analysis/jobs` 수동 갱신, `/api/analysis/domains/{domain}/elements` 영역별 요소 점수 조회.
-- `CloneController`: `/api/clone` 대시보드 조회, `/api/viewer/clones` 이용 가능한 클론 목록 조회.
-- `InvitationService`: `/api/invitation`, `/api/invitation/viewer` 등록·조회·수락·거절. 수락과 권한 부여는 같은 트랜잭션.
-- `ConversationAccessService`: 활성 클론 권한·대화 참여자 확인.
-- `CloneConversationService`: `/api/viewer` 시작·이력·질문·출처 조회, 제목 변경·대화/메시지 논리 삭제·저장 답변 SSE·요약/최근 문맥 조회. 음성 업로드는 기존 `OwnerAudioService`를 재사용합니다.
-- `MemoryService`, `CloneTools`: 소유자·이용자 범위와 접근 등급에 따른 검색·도구 조회.
-- `JwtService`, `ApiMemberContext`: JWT 서명·만료, 활성 로그인 세션·회원 확인.
+### 민감도·분석·평가
 
-권한·그룹 관리와 접근 이력 API를 제공합니다. 대변인 저장 답변 SSE·근거·음성은 현재 클론 권한과 답변 공개 등급을 확인합니다. 제목·삭제·요약은 인증된 본인 대화 범위에서 처리하며, 권한 하향만으로 기존 요약을 제거하지 않습니다. 요약/최근 문맥은 소유자와 같은 최근 20쌍 및 이전 20쌍 단위 요약(최신 5개) 구조를 사용합니다. 메시지 삭제 시 파생 요약을 무효화하고 남은 원문으로 다시 구성합니다.
+- 민감도 분류 지침은 `OwnerPrompts.USER_MESSAGE_CLASSIFICATION`에 있습니다. 사용자 대화 응답 생성 시 판정하고 메시지의 `classification`·`access_level`에 저장합니다.
+- 성향 분석·충분성 평가는 별도 단계입니다. 새 대화 저장만으로 분석 작업을 자동 등록하지 않으며 버튼 요청으로 시작·재개합니다.
+- `AnalysisJobService`는 `analysis_jobs`·`analysis_job_items`에 입력·진행률·실행 권한을 저장합니다. 브라우저 SSE 종료가 분석 취소를 뜻하지 않습니다.
+- 평가 경계는 최대 100쌍이며 마지막 20~99쌍도 평가하고 20쌍 미만은 이월합니다. 점수는 정보 충분성 평가이며 의료·법률 판단이나 사용자 재현 정확도의 보증이 아닙니다.
 
-## 대화 서비스 변경 이력
+자세한 재개·실패·정산 정책은 [분석·평가 작업](docs/ANALYSIS_JOBS.md)을 참고합니다.
 
-- `791c3ea` (2026-12-01): `OwnerDialogueService`를 삭제하고 `OwnerConversationService`에 통합.
-- `04ff31e` (2026-12-02): 대화 기능·대시보드 병합에서 분석·평가 조율을 `OwnerDialogueService`로 다시 분리. 이후 영속 작업 등록으로 전환하면서 미사용 위임 서비스는 제거했습니다.
+### 권한·근거·문맥
 
-## 검증
+- `ApiMemberContext`·`JwtService`가 JWT와 로그인 세션·회원 상태를 확인합니다.
+- 초대 수락과 접근 권한 부여는 같은 트랜잭션에서 처리합니다. 개인 등급은 그룹 상한을 넘지 않게 검증하며, 그룹 하향 시 초과하는 활성 권한·대기 초대 등급도 낮춥니다.
+- `ConversationAccessService`가 현재 클론 접근과 대화 참여자를 검사합니다. 검색·도구·출처·저장 답변·음성은 각 단계의 현재 접근 조건을 적용합니다.
+- 현재 권한 하향만으로 기존 대화 요약을 제거하지 않습니다. 메시지 삭제 시 파생 요약을 무효화하고 남은 원문으로 재구성합니다.
+- `MemberDataService`는 명시적 기억 저장과 병합 등을, `OwnerSessionService`는 소유자 대화 이력·내보내기를 담당합니다. 삭제한 `MemoryService`나 `OwnerDialogueService`를 전제로 기능을 추가하지 않습니다.
+
+## SQL·시연 데이터
+
+- 매퍼: `src/main/resources/mybatis/mapper/`, 등록: `mybatis/mybatis_config.xml`
+- 성향 카탈로그: `src/main/resources/analysis/catalog.json` — 7개 영역·140개 요소
+- [통합 시연](db/DEMO_SCENARIOS.md), [생활·재산·돌봄 자료](db/scenario-02-README.md), [추억 자료](db/scenario-03-README.md)
+- 시연 SQL은 수동 적용하며 계정·스키마·색인 상태를 먼저 확인합니다. 허구 원문은 초기 pending/L4이고 분석·평가 결과를 직접 주입하지 않습니다.
+- 로컬 덤프는 `db/dump/`에서 관리하며 Git 제외 여부는 루트 `.gitignore`를 확인합니다. 백업 파일과 비밀값을 소스 배포에 포함하지 않습니다. 과거 덤프의 스키마는 현재 설계와 다를 수 있습니다.
+
+## 검증과 빌드
 
 ```powershell
 .\gradlew.bat test --console=plain
+.\gradlew.bat bootJar
 ```
 
-2026-12-03 점검에서 컴파일·테스트 4개가 통과했습니다. 컨텍스트 로딩 1개와 `MapperCompatibilityTests`의 회원 `information` 조회·문맥 요약 엔티티 매핑 검증 2개입니다. 추가로 로컬 HTTP 서버를 이용해 재시도 대기 중 인터럽트가 추가 요청을 막는지 검증합니다. 매퍼 검증은 설정된 PostgreSQL에 읽기 전용 SELECT를 실행하므로 DB 연결이 필요합니다. 실제 AI 호출은 수행하지 않습니다. 개별 기능·권한·동시성 회귀 테스트는 추가 보완이 필요합니다.
+테스트에는 모의 AI·HTTP 검증과 실제 DB의 매퍼·트랜잭션 검증이 포함됩니다. DB 테스트는 독립 스키마와 롤백을 사용하는 사례도 있으므로 읽기 전용 계정만으로 충분하다고 가정하지 않습니다. 실행 전 테스트 구현과 대상 DB를 확인합니다. 외부 AI·마이크·브라우저 통합 동작은 별도 검증 대상입니다.
 
-## 아키텍처 정리
-
-- 회원 정보 조회는 `member.information`을 사용합니다. 일반 가입 시 초기 저장하며, 대화 분석에 따른 자동 갱신은 아직 없습니다.
-- 문맥은 Spring AI의 `Message`로, 문맥 요약은 MyBatis의 `ContextSummaries`로 조회합니다.
-- 미사용 실험용 회원 생성·결과 DTO·엔티티·메소드·SQL·프롬프트와 실행 스크립트를 제거했습니다.
-- 과거 실험 자료는 `legacy/`에 보관합니다. 일반 소스·매퍼 설정과 연결되지 않으며 실행 스크립트는 제공하지 않습니다.
-- 기존 데이터에 남은 `synthetic` 표시는 검색 제외 조건으로 유지합니다.
-- AI 호출 중단은 기존 취소 플래그와 작업 스레드 인터럽트를 사용합니다. HTTP 재시도 전과 대기 중에도 인터럽트를 확인합니다.
-
-## 후속 구조 정리 제안
-
-`MemberDataService`의 명시적 기억 저장·출처 복원·커밋 후 작업 등록·AI 병합·조건부 저장·작업 큐 종료를 `RequestedMemoryService`로 옮기는 방안을 권장합니다. 회원 조회·잠금, 소유자 세션 확인, 음성 설정과 시퀀스 조회는 기존 서비스에 둡니다. 소유자 대화가 새 서비스를 직접 주입받고, 커밋 후 실행·스냅샷 비교 후 저장 조건을 유지하며 상위 대화 서비스를 역참조하지 않습니다. 이번 변경에서는 이 분리를 구현하지 않았습니다.
-
-## 메소드명·경로 정리
-
-메소드는 조회(get), 검색(search), 생성·등록(create/register), 변경·저장(update/save), 검증(require/validate)을 구분합니다. DAO 메소드와 XML statement ID는 동일하게 유지합니다. 모델에 노출하는 도구 이름과 외부 인터페이스 메소드명은 유지했습니다.
-
-접근 이력은 `/api/access/history`, 변경사항 일괄 저장은 `/api/access/changes`, 개인·그룹 등급 변경은 `.../level`입니다. 음성 입력은 업로드 없이 `/api/owner/realtime`·`/api/viewer/realtime` 실시간 연결에서 전사하며, 요약·최근 문맥은 `/api/viewer/{conversationId}/context`입니다. Google 연동은 `/api/member/oauth/google/connection`에서 GET·POST·DELETE로 구분하며, 해제 요청의 비밀번호는 DELETE 본문으로 받습니다. 분석은 `/api/analysis/jobs`로 등록하고 `/api/analysis/jobs/{jobId}/events`로 진행 상태를 구독합니다.
+개발 컨벤션은 [AGENTS.md](AGENTS.md), 대변인 응답 성능 측정은 [bench 안내](scripts/bench/README.md)를 참고합니다.

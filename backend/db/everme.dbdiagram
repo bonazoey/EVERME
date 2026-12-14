@@ -134,22 +134,10 @@
         "y": 922.8509442407451
       },
       {
-        "name": "clone_validation_cases",
-        "schemaName": "public",
-        "x": 1160.3247520895552,
-        "y": 1315.0033692111751
-      },
-      {
         "name": "everme_settings",
         "schemaName": "public",
         "x": 16,
         "y": -282.60877143141545
-      },
-      {
-        "name": "conversation_starters",
-        "schemaName": "public",
-        "x": 1165.065265382275,
-        "y": 1798.9616798159557
       },
       {
         "name": "auth_sessions",
@@ -650,21 +638,6 @@
       },
       {
         "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "clone_assessments",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "assessment_id"
-        ],
-        "secondTableName": "clone_validation_cases",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
           "email"
         ],
         "firstTableName": "member",
@@ -674,36 +647,6 @@
           "member_email"
         ],
         "secondTableName": "everme_settings",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "email"
-        ],
-        "firstTableName": "member",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "member_email"
-        ],
-        "secondTableName": "conversation_starters",
-        "secondSchemaName": "public",
-        "secondRelation": "*",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "id"
-        ],
-        "firstTableName": "clone_assessments",
-        "firstSchemaName": "public",
-        "firstRelation": "1",
-        "secondFieldNames": [
-          "assessment_id"
-        ],
-        "secondTableName": "conversation_starters",
         "secondSchemaName": "public",
         "secondRelation": "*",
         "checkPoints": []
@@ -935,21 +878,6 @@
       },
       {
         "firstFieldNames": [
-          "assessment_id"
-        ],
-        "firstTableName": "clone_validation_cases",
-        "firstSchemaName": "public",
-        "firstRelation": "*",
-        "secondFieldNames": [
-          "id"
-        ],
-        "secondTableName": "clone_assessments",
-        "secondSchemaName": "public",
-        "secondRelation": "1",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
           "conversation_id"
         ],
         "firstTableName": "context",
@@ -1034,36 +962,6 @@
           "session_id"
         ],
         "secondTableName": "sessions",
-        "secondSchemaName": "public",
-        "secondRelation": "1",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "assessment_id"
-        ],
-        "firstTableName": "conversation_starters",
-        "firstSchemaName": "public",
-        "firstRelation": "*",
-        "secondFieldNames": [
-          "id"
-        ],
-        "secondTableName": "clone_assessments",
-        "secondSchemaName": "public",
-        "secondRelation": "1",
-        "checkPoints": []
-      },
-      {
-        "firstFieldNames": [
-          "member_email"
-        ],
-        "firstTableName": "conversation_starters",
-        "firstSchemaName": "public",
-        "firstRelation": "*",
-        "secondFieldNames": [
-          "email"
-        ],
-        "secondTableName": "member",
         "secondSchemaName": "public",
         "secondRelation": "1",
         "checkPoints": []

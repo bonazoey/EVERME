@@ -98,7 +98,7 @@
 - 클래스·인터페이스는 PascalCase, 메소드·변수는 camelCase, 상수는 UPPER_SNAKE_CASE로 작성한다.
 - 의존성은 생성자로 주입하고, 변경할 필요가 없는 의존성 필드는 `final`로 선언한다.
 - 클래스 내부는 필드 → 생성자 → 기능별 메소드 순서로 배치한다.
-- 들여쓰기·중괄호·줄바꿈은 수정하는 파일의 기존 스타일을 따른다. 새 일반 Java 클래스는 2칸 들여쓰기를 기준으로 하되, 기존 4칸 파일은 그 형식을 유지한다.
+- 들여쓰기·중괄호·줄바꿈은 수정하는 파일의 기존 스타일을 따른다. 새 일반 Java 클래스는 공백 4칸을 기준으로 하되, 기존 파일은 그 형식을 유지한다.
 - import는 명시적으로 작성하고 사용하지 않는 import를 제거한다. 기존 파일의 import 그룹을 따른다.
 - 사용하는 `service`, `dto`, `entity`, `dao` 타입은 반드시 클래스별 명시적 import로 선언하고, 코드 본문에서는 단순 타입명을 사용한다. 전체 패키지 경로를 본문에 직접 쓰거나 와일드카드 import를 사용하지 않는다. 참조하지 않는 타입을 import하거나 import를 위해 계층 간 의존성을 추가하지 않는다.
 - 메소드에는 역할을 드러내는 이름을 사용하고, 복잡한 조건·반복·단계 처리는 이해할 수 있는 단위로 나눈다.
@@ -140,7 +140,7 @@ public MemberController(MemberService memberService) {
 - 프롬프트 지침, 요소 카탈로그, 출력 JSON Schema의 책임을 구분한다. 카탈로그는 `Catalog`, 출력 Schema는 `AiSchemas`에서 관리한다.
 - 분석용 축소 카탈로그는 공통 앵커를 `anchorDefinitions`에 한 번 정의하고, 각 요소의 `anchorRef`로 참조한다.
 - 축소 과정에서 140개 요소의 의미·점수 해석·예시·경계를 잃지 않는다. 화면·내보내기용 전체 카탈로그와 분석용 입력을 구분한다.
-- LLM 요청·응답 로그는 기존 `SimpleLoggerAdvisor`와 포매터를 사용한다. 업무 단계·처리 시간 로그는 SLF4J를 사용한다.
+- LLM 통신·사용량·로그는 기존 ai 계층과 공통 로깅 경로를 확인한다. SimpleLoggerAdvisor 설정만으로 모든 직접 API 통신이 기록된다고 가정하지 않는다. 업무 로그는 SLF4J를 사용하며 민감한 원문·인증값을 노출하지 않는다.
 
 ## 검증과 변경 범위
 
@@ -149,3 +149,13 @@ public MemberController(MemberService memberService) {
 - 회귀 테스트를 위한 테스트 파일은 새로 생성하지 않는다. 회귀 검증은 기존 테스트 실행과 빌드·정적 검사로 수행한다.
 - 실제 LLM 호출은 비용이 발생하므로 자동 검증은 기존 모의 모델 테스트를 우선 사용한다. 실제 호출을 하지 않았다면 그 한계를 결과에 명시한다.
 - DBML·설계 문서 수정과 실행 DB·마이그레이션·Java 구현 변경은 구분한다. 설계 문서를 수정했다는 이유만으로 실제 DB에 적용하지 않는다.
+
+## 현재 서비스 연결 기준
+
+- OwnerConversationService는 소유자 답변·스트리밍·정정·재생성, OwnerSessionService는 소유자 세션·이력·제목·논리 삭제·내보내기를 담당한다. 기존 호출·트랜잭션 경계를 유지한다.
+- 민감도 분류는 OwnerPrompts.USER_MESSAGE_CLASSIFICATION을 포함한 대화 응답에서 수행하고 MessageWriter·메시지 갱신 경로에서 classification/access_level을 저장한다. 이를 분석 버튼 실행 단계로 옮기지 않는다.
+- AnalysisPrompts는 성향 분석·요약·기억 병합 등에 사용한다. 민감도 분류 상수를 clone 패키지에 중복 정의하지 않는다.
+- AnalysisJobService는 analysis_jobs·analysis_job_items를 사용한다. 조회·SSE는 본인 작업만 허용하며 실행 권한·저장된 입력·재개 정책을 유지한다.
+- 검색·도구는 ConversationKnowledgeService·CloneTools, 명시적 기억은 MemberDataService, 대변인 답변·근거는 CloneConversationService의 기존 계약을 확인한다.
+- conversation_starters·clone_validation_cases는 미사용으로 제거된 테이블이다. 추천 질문이나 평가 변경 시 이 테이블이 존재한다고 가정하지 않는다.
+- DB 테스트에는 독립 스키마 생성·롤백 검증이 포함된다. 읽기 전용 테스트라고 일괄 설명하지 않는다. 운영 스키마를 직접 변경하는 검증을 추가하지 않는다.
