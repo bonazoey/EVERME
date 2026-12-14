@@ -23,6 +23,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
 import com.example.everme.member.support.ApiMemberContext;
 import com.example.everme.conversation.dto.MessageRequest;
@@ -32,9 +33,10 @@ import com.example.everme.conversation.dto.ConversationListRequest;
 import com.example.everme.conversation.dto.ConversationStreamRequest;
 import com.example.everme.conversation.entity.SessionMessages;
 import com.example.everme.conversation.entity.Sessions;
-import com.example.everme.conversation.service.OwnerAudioService;
+import com.example.everme.conversation.service.VoiceService;
 import com.example.everme.conversation.service.OwnerConversationService;
-import com.example.everme.conversation.service.OwnerSessionService;
+import com.example.everme.conversation.service.SessionService;
+import com.example.everme.conversation.support.SpeechText;
 import com.example.everme.conversation.support.ActiveConversationStream;
 import com.example.everme.conversation.support.OwnerSseEvents;
 
@@ -46,33 +48,33 @@ public class OwnerConversationController {
     // Authorization 헤더에서 인증된 회원 이메일을 꺼낸다.
     private final ApiMemberContext apiMemberContext;
     private final OwnerConversationService conversationService;
-    private final OwnerSessionService sessionService;
-    private final OwnerAudioService audioService;
+    private final SessionService sessionService;
+    private final VoiceService voiceService;
 
     // 생성자
     public OwnerConversationController(ApiMemberContext apiMemberContext, OwnerConversationService conversationService,
-            OwnerSessionService sessionService, OwnerAudioService audioService) {
+            SessionService sessionService, VoiceService voiceService) {
         this.apiMemberContext = apiMemberContext;
         this.conversationService = conversationService;
         this.sessionService = sessionService;
-        this.audioService = audioService;
+        this.voiceService = voiceService;
     }
 
     // 인증된 사용자의 실시간 음성 입력 연결을 생성한다.
-    @PostMapping(value = "/realtime", consumes = "application/sdp")
-    public ResponseEntity<Map<String, String>> connectRealtime(
+    @PostMapping(value = "/voice-input", consumes = "application/sdp")
+    public ResponseEntity<Map<String, String>> connectVoiceInput(
             @RequestHeader(value = "Authorization", required = false) String authorization, @RequestBody String sdp) {
         String email = apiMemberContext.email(authorization);
-        return ResponseEntity.ok().header("Cache-Control", "no-store").body(audioService.connectRealtime(email, sdp));
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(voiceService.connectVoiceInput(email, sdp));
     }
 
     // 발급받은 사용자 본인의 실시간 음성 연결을 종료한다.
-    @DeleteMapping("/realtime/{id}")
-    public ResponseEntity<Void> disconnectRealtime(
+    @DeleteMapping("/voice-input/{id}")
+    public ResponseEntity<Void> disconnectVoiceInput(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("id") UUID id) {
         String email = apiMemberContext.email(authorization);
-        audioService.disconnectRealtime(email, id);
+        voiceService.disconnectVoiceInput(email, id);
         return ResponseEntity.noContent().build();
     }
 
@@ -84,7 +86,7 @@ public class OwnerConversationController {
         String email = apiMemberContext.email(authorization);
         int page = request.getPage();
         int size = request.getSize();
-        List<QueryResponse.Session> sessions = sessionService.getConversations(email);
+        List<QueryResponse.Session> sessions = sessionService.getOwnerConversations(email);
         int from = (int) Math.min((long) page * size, sessions.size());
         int to = (int) Math.min((long) from + size, sessions.size());
         return ResponseEntity.ok(sessions.subList(from, to));
@@ -129,7 +131,7 @@ public class OwnerConversationController {
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId) {
         String email = apiMemberContext.email(authorization);
-        QueryResponse.Detail detail = QueryResponse.Detail.from(sessionService.getConversation(email, conversationId));
+        QueryResponse.Detail detail = QueryResponse.Detail.from(sessionService.getOwnerConversation(email, conversationId));
         return ResponseEntity.ok(detail);
     }
 
@@ -142,7 +144,7 @@ public class OwnerConversationController {
         String email = apiMemberContext.email(authorization);
         Sessions session = sessionEntity(conversationId);
         session.setTopic(request.getTitle());
-        sessionService.rename(email, session);
+        sessionService.renameOwnerSession(email, session);
         return ResponseEntity.noContent().build();
     }
 
@@ -151,19 +153,7 @@ public class OwnerConversationController {
     public ResponseEntity<Void> deactivate(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId) {
-        sessionService.deactivate(apiMemberContext.email(authorization), conversationId);
-        return ResponseEntity.noContent().build();
-    }
-
-    /** FR-018: 응답 생성·음성 출력 중단. */
-    @PostMapping("/{conversationId}/messages/{messageId}/stop")
-    public ResponseEntity<Void> stop(
-            @RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable Long conversationId,
-            @PathVariable Long messageId) {
-        String email = apiMemberContext.email(authorization);
-        conversationService.getAssistantText(email, conversationId, messageId);
-        audioService.cancelAudioGeneration(email, conversationId, messageId);
+        sessionService.deactivateOwnerSession(apiMemberContext.email(authorization), conversationId);
         return ResponseEntity.noContent().build();
     }
 
@@ -214,12 +204,13 @@ public class OwnerConversationController {
             @PathVariable("voice") String voice) {
         String email = apiMemberContext.email(authorization);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
-                .cacheControl(CacheControl.noStore()).body(audioService.getVoicePreview(email, voice));
+                .cacheControl(CacheControl.noStore()).body(voiceService.getVoicePreview(email, voice));
     }
 
-    /** FR-011: 사용자 대화 AI 응답 음성 조회. 구간 수는 X-Audio-Segments, 이 구간이 끝나는 답변 글자 위치는 X-Audio-Segment-End 헤더로 알린다. */
-    @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = "audio/wav")
-    public ResponseEntity<byte[]> audio(
+    /** FR-011: 사용자 대화 AI 응답 음성. TTS가 만드는 대로 PCM(24kHz·16bit·모노) 조각을 흘려 보낸다.
+     *  구간 수는 X-Audio-Segments, 이 구간이 끝나는 답변 글자 위치는 X-Audio-Segment-End 헤더로 알린다. */
+    @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = "audio/pcm")
+    public ResponseEntity<StreamingResponseBody> audio(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable Long conversationId,
             @PathVariable Long messageId,
@@ -231,7 +222,7 @@ public class OwnerConversationController {
         int segmentEnd = answer.length();
         String speech = answer;
         if (segment != null) {
-            List<String> segments = audioService.splitAnswerIntoAudioSegments(answer);
+            List<String> segments = SpeechText.split(answer);
             if (segment >= segments.size()) {
                 throw ApiException.badRequest("음성 구간을 확인해 주세요.");
             }
@@ -243,11 +234,12 @@ public class OwnerConversationController {
                 segmentEnd += segments.get(index).length();
             }
         }
-        byte[] wav = audioService.getOrGenerateAnswerAudio(email, conversationId, messageId, speech);
-        return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
+        String text = speech;
+        StreamingResponseBody body = output -> voiceService.streamAnswerSpeech(email, text, output);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/pcm"))
                 .header("X-Audio-Segments", Integer.toString(segmentCount))
                 .header("X-Audio-Segment-End", Integer.toString(segmentEnd))
-                .header("Cache-Control", "private, no-store").body(wav);
+                .header("Cache-Control", "private, no-store").header("X-Accel-Buffering", "no").body(body);
     }
 
     /** FR-017: 대화 주제 추천. */

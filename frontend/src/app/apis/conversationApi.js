@@ -1,14 +1,15 @@
 import api, { authenticatedFetch } from "./axios";
 import { readOwnerReplyEvents } from "./ownerReplyStream.mjs";
+import { readSpeechResponse } from "../../components/chat/pcmStreamPlayback.mjs";
 
-export function connectOwnerRealtime(jwt, sdp) {
-  return api.post("/api/owner/realtime", sdp, {
+export function connectOwnerVoiceInput(jwt, sdp) {
+  return api.post("/api/owner/voice-input", sdp, {
     headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/sdp" }, timeout: 55000,
   });
 }
 
-export function disconnectOwnerRealtime(jwt, id) {
-  return api.delete(`/api/owner/realtime/${encodeURIComponent(id)}`, {
+export function disconnectOwnerVoiceInput(jwt, id) {
+  return api.delete(`/api/owner/voice-input/${encodeURIComponent(id)}`, {
     headers: { Authorization: `Bearer ${jwt}` },
   });
 }
@@ -39,12 +40,13 @@ export function refreshOwnerTopics(jwt) {
 }
 
 // 새 대화(conversationId 없음)는 서버가 답변 전에 대화방을 만들면 onSession({ id, topic })으로 알린다.
-export function streamOwnerMessage(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice = false, onSession) {
+// 음성 턴은 저장 전에 준비된 첫 구간 음성을 onAudio(payload)로 먼저 넘긴다.
+export function streamOwnerMessage(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice = false, onSession, onAudio) {
   const path = conversationId
     ? `/api/owner/${encodeURIComponent(conversationId)}/messages/stream`
     : "/api/owner/stream";
   return streamOwnerReply(jwt, "POST", `${path}?requestId=${encodeURIComponent(requestId)}&voice=${voice}`,
-    { content, selectedQuestion }, requestId, signal, onDelta, onSession);
+    { content, selectedQuestion }, requestId, signal, onDelta, onSession, onAudio);
 }
 
 // 발언을 정정하고 새 답변을 스트리밍한다. 중단하면 null을 돌려준다.
@@ -61,14 +63,14 @@ export function regenerateOwnerMessage(jwt, conversationId, messageId, requestId
     undefined, requestId, signal, onDelta);
 }
 
-async function streamOwnerReply(jwt, method, path, body, requestId, signal, onDelta, onSession) {
+async function streamOwnerReply(jwt, method, path, body, requestId, signal, onDelta, onSession, onAudio) {
   if (signal?.aborted) return null;
   let finishCancellation;
   const cancellation = new Promise((resolve) => { finishCancellation = () => resolve(null); });
   signal?.addEventListener("abort", finishCancellation, { once: true });
   try {
     return await Promise.race([
-      readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta, onSession),
+      readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta, onSession, onAudio),
       cancellation,
     ]);
   } catch (failure) {
@@ -79,7 +81,7 @@ async function streamOwnerReply(jwt, method, path, body, requestId, signal, onDe
   }
 }
 
-async function readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta, onSession) {
+async function readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta, onSession, onAudio) {
   const headers = { Authorization: `Bearer ${jwt}`, Accept: "text/event-stream" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await authenticatedFetch(`${api.defaults.baseURL}${path}`, {
@@ -98,7 +100,7 @@ async function readOwnerReplyStream(jwt, method, path, body, requestId, signal, 
     throw new Error(failure.message ?? "메시지를 보내지 못했습니다.");
   }
   if (!response.body) throw new Error("스트리밍 응답을 읽을 수 없습니다.");
-  return readOwnerReplyEvents(response.body, signal, onDelta, onSession);
+  return readOwnerReplyEvents(response.body, signal, onDelta, onSession, onAudio);
 }
 
 export function stopOwnerMessage(jwt, requestId) {
@@ -107,17 +109,12 @@ export function stopOwnerMessage(jwt, requestId) {
   });
 }
 
-export function getOwnerMessageAudio(jwt, conversationId, messageId, signal, segment) {
-  return api.get(`/api/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio`, {
-    headers: { Authorization: `Bearer ${jwt}` }, responseType: "blob", signal, timeout: 100000,
-    params: segment == null ? undefined : { segment },
-  });
-}
-
-export function stopOwnerMessageAudio(jwt, conversationId, messageId) {
-  return api.post(`/api/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/stop`, null, {
-    headers: { Authorization: `Bearer ${jwt}` },
-  });
+// 저장된 답변(segment를 주면 그 구간)의 음성을 TTS가 만드는 대로 받는다. { pcm, segmentCount, segmentEnd }를 돌려준다.
+export async function getOwnerMessageAudio(jwt, conversationId, messageId, signal, segment) {
+  const query = segment == null ? "" : `?segment=${encodeURIComponent(segment)}`;
+  return readSpeechResponse(await authenticatedFetch(
+    `${api.defaults.baseURL}/api/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio${query}`,
+    { headers: { Authorization: `Bearer ${jwt}`, Accept: "audio/pcm, application/json" }, signal }));
 }
 
 export function getOwnerConversation(jwt, conversationId, signal) {

@@ -1,5 +1,5 @@
 // AI가 읽을 필요가 없습니다. 사용하지 않는 보관용 코드입니다(README.md 참고).
-// OwnerAudioService에서 Realtime 모델로 답변 음성을 만들던 부분과 그 프롬프트(OwnerPrompts.VOICE_OUTPUT_PROMPT)입니다.
+// VoiceService에서 Realtime 모델로 답변 음성을 만들던 부분과 그 프롬프트(OwnerPrompts.VOICE_OUTPUT_PROMPT)입니다.
 
   // 다음 요청에 재사용할 사용자·목소리별 Realtime WebSocket 연결. this로 동기화한다.
   private final Map<AudioConnectionKey, AudioListener> idleAudioConnections = new LinkedHashMap<>();
@@ -26,7 +26,7 @@
       oldest.close();
     }
     CompletableFuture.delayedExecutor(30, TimeUnit.SECONDS).execute(() -> {
-      synchronized (OwnerAudioService.this) {
+      synchronized (VoiceService.this) {
         // 그사이 다시 사용됐다가 반환된 연결(idleVersion 변경)은 닫지 않는다.
         if (listener.getIdleVersion() == idleVersion && idleAudioConnections.remove(key, listener)) listener.close();
       }
@@ -38,13 +38,13 @@
   synchronized void closeAudioConnections() {
     for (AudioListener listener : idleAudioConnections.values()) listener.close();
     idleAudioConnections.clear();
-    for (AudioJob job : active.values()) job.cancel();
+    for (SpeechJob job : active.values()) job.cancel();
   }
 
   // 같은 키의 생성이 진행 중이면 거절하고, 원문 불일치일 때만 한 번 더 시도해 음성을 만든다.
-  private byte[] generateAudio(AudioKey key, String answer, String voice) {
+  private byte[] generateSpeech(SpeechKey key, String answer, String voice) {
     if (answer.length() > 4096) throw ApiException.badRequest("음성으로 읽을 답변이 너무 깁니다.");
-    AudioJob parent = new AudioJob();
+    SpeechJob parent = new SpeechJob();
     if (active.putIfAbsent(key, parent) != null) throw ApiException.conflict("이미 음성을 생성 중입니다.");
     try {
       return retryMismatchedAudio(() -> generateAudioAttempt(parent, key.getEmail(), answer, voice));
@@ -59,7 +59,7 @@
       try { return generate.get(); }
       catch (TranscriptMismatchException failure) {
         if (attempt == 1) break;
-        log.warn("owner_audio_transcript_mismatch retry=1");
+        log.warn("owner_speech_transcript_mismatch retry=1");
       }
     }
     throw ApiException.badGateway("화면 답변과 다른 음성이 생성되어 재생을 차단했습니다. 다시 시도해 주세요.");
@@ -67,8 +67,8 @@
 
   // 유휴 연결을 재사용하거나 새 WebSocket을 열어 음성 한 번을 생성한다.
   // 성공한 연결만 유휴 목록에 돌려놓고 실패·취소된 연결은 닫는다.
-  private byte[] generateAudioAttempt(AudioJob parent, String email, String answer, String voice) {
-    AudioJob job = new AudioJob();
+  private byte[] generateAudioAttempt(SpeechJob parent, String email, String answer, String voice) {
+    SpeechJob job = new SpeechJob();
     parent.getChild().set(job);
     if (parent.getCancelled().get() || Thread.currentThread().isInterrupted()) {
       job.cancel();
@@ -117,7 +117,7 @@
   }
 
   // ===== OwnerPrompts =====
-    /** (사용 중지) Realtime 모델을 TTS로 쓸 때 서버 답변을 원문 그대로 읽도록 발음·말투·출력 규칙을 지정한다. OwnerAudioService 하단 보관 코드에서 쓴다. */
+    /** (사용 중지) Realtime 모델을 TTS로 쓸 때 서버 답변을 원문 그대로 읽도록 발음·말투·출력 규칙을 지정한다. VoiceService 하단 보관 코드에서 쓴다. */
     public static final String VOICE_OUTPUT_PROMPT = """
             [역할]
             당신은 서버가 제공한 답변을 음성으로 전달하는 한국어 음성 인터페이스다.

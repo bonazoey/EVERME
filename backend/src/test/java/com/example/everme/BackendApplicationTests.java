@@ -23,7 +23,7 @@ class BackendApplicationTests {
     @org.springframework.beans.factory.annotation.Autowired
     com.example.everme.conversation.dao.SessionMessagesDao messages;
     @org.springframework.beans.factory.annotation.Autowired
-    com.example.everme.conversation.service.CloneConversationService clones;
+    com.example.everme.conversation.service.SessionService sessionService;
     @org.springframework.beans.factory.annotation.Autowired
     @org.springframework.beans.factory.annotation.Qualifier("requestMappingHandlerMapping")
     org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping routes;
@@ -51,7 +51,7 @@ class BackendApplicationTests {
                 "POST /api/access/changes", "PATCH /api/access/members/{memberId}/level",
                 "PATCH /api/access/groups/{groupId}/level", "GET /api/member/oauth/google/connection",
                 "POST /api/member/oauth/google/connection", "DELETE /api/member/oauth/google/connection",
-                "GET /api/member/oauth/google/callback", "POST /api/viewer/realtime",
+                "GET /api/member/oauth/google/callback", "POST /api/viewer/voice-input",
                 "GET /api/viewer/{conversationId}/context")) {
             org.junit.jupiter.api.Assertions.assertTrue(actual.contains(route), route);
         }
@@ -102,12 +102,12 @@ class BackendApplicationTests {
         org.junit.jupiter.api.Assertions.assertEquals("manual title", sessions.selectViewerSession(1L, "owner", "viewer").get("topic"));
         org.junit.jupiter.api.Assertions.assertEquals(0, messages.deleteViewerMessage("owner", "other", 1L, 7L));
         org.junit.jupiter.api.Assertions.assertEquals(0, messages.deleteViewerMessage("owner", "viewer", 1L, 99L));
-        org.junit.jupiter.api.Assertions.assertFalse(clones.deactivateMessage("owner", "viewer", 1L, 7L));
+        org.junit.jupiter.api.Assertions.assertFalse(sessionService.deactivateViewerMessage("owner", "viewer", 1L, 7L));
         org.junit.jupiter.api.Assertions.assertEquals(1, messages.selectAllViewerMessages("owner", "viewer", 1L).size());
         org.junit.jupiter.api.Assertions.assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM context_summaries WHERE session_id=1", Integer.class));
         org.junit.jupiter.api.Assertions.assertFalse(jdbc.queryForObject("SELECT is_active FROM context WHERE source_message_id=7", Boolean.class));
         org.junit.jupiter.api.Assertions.assertEquals(3L, jdbc.queryForObject("SELECT (analysis->>'version')::bigint FROM sessions WHERE session_id=1", Long.class));
-        org.junit.jupiter.api.Assertions.assertTrue(clones.deactivateMessage("owner", "viewer", 1L, 8L));
+        org.junit.jupiter.api.Assertions.assertTrue(sessionService.deactivateViewerMessage("owner", "viewer", 1L, 8L));
         org.junit.jupiter.api.Assertions.assertNull(sessions.selectViewerSession(1L, "owner", "viewer"));
         org.junit.jupiter.api.Assertions.assertTrue(messages.selectAllViewerMessages("owner", "viewer", 1L).isEmpty());
         org.junit.jupiter.api.Assertions.assertTrue(sessions.selectAllViewerSessions("viewer").isEmpty());

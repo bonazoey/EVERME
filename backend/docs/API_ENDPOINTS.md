@@ -79,14 +79,14 @@
 | OwnerConversationController | PATCH | `/api/owner/{conversationId}` | TitleRequest | FR-022; 화면: 대화 제목 변경. |
 | OwnerConversationController | DELETE | `/api/owner/{conversationId}` | 경로/쿼리 | FR-027; NFR-013: 세션 논리 비활성화. |
 | OwnerConversationController | POST | `/api/owner/{conversationId}/messages` | MessageRequest | FR-009,014~016,021: 사용자 메시지 저장·AI 대화. 정보 추출·ETL 예약은 후속 서비스 내부 작업. |
-| OwnerConversationController | POST | `/api/owner/{conversationId}/messages/{messageId}/stop` | 경로/쿼리 | FR-018: 응답 생성·음성 출력 중단. |
+| OwnerConversationController | POST | `/api/owner/stream/{requestId}/stop` | 경로 | FR-018: 답변 생성 중단. 음성 재생은 화면이 연결을 끊어 멈춘다. |
 | OwnerConversationController | PATCH | `/api/owner/{conversationId}/messages/{messageId}` | MessageRequest, 쿼리 `requestId` | FR-026: 미분석 발언 정정과 AI 답변 재생성. 새 답변을 SSE(`ready`·`delta`·`done`·`error`)로 스트리밍하고 `done`에 갱신된 대화 상세를 담는다. `POST /api/owner/stream/{requestId}/stop`으로 중단하면 저장하지 않는다. |
 | OwnerConversationController | POST | `/api/owner/{conversationId}/messages/{messageId}/regenerate` | 쿼리 `requestId` | 본인 미분석 발언을 유지하고 AI 답변만 재생성. 정정과 같은 SSE 형식으로 스트리밍하고 `done`에 갱신된 대화 상세를 담는다. |
 | OwnerConversationController | DELETE | `/api/owner/{conversationId}/messages/{messageId}` | 경로/쿼리 | 메시지 논리 비활성화. 마지막 메시지 삭제 시 대화방도 `sessions.is_active=false`로 변경. 200 응답의 `conversationDeleted`로 대화방 삭제 여부 반환. |
-| OwnerConversationController | GET | `/api/owner/{conversationId}/messages/{messageId}/audio` | 경로/쿼리 | FR-011: 사용자 대화 AI 응답 음성 조회. |
+| OwnerConversationController | GET | `/api/owner/{conversationId}/messages/{messageId}/audio` | 경로/쿼리 | FR-011: 사용자 대화 AI 응답 음성. TTS가 만드는 대로 PCM(24kHz·16bit·모노)을 흘려 보낸다. 구간 수·구간 끝 위치는 X-Audio-Segments·X-Audio-Segment-End 헤더. |
 | OwnerConversationController | GET | `/api/owner/topics` | 없음 | FR-017: 대화 주제 추천. |
-| OwnerConversationController | POST | `/api/owner/realtime` | application/sdp | JWT 인증 후 WebRTC 음성 입력 연결 생성. `{id,sdp}` 반환. 자동 답변은 비활성화하며 기존 메시지 API로 생성·저장한 답변은 별도 음성 API의 전사 일치 검증 후 재생. |
-| OwnerConversationController | DELETE | `/api/owner/realtime/{id}` | 경로 UUID | 발급받은 사용자만 통화 종료. 연결 정보는 최대 15분 유지. |
+| OwnerConversationController | POST | `/api/owner/voice-input` | application/sdp | JWT 인증 후 WebRTC 음성 입력 연결 생성. `{id,sdp}` 반환. 자동 답변은 비활성화하며 기존 메시지 API로 생성·저장한 답변은 별도 음성 API의 전사 일치 검증 후 재생. |
+| OwnerConversationController | DELETE | `/api/owner/voice-input/{id}` | 경로 UUID | 발급받은 사용자만 통화 종료. 연결 정보는 최대 15분 유지. |
 | ViewerConversationController | GET | `/api/viewer` | 경로/쿼리 | FR-070: 본인 대변인 대화 조회. 현재 클론 권한도 재검증 예정. |
 | ViewerConversationController | POST | `/api/viewer` | ViewerConversationRequest | FR-058,070: 대상 cloneId로 대변인 세션 생성. 현재 권한 검사 후 kind=spokesperson 저장 예정. |
 | ViewerConversationController | GET | `/api/viewer/{conversationId}` | 경로/쿼리 | FR-070: 본인 대변인 대화 조회. 현재 클론 권한도 재검증 예정. |
@@ -94,11 +94,11 @@
 | ViewerConversationController | DELETE | `/api/viewer/{conversationId}` | 경로/쿼리 | FR-027; NFR-013: 세션 논리 비활성화. |
 | ViewerConversationController | POST | `/api/viewer/{conversationId}/messages` | MessageRequest | FR-058,060~068,070: 대변인 질문 저장·RAG·응답 생성. 권한 검색·노출 검사·근거 저장은 후속 서비스 내부 작업. |
 | ViewerConversationController | GET | `/api/viewer/{conversationId}/messages/{messageId}/events` | 경로/쿼리 | FR-013: 응답 스트림 구독 (향후 SSE). |
-| ViewerConversationController | POST | `/api/viewer/{conversationId}/messages/{messageId}/stop` | 경로/쿼리 | FR-018: 응답 생성·음성 출력 중단. |
+| ViewerConversationController | POST | `/api/viewer/stream/{requestId}/stop` | 경로 | FR-018: 답변 생성 중단. 음성 재생은 화면이 연결을 끊어 멈춘다. |
 | ViewerConversationController | DELETE | `/api/viewer/{conversationId}/messages/{messageId}` | 경로/쿼리 | FR-027; NFR-013: 메시지 논리 비활성화. |
 | ViewerConversationController | GET | `/api/viewer/{conversationId}/context` | 경로/쿼리 | FR-029,070: 본인 대화 요약과 최근 문맥. 기존 요약은 등급 하향 후에도 유지. |
 | ViewerConversationController | GET | `/api/viewer/{conversationId}/messages/{messageId}/evidence` | 경로/쿼리 | FR-064,069; NFR-023: 응답 지식 버전·출처 조회. 원문은 현재 권한 검사와 마스킹 후 제공 예정. |
-| ViewerConversationController | GET | `/api/viewer/{conversationId}/messages/{messageId}/audio` | 경로/쿼리 | FR-059: 현재 권한 내 검증된 대변인 답변 음성 조회. |
+| ViewerConversationController | GET | `/api/viewer/{conversationId}/messages/{messageId}/audio` | 경로/쿼리 | FR-059: 현재 권한 내 검증된 대변인 답변 음성. TTS가 만드는 대로 PCM(24kHz·16bit·모노)을 흘려 보낸다. |
 
 ## 요청과 정책
 
@@ -140,7 +140,7 @@
 | [FR-007 회원탈퇴](https://app.notion.com/5fe1a5bdc5208313a8fd01834e6b6b1e) | 확정 | `DELETE /member` |
 | [FR-008 약관 및 동의 관리](https://app.notion.com/8071a5bdc52082ffab00014440d14a09) | 확정 | 프론트에 약관 하드코딩; `POST /api/auth/signup`에서 agreedToTerms 수신; 동의 테이블 없음 |
 | [FR-009 텍스트 대화](https://app.notion.com/a851a5bdc52082c791d8011f1b7dacfe) | 확정 | `POST /api/owner/{conversationId}/messages`<br>`POST /api/viewer/{conversationId}/messages` |
-| [FR-010 실시간 음성 인식](https://app.notion.com/6bb1a5bdc5208282bd050131fda8dcbf) | 확정 | `POST /api/owner/realtime`<br>`POST /api/viewer/realtime` |
+| [FR-010 실시간 음성 인식](https://app.notion.com/6bb1a5bdc5208282bd050131fda8dcbf) | 확정 | `POST /api/owner/voice-input`<br>`POST /api/viewer/voice-input` |
 | [FR-011 실시간 음성 출력](https://app.notion.com/a391a5bdc520831f9f0b81b533056688) | 확정 | `GET /api/owner/{conversationId}/messages/{messageId}/audio`<br>`GET /api/viewer/{conversationId}/messages/{messageId}/audio` |
 | [FR-012 음성 대화 모드](https://app.notion.com/c4b1a5bdc520828e97ab010de3a5900a) | 확정 | 프론트엔드 모드 전환 및 음성 입출력 API |
 | [FR-013 스트리밍 응답](https://app.notion.com/46b1a5bdc52082deb61681b17873af27) | 확정 | `POST /api/owner/stream`<br>`POST /api/owner/{conversationId}/messages/stream`<br>`GET /api/viewer/{conversationId}/messages/{messageId}/events` |
@@ -148,7 +148,7 @@
 | [FR-015 개인화 대화](https://app.notion.com/1eb1a5bdc52083cbb7640179ff5549ee) | 확정 | 후속 내부/UI/운영; 메시지 응답 생성에 통합 |
 | [FR-016 능동적 질문](https://app.notion.com/2171a5bdc52083c1923781314cd1b6dd) | 확정 | 후속 내부/UI/운영; 메시지 응답 생성에 통합 |
 | [FR-017 대화 주제 추천](https://app.notion.com/bf71a5bdc52083df814f01d2c5febc55) | 확정 | `GET /api/owner/topics` |
-| [FR-018 대화 중단](https://app.notion.com/60a1a5bdc520838fb51501a58a8bdd44) | 확정 | `POST /api/owner/{conversationId}/messages/{messageId}/stop`<br>`POST /api/viewer/{conversationId}/messages/{messageId}/stop` |
+| [FR-018 대화 중단](https://app.notion.com/60a1a5bdc520838fb51501a58a8bdd44) | 확정 | `POST /api/owner/stream/{requestId}/stop`<br>`POST /api/viewer/stream/{requestId}/stop` |
 | [FR-019 음성 설정](https://app.notion.com/11c1a5bdc52083b1af280199df44f1a3) | 확정 | `GET /api/member/settings`<br>`PATCH /api/member/settings` |
 | [FR-020 대화 모드 전환](https://app.notion.com/9d01a5bdc520823c90ca812e6ac1461f) | 확정 | 후속 내부/UI/운영 |
 | [FR-021 대화 기록 저장](https://app.notion.com/d131a5bdc52083e6b3fb811717c2364e) | 확정 | 후속 내부/UI/운영 |

@@ -1,10 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createOwnerVoiceSession, isIncidentalSpeech } from "../src/components/chat/ownerVoiceSession.mjs";
+import { createOwnerVoiceSession, isIncidentalSpeech, wordEnd } from "../src/components/chat/ownerVoiceSession.mjs";
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 function fixture(overrides = {}) {
-  const sent = [], states = [], errors = [], audioErrors = [], turns = [], disconnected = [], audioRequests = [], played = [], revoked = [];
+  const sent = [], states = [], errors = [], audioErrors = [], turns = [], disconnected = [], audioRequests = [], played = [];
+  // 기본 재생: 받은 구간(pcm)을 기록하고 finishPlayback()이나 중단 때까지 재생 중으로 둔다.
+  let finishPlayback;
   const track = { enabled: true, stop() { this.stopped = true; } };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
   const channel = { readyState: "open", send: (data) => sent.push(JSON.parse(data)), close() { this.closed = true; } };
@@ -22,17 +24,21 @@ function fixture(overrides = {}) {
     connect: async () => ({ id: "local-id", sdp: "v=0" }),
     disconnect: async (id) => { disconnected.push(id); },
     onTurn: async (text) => { turns.push(text); return { text: "저장된 답변", conversationId: 42, messageId: 7 }; },
-    onAudio: async (answer) => { audioRequests.push(answer); return { blob: new Blob(["answer audio"]), segmentCount: 1 }; },
-    onAudioStop: async () => {},
+    onAudio: async (answer) => { audioRequests.push(answer); return { pcm: "answer audio", segmentCount: 1 }; },
     onInterrupt: () => {}, onState: (state) => states.push(state), onError: (error) => errors.push(error),
     onAudioError: (error) => audioErrors.push(error),
     mediaDevices: { getUserMedia: async () => stream }, PeerConnection: Peer,
-    createAudio: () => ({ pause() {}, removeAttribute() {}, async play() { played.push(this.src); } }),
-    createUrl: () => "blob:answer", revokeUrl: (url) => revoked.push(url),
+    playStream: async (value, signal, onStart) => {
+      played.push(value.pcm);
+      onStart?.(() => null);
+      await new Promise((resolve) => { finishPlayback = resolve; signal.addEventListener("abort", resolve, { once: true }); });
+    },
+    createAudioContext: () => ({ close: async () => {} }),
     setTimer: () => 1, clearTimer: () => {}, ...overrides,
   });
   const event = (data) => channel.onmessage({ data: JSON.stringify(data) });
-  return { session, event, sent, states, errors, audioErrors, turns, disconnected, audioRequests, played, revoked, track, channel, get peer() { return peer; } };
+  return { session, event, sent, states, errors, audioErrors, turns, disconnected, audioRequests, played, track, channel,
+    finishPlayback: () => finishPlayback?.(), get peer() { return peer; } };
 }
 
 test("continuous speech automatically uses the existing dialogue and speaks only its answer", async () => {
@@ -44,7 +50,7 @@ test("continuous speech automatically uses the existing dialogue and speaks only
   await tick();
   assert.deepEqual(f.turns, ["안녕하세요"]);
   assert.deepEqual(f.audioRequests, [{ text: "저장된 답변", conversationId: 42, messageId: 7 }]);
-  assert.deepEqual(f.played, ["blob:answer"]);
+  assert.deepEqual(f.played, ["answer audio"]);
   assert.ok(!f.sent.some((e) => e.type === "response.create"));
   f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "중복" });
   await tick();
@@ -53,22 +59,6 @@ test("continuous speech automatically uses the existing dialogue and speaks only
   assert.equal(f.track.stopped, true);
   assert.equal(f.peer.closed, true);
   assert.deepEqual(f.disconnected, ["local-id"]);
-});
-
-test("a new utterance interrupts playback and discards a late old answer", async () => {
-  let answer;
-  const f = fixture({ onTurn: () => new Promise((resolve) => { answer = resolve; }) });
-  await f.session.start();
-  f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
-  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "첫 발언" });
-  await tick();
-  f.event({ type: "input_audio_buffer.speech_started", item_id: "two" });
-  answer({ text: "늦게 온 답변", conversationId: 42, messageId: 7 });
-  await tick();
-  assert.equal(f.played.length, 0);
-  assert.equal(f.audioRequests.length, 0);
-  assert.ok(!f.sent.some((e) => e.type === "response.create"));
-  f.session.close();
 });
 
 test("cancelling while microphone permission is pending releases a late stream", async () => {
@@ -147,7 +137,7 @@ test("an audio generation failure does not prevent the next voice turn from play
   let requests = 0;
   const f = fixture({ onAudio: async () => {
     if (++requests === 1) throw new Error("AI 응답 음성을 만들지 못했습니다.");
-    return { blob: new Blob(["answer"]), segmentCount: 1 };
+    return { pcm: "answer", segmentCount: 1 };
   } });
   await f.session.start();
   f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
@@ -185,29 +175,6 @@ test("interrupting a pending audio request aborts it and ignores late audio", as
   f.session.close();
 });
 
-test("new speech preserves an in-flight turn and processes both utterances in order", async () => {
-  let finishFirst;
-  let interruptions = 0;
-  const turns = [];
-  const f = fixture({ onInterrupt: () => { interruptions++; }, onTurn: async (text) => {
-    turns.push(text);
-    if (text === "첫 발언") await new Promise((resolve) => { finishFirst = resolve; });
-    return { text: "저장된 답변", conversationId: 42, messageId: 7 };
-  } });
-  await f.session.start();
-  f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
-  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "첫 발언" });
-  await tick();
-  f.event({ type: "input_audio_buffer.speech_started", item_id: "two" });
-  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "two", transcript: "이어서 하는 말" });
-  assert.equal(interruptions, 0);
-  finishFirst();
-  await tick();
-  assert.deepEqual(turns, ["첫 발언", "이어서 하는 말"]);
-  assert.equal(f.audioRequests.length, 1);
-  f.session.close();
-});
-
 test("late transcripts are retained in speech order rather than discarded", async () => {
   const f = fixture();
   await f.session.start();
@@ -220,24 +187,6 @@ test("late transcripts are retained in speech order rather than discarded", asyn
   await tick();
   assert.deepEqual(f.turns, ["첫 번째", "두 번째"]);
   assert.equal(f.audioRequests.length, 1);
-  f.session.close();
-});
-
-test("a new audio job waits for the interrupted job's stop request", async () => {
-  let stopped;
-  const f = fixture({ onAudioStop: () => new Promise((resolve) => { stopped = resolve; }) });
-  await f.session.start();
-  f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
-  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "첫 발언" });
-  await tick();
-  f.event({ type: "input_audio_buffer.speech_started", item_id: "two" });
-  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "two", transcript: "다음 발언" });
-  await tick();
-  assert.deepEqual(f.turns, ["첫 발언", "다음 발언"]);
-  assert.equal(f.audioRequests.length, 1);
-  stopped();
-  await tick();
-  assert.equal(f.audioRequests.length, 2);
   f.session.close();
 });
 
@@ -261,7 +210,7 @@ test("backchannels and echoed answer audio during playback do not cut the answer
   await tick();
   assert.equal(signal.aborted, false);
   assert.deepEqual(f.turns, ["안녕"]);
-  resolveAudio({ blob: new Blob(["ok"]), segmentCount: 1 });
+  resolveAudio({ pcm: "ok", segmentCount: 1 });
   await tick();
   assert.equal(f.played.length, 1);
   f.session.close();
@@ -273,4 +222,170 @@ test("incidental speech detection keeps real requests", () => {
   assert.equal(isIncidentalSpeech("그만해", "다른 답변"), false);
   assert.equal(isIncidentalSpeech("다른 얘기 하자", "오늘 날씨가 좋아요"), false);
   assert.equal(isIncidentalSpeech("날씨가 좋아", "오늘 날씨가 좋아요"), true);
+});
+
+// 스트리밍 첫 구간: playStream이 재생을 맡고, finish()로 그 구간 재생을 끝낸다.
+function streamedFirstSegment() {
+  const streams = [];
+  let finish;
+  const playStream = async (value, signal, onStart) => {
+    streams.push(value.pcm);
+    onStart();
+    await new Promise((resolve) => { finish = resolve; signal.addEventListener("abort", resolve, { once: true }); });
+  };
+  return { streams, playStream, finish: () => finish() };
+}
+
+test("the streamed first segment plays before the answer is saved and later segments use the saved answer", async () => {
+  let save;
+  const requests = [];
+  const first = streamedFirstSegment();
+  const early = { segmentEnd: 4, stream: "first-segment-stream", text: "첫 문장." };
+  const f = fixture({
+    onTurn: (text, onEarlyAudio) => { onEarlyAudio(early); return new Promise((resolve) => { save = resolve; }); },
+    onAudio: async (answer, signal, segment) => { requests.push({ answer, segment }); return { pcm: `segment-${segment}` }; },
+    playStream: first.playStream,
+  });
+  await f.session.start();
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "안녕" });
+  await tick();
+  assert.deepEqual(first.streams, ["first-segment-stream"]);
+  assert.equal(f.states.at(-1), "replying");
+  assert.deepEqual(requests, []);
+  const saved = { text: "첫 문장. 다음 문장.", conversationId: 42, messageId: 7, initialAudio: { streamed: true, segmentCount: 2 } };
+  save(saved);
+  await tick();
+  assert.deepEqual(requests, [{ answer: saved, segment: 1 }]);
+  first.finish();
+  await tick();
+  assert.deepEqual(first.streams, ["first-segment-stream", "segment-1"]);
+  first.finish();
+  await tick();
+  assert.equal(f.states.at(-1), "listening");
+  f.session.close();
+});
+
+test("a failed save stops the streamed first segment and keeps the voice conversation", async () => {
+  let save;
+  const first = streamedFirstSegment();
+  const f = fixture({
+    onTurn: (text, onEarlyAudio) => {
+      onEarlyAudio({ segmentEnd: 4, stream: "first-segment-stream", text: "첫 문장." });
+      return new Promise((resolve) => { save = resolve; });
+    },
+    playStream: first.playStream,
+  });
+  await f.session.start();
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "안녕" });
+  await tick();
+  assert.equal(f.states.at(-1), "replying");
+  save(false);
+  await tick();
+  assert.equal(f.states.at(-1), "listening");
+  assert.deepEqual(f.errors, []);
+  assert.deepEqual(f.audioErrors, []);
+  f.session.close();
+});
+
+test("the answer text is revealed gradually with the playback progress of each segment", async () => {
+  const reveals = [];
+  const timers = [];
+  let fraction = 0;
+  const f = fixture({
+    onTurn: (text, onEarlyAudio) => {
+      onEarlyAudio({ segmentEnd: 11, stream: "first-segment-stream", text: "ab cd ef gh" });
+      return new Promise(() => {});
+    },
+    playStream: async (value, signal, onStart) => {
+      onStart(() => fraction);
+      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+    },
+    onReveal: (answer, end) => reveals.push(end),
+    setTimer: (callback) => { timers.push(callback); return timers.length; },
+  });
+  await f.session.start();
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "안녕" });
+  await tick();
+  // 읽기 시작한 어절은 통째로 보인다.
+  assert.deepEqual(reveals, [2]);
+  fraction = 0.5;
+  timers.at(-1)();
+  fraction = 1;
+  timers.at(-1)();
+  assert.deepEqual(reveals, [2, 8, 11]);
+  const pending = timers.length;
+  f.session.close();
+  assert.equal(timers.length, pending);
+});
+
+test("the revealed position extends to the end of the word being read", () => {
+  assert.equal(wordEnd("안녕 하세요 반가워요", 0, 11), 2);
+  assert.equal(wordEnd("안녕 하세요 반가워요", 4, 11), 6);
+  assert.equal(wordEnd("안녕 하세요 반가워요", 8, 11), 11);
+  assert.equal(wordEnd("안녕 하세요 반가워요", 11, 11), 11);
+  assert.equal(wordEnd("안녕 하세요 반가워요", 4, 5), 5);
+});
+
+test("a backchannel while the answer is still being generated does not discard that answer", async () => {
+  let answer;
+  const f = fixture({ onTurn: (text) => { f.turns.push(text); return new Promise((resolve) => { answer = resolve; }); } });
+  await f.session.start();
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "대한민국에 대해 말해줘" });
+  await tick();
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "two" });
+  f.event({ type: "input_audio_buffer.speech_stopped", item_id: "two" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "two", transcript: "아." });
+  await tick();
+  answer({ text: "대한민국은 동아시아의 나라야.", conversationId: 42, messageId: 7 });
+  await tick();
+  assert.deepEqual(f.turns, ["대한민국에 대해 말해줘"]);
+  assert.equal(f.played.length, 1);
+  f.session.close();
+});
+
+
+test("speech added while the answer is pending cancels it and re-asks both utterances together", async () => {
+  let interruptions = 0;
+  const pending = [];
+  const f = fixture({
+    onInterrupt: () => { interruptions++; pending.shift()?.(false); },
+    onTurn: (text) => { f.turns.push(text); return new Promise((resolve) => { pending.push(resolve); }); },
+  });
+  await f.session.start();
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "대한민국에 대해 말해줘" });
+  await tick();
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "two" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "two", transcript: "짧게" });
+  await tick();
+  assert.equal(interruptions, 1);
+  assert.deepEqual(f.turns, ["대한민국에 대해 말해줘", "대한민국에 대해 말해줘 짧게"]);
+  pending.shift()({ text: "짧은 답변", conversationId: 42, messageId: 8 });
+  await tick();
+  assert.equal(f.played.length, 1);
+  assert.deepEqual(f.errors, []);
+  f.session.close();
+});
+
+test("if the pending answer was already saved, only the added utterance is asked", async () => {
+  const pending = [];
+  const f = fixture({
+    onTurn: (text) => { f.turns.push(text); return new Promise((resolve) => { pending.push(resolve); }); },
+  });
+  await f.session.start();
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "one" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "one", transcript: "첫 발언" });
+  await tick();
+  f.event({ type: "input_audio_buffer.speech_started", item_id: "two" });
+  f.event({ type: "conversation.item.input_audio_transcription.completed", item_id: "two", transcript: "다른 질문이야" });
+  pending.shift()({ text: "이미 저장된 답변", conversationId: 42, messageId: 7 });
+  await tick();
+  await tick();
+  assert.deepEqual(f.turns, ["첫 발언", "다른 질문이야"]);
+  assert.equal(f.played.length, 0);
+  f.session.close();
 });

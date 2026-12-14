@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Icon from "@/components/Icon";
-import { connectOwnerRealtime, disconnectOwnerRealtime, getOwnerMessageAudio, stopOwnerMessageAudio } from "@/app/apis/conversationApi";
+import { connectOwnerVoiceInput, disconnectOwnerVoiceInput, getOwnerMessageAudio } from "@/app/apis/conversationApi";
 import { createOwnerVoiceSession } from "./ownerVoiceSession.mjs";
 
 const voiceLabels = {
@@ -12,8 +12,8 @@ const voiceLabels = {
 
 // 음성 대화 API 기본값: 소유자 대화. 대변인 대화는 voiceApi prop으로 같은 모양의 함수를 넘긴다.
 const ownerVoiceApi = {
-  connect: connectOwnerRealtime, disconnect: disconnectOwnerRealtime,
-  audio: getOwnerMessageAudio, stopAudio: stopOwnerMessageAudio,
+  connect: connectOwnerVoiceInput, disconnect: disconnectOwnerVoiceInput,
+  audio: getOwnerMessageAudio,
 };
 
 const buttonInteraction = "cursor-pointer transition-[background-color,box-shadow,scale] duration-200 ease-out enabled:hover:scale-105 enabled:hover:shadow-sm enabled:active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-green focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100";
@@ -71,28 +71,10 @@ export default function ChatInput({ jwt, onSend, onStop, onVoiceTurn, onVoiceSta
       connect: async (sdp) => (await voiceApi.connect(jwt, sdp)).data,
       disconnect: (id) => voiceApi.disconnect(jwt, id),
       onAudio: async (answer, signal, segment) => {
-        try {
-          if (segment === 0 && answer.initialAudio) {
-            if (answer.initialAudio.error) throw new Error(answer.initialAudio.error);
-            const bytes = Uint8Array.from(atob(answer.initialAudio.wav), (character) => character.charCodeAt(0));
-            return { blob: new Blob([bytes], { type: "audio/wav" }), segmentCount: answer.initialAudio.segmentCount,
-              segmentEnd: answer.initialAudio.segmentEnd };
-          }
-          const response = await voiceApi.audio(jwt, answer.conversationId, answer.messageId, signal, segment);
-          const segmentEnd = Number(response.headers["x-audio-segment-end"]);
-          return { blob: response.data, segmentCount: Number(response.headers["x-audio-segments"] ?? 1),
-            segmentEnd: Number.isFinite(segmentEnd) && response.headers["x-audio-segment-end"] != null ? segmentEnd : undefined };
-        } catch (failure) {
-          const body = failure.response?.data;
-          if (body instanceof Blob) {
-            const detail = await body.text().then((text) => JSON.parse(text)).catch(() => ({}));
-            throw new Error(detail.message ?? "답변 음성을 확인하지 못했습니다.");
-          }
-          throw failure;
-        }
+        if (segment === 0 && answer.initialAudio?.error) throw new Error(answer.initialAudio.error);
+        return voiceApi.audio(jwt, answer.conversationId, answer.messageId, signal, segment);
       },
       onReveal: (answer, end) => onVoiceReveal?.(end),
-      onAudioStop: (answer) => voiceApi.stopAudio(jwt, answer.conversationId, answer.messageId),
       onTurn: onVoiceTurn, onInterrupt: () => onStop?.(),
       onState: (state) => { setVoiceState(state); if (state === "speaking" || state === "replying") setError(""); },
       onStream: setMicStream,

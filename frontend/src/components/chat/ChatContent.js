@@ -4,7 +4,7 @@ import { createUuid } from "@/common/uuid";
 
 import { Fragment, useContext, useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
-import { correctOwnerMessage, deleteOwnerMessage, getOwnerConversation, getOwnerMessageAudio, refreshOwnerTopics, regenerateOwnerMessage, stopOwnerMessage, stopOwnerMessageAudio, streamOwnerMessage } from "@/app/apis/conversationApi";
+import { correctOwnerMessage, deleteOwnerMessage, getOwnerConversation, getOwnerMessageAudio, refreshOwnerTopics, regenerateOwnerMessage, stopOwnerMessage, streamOwnerMessage } from "@/app/apis/conversationApi";
 import { useRouter, useSearchParams } from "next/navigation";
 import { getInitialConversations, useChatSessions } from "@/app/context/ChatSessions";
 import { getOwnerPendingAnswer, getOwnerPendingVersion, setOwnerPending, subscribeOwnerPending } from "@/app/context/ownerPendingAnswers";
@@ -13,12 +13,11 @@ import {
   getAvailableClones,
 } from "@/app/apis/cloneApi";
 import {
-  connectViewerRealtime,
+  connectViewerVoiceInput,
   createViewerConversation,
-  disconnectViewerRealtime,
+  disconnectViewerVoiceInput,
   getAnswerEvidence,
   getViewerMessageAudio,
-  stopViewerMessageAudio,
   getViewerConversation,
   getViewerPending,
   stopViewerMessage,
@@ -28,6 +27,7 @@ import {
 } from "@/app/apis/viewerApi";
 import ChatInput from "./ChatInput";
 import { playSegmentedAudio } from "./segmentedAudioPlayback.mjs";
+import { playPcmStream } from "./pcmStreamPlayback.mjs";
 import EvermeMascot from "@/components/EvermeMascot";
 import SelfAnalysisPanel from "./SelfAnalysisPanel";
 import FloatingPanel, { useFloatingPanel } from "./FloatingPanel";
@@ -98,6 +98,7 @@ const viewerSteps = {
   writing: { active: "답변을 쓰고 있어요", done: "답변 작성" },
   checking: { active: "근거를 확인하고 있어요", done: "근거 확인" },
   revising: { active: "근거에 맞게 답변을 다듬고 있어요", done: "답변 보완" },
+  voicing: { active: "목소리를 준비하고 있어요", done: "목소리 준비" },
 };
 
 function stepInfo(stage) {
@@ -219,11 +220,14 @@ function ViewerProgress({ steps, startedAt, compact }) {
   );
 }
 
-// 사용자 대화의 답변 대기 표시. 서버가 단계를 보내지 않으므로 대변인과 같은 모양의 "답변을 준비하고 있어요" 한 줄과
-// 표시를 시작한 뒤 지난 초만 보여 준다(다른 방에 갔다 돌아오면 초는 다시 센다).
-function OwnerProgress() {
-  const [startedAt] = useState(() => Date.now());
-  return <ViewerProgress steps={[{ stage: "preparing", atMs: 0 }]} startedAt={startedAt} />;
+// 사용자 대화의 답변 대기 표시. 텍스트 대화는 "답변을 준비하고 있어요" 한 줄과 표시를 시작한 뒤 지난 초만 보여 준다
+// (다른 방에 갔다 돌아오면 초는 다시 센다). 음성 대화는 첫 글자가 오기 전 "생각", 글이 오고 첫 소리가 나기 전 "목소리 준비"로 나눈다.
+function OwnerProgress({ voice }) {
+  const [shownAt] = useState(() => Date.now());
+  if (!voice) return <ViewerProgress steps={[{ stage: "preparing", atMs: 0 }]} startedAt={shownAt} />;
+  const steps = [{ stage: "thinking", atMs: 0 }];
+  if (voice.textAt != null) steps.push({ stage: "voicing", atMs: voice.textAt - voice.startedAt });
+  return <ViewerProgress steps={steps} startedAt={voice.startedAt} />;
 }
 
 // 확정된 답변 위에 접어 두는 진행 요약(예: "기록 3건 확인 · 6.1초"). 펼치면 단계별 찾은 건수·걸린 시간을 본다.
@@ -472,16 +476,13 @@ function ChatView({
     void stopOwnerMessage(currentToken(), active.requestId).catch(() => {});
   }, [authenticated, authRevision]);
   const audioRef = useRef(null);
-  const audioStoppingRef = useRef(Promise.resolve());
-  const warmingAudioRef = useRef(new Map());
   const [audioMessageId, setAudioMessageId] = useState(null);
   const sessionIdRef = useRef(null);
   useEffect(() => () => {
     const active = audioRef.current;
     if (active) {
       active.controller.abort();
-      active.player?.pause();
-      if (active.url) URL.revokeObjectURL(active.url);
+      void active.context?.close().catch(() => {});
     }
   }, []);
   const serverConversation = !viewer && /^\d+$/.test(conversationId ?? "");
@@ -710,8 +711,14 @@ function ChatView({
   const visibleAssistant = (turn, index) =>
     index === voiceHiddenIndex ? (turn.assistant ?? "").slice(0, voiceReveal.shown) : turn.assistant;
   // 음성이 재생을 시작한 구간 끝(end)까지 답변을 보여 준다. end가 null이면 숨김을 풀어 전부 보여 준다.
+  // 대변인 음성 대화: 답변 음성이 재생되기 시작하거나 끊기면 숨겨 둔 답변을 모두 보여 준다(근거 표시 때문에 나눠 보여 주지 않는다).
+  function revealViewerVoiceAnswer() {
+    setViewerTurns((previous) => previous.some((turn) => turn.voicingAt != null)
+      ? previous.map((turn) => (turn.voicingAt != null ? { ...turn, voicingAt: null, steps: null } : turn))
+      : previous);
+  }
   function revealVoiceAnswer(end) {
-    setVoiceReveal((current) => (current && end != null ? { shown: Math.max(current.shown, end) } : null));
+    setVoiceReveal((current) => (current && end != null ? { ...current, shown: Math.max(current.shown, end) } : null));
   }
   // 첫 답변을 작성 중인 새 대화방으로 돌아오면 아직 저장 전인 추천 질문을 공유받은 값으로 보여 준다.
   const shownOpeningQuestion = openingQuestion ?? (sentTurns.length === 0 ? resumedAnswer?.openingQuestion ?? null : null);
@@ -738,10 +745,9 @@ function ChatView({
   const viewerPending = viewerTurns.some((turn) => turn.pending);
   // 대변인 음성 대화: 듣기·전사 연결은 대화할 클론의 이용 권한을 확인한 뒤 열고, 답변 음성은 검증된 대변인 답변을 소유자 목소리로 읽는다.
   const viewerVoiceApi = {
-    connect: (token, sdp) => connectViewerRealtime(token, viewerTargetRef.current.ownerEmail, sdp),
-    disconnect: disconnectViewerRealtime,
+    connect: (token, sdp) => connectViewerVoiceInput(token, viewerTargetRef.current.ownerEmail, sdp),
+    disconnect: disconnectViewerVoiceInput,
     audio: getViewerMessageAudio,
-    stopAudio: stopViewerMessageAudio,
   };
   // values는 바꿀 값이나, 지금 턴을 받아 바꿀 값을 돌려주는 함수다.
   function updateViewerTurn(key, values) {
@@ -797,7 +803,9 @@ function ChatView({
         setViewerTurns((previous) => previous.filter((turn) => turn.key !== requestId));
         return null;
       }
-      updateViewerTurn(requestId, { pending: false, status: null, draft: null, steps: null, response: data });
+      // 음성 대화는 답변 음성이 나오기 시작할 때까지 진행 표시에 "목소리 준비" 단계를 이어 보여 주고 답변 글은 숨긴다.
+      updateViewerTurn(requestId, (turn) => ({ pending: false, status: null, draft: null, response: data,
+        steps: voice ? turn.steps : null, voicingAt: voice ? Date.now() - (turn.startedAt ?? Date.now()) : null }));
       announceAnswer(data);
       // 대화가 3쌍이 되어 서버가 제목을 새로 만들었으면 사이드바 제목을 바꾼다.
       if (data.title) {
@@ -892,7 +900,8 @@ function ChatView({
     return () => controller.abort();
   }, [viewer, serverConversation, authenticated, authRevision, topicsRetry]);
 
-  async function send(text, { voice = false } = {}) {
+  // onAudio(payload): 음성 턴에서 저장 전에 준비된 첫 구간 음성을 그 구간의 글과 함께 넘긴다.
+  async function send(text, { voice = false, onAudio } = {}) {
     if (viewer) {
       // 음성 턴은 답변 음성을 요청해야 해서 끝까지 기다린다. 글 입력은 바로 입력창을 비운다.
       if (voice) return sendViewer(text, { voice: true });
@@ -912,7 +921,8 @@ function ChatView({
       streamRef.current = { controller, requestId };
       setSending(true);
       // 음성 턴은 답변 글을 숨겨 두었다가 음성이 재생되는 구간까지만 보여 준다.
-      setVoiceReveal(voice ? { shown: 0 } : null);
+      // startedAt·textAt은 대기 표시의 단계(생각 → 목소리 준비)와 걸린 시간에 쓴다.
+      setVoiceReveal(voice ? { shown: 0, startedAt: Date.now(), textAt: null } : null);
       setError("");
       // 작성 중인 답변을 대화방 ID로 공유해, 다른 방에 갔다가 돌아온 화면과 사이드바("답변 중")에서도 보이게 한다.
       // 새 대화는 서버가 첫 발언으로 대화방을 만들면(session 이벤트) 그 ID로 공유를 시작하고 사이드바·주소에 바로 반영한다.
@@ -952,6 +962,10 @@ function ChatView({
           selectedQuestion, requestId, controller.signal,
           (delta) => {
             if (controller.signal.aborted) return;
+            if (voice && !streamed) {
+              const textAt = Date.now();
+              setVoiceReveal((current) => (current && current.textAt == null ? { ...current, textAt } : current));
+            }
             streamed += delta;
             sharePending();
             setSentTurns((previous) => previous.map((turn, index) =>
@@ -969,6 +983,9 @@ function ChatView({
               onConversationCreated(createdRoom);
               window.history.replaceState(null, "", base + "?conversation=" + encodeURIComponent(createdRoom));
             }
+          },
+          (audio) => {
+            if (!controller.signal.aborted) onAudio?.({ ...audio, text: streamed.slice(0, audio.segmentEnd) });
           });
         if (!data) discardCreatedRoom();
         // 답변을 기다리는 사이 다른 대화방으로 이동했으면 사이드바 목록만 갱신하고, 지금 보이는 다른 대화방 화면·주소는 건드리지 않는다.
@@ -1033,54 +1050,37 @@ function ChatView({
     if (!active) return;
     audioRef.current = null;
     active.controller.abort();
-    active.player?.pause();
-    if (active.url) URL.revokeObjectURL(active.url);
+    void active.context?.close().catch(() => {});
     setAudioMessageId(null);
-    audioStoppingRef.current = stopOwnerMessageAudio(jwt, active.conversationId, active.messageId).catch(() => {});
-  }
-  function warmAudio(messageId) {
-    const id = sessionIdRef.current ?? conversationId;
-    if (!jwt || !id || !messageId || voiceActive) return;
-    const cacheKey = `${id}:${messageId}`;
-    const now = Date.now();
-    const warmedAt = warmingAudioRef.current.get(cacheKey);
-    if (warmedAt && now - warmedAt < 110000) return;
-    warmingAudioRef.current.set(cacheKey, now);
-    if (warmingAudioRef.current.size > 32) {
-      warmingAudioRef.current.delete(warmingAudioRef.current.keys().next().value);
-    }
-    // 재생은 클릭할 때만 시작한다. 요청 결과는 서버의 짧은 음성 캐시에 남긴다.
-    void getOwnerMessageAudio(jwt, id, messageId, undefined, 0).catch(() => {
-      if (warmingAudioRef.current.get(cacheKey) === now) warmingAudioRef.current.delete(cacheKey);
-    });
   }
   async function playAudio(messageId) {
     if (audioRef.current?.messageId === messageId) { stopAudio(); return; }
     stopAudio();
     const id = sessionIdRef.current ?? conversationId;
     if (!jwt || !id || !messageId) return;
-    const active = { conversationId: id, messageId, controller: new AbortController(), player: null, url: null };
+    // 클릭한 지금 AudioContext를 만들어야 브라우저 자동 재생 정책에 막히지 않는다.
+    const active = { conversationId: id, messageId, controller: new AbortController(), context: new AudioContext() };
     audioRef.current = active;
     setAudioMessageId(messageId);
     setError("");
     try {
-      active.player = new Audio();
       const clickedAt = performance.now();
       let playbackMeasured = false;
-      await playSegmentedAudio({ audio: active.player, signal: active.controller.signal,
+      // 구간마다 TTS가 만드는 대로 받은 PCM 조각을 바로 이어 재생한다.
+      await playSegmentedAudio({ signal: active.controller.signal,
+        playStream: (value, signal, onStart) => playPcmStream({ context: active.context, stream: value.pcm, signal, onStart }),
         onPlaying: () => {
           if (playbackMeasured) return;
           playbackMeasured = true;
-          console.info("owner_audio_playback", { messageId, clickToPlaybackMs: Math.round(performance.now() - clickedAt) });
+          console.info("owner_speech_playback", { messageId, clickToPlaybackMs: Math.round(performance.now() - clickedAt) });
         },
-        load: async (segment, signal) => {
-          await audioStoppingRef.current;
-          if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-          const response = await getOwnerMessageAudio(jwt, id, messageId, signal, segment);
-          return { blob: response.data, segmentCount: Number(response.headers["x-audio-segments"] ?? 1) };
-        },
+        load: (segment, signal) => getOwnerMessageAudio(jwt, id, messageId, signal, segment),
       });
-      if (audioRef.current === active) { audioRef.current = null; setAudioMessageId(null); }
+      if (audioRef.current === active) {
+        audioRef.current = null;
+        setAudioMessageId(null);
+        void active.context.close().catch(() => {});
+      }
     } catch {
       if (audioRef.current === active) {
         stopAudio();
@@ -1383,7 +1383,7 @@ function ChatView({
                     {index === turns.length - 1 && (
                       <div className="absolute left-0 top-5 size-14 rounded-full bg-green-light p-0.5 [@media(max-width:_760px)]:size-10">
                         {/* 대변인·사용자 대화 모두 답변을 만드는 동안에는 마스코트가 가끔 눈을 깜빡이고 둘러본다(움직임 줄이기 설정이면 멈춤). */}
-                        <EvermeMascot animated={viewer ? Boolean(turn.pending) : ownerBusy} />
+                        <EvermeMascot animated={viewer ? Boolean(turn.pending || turn.voicingAt != null) : ownerBusy} />
                       </div>
                     )}
                     <span className="block text-[12px] font-medium text-muted">
@@ -1391,9 +1391,11 @@ function ChatView({
                     </span>
                     <div data-answer className="relative max-w-full space-y-4 py-1">
                       {viewer ? (
-                        turn.pending ? (
+                        turn.pending || turn.voicingAt != null ? (
                           <>
-                            <ViewerProgress steps={turn.steps} startedAt={turn.startedAt} compact={Boolean(turn.draft)} />
+                            <ViewerProgress
+                              steps={turn.voicingAt != null ? [...(turn.steps ?? []), { stage: "voicing", atMs: turn.voicingAt }] : turn.steps}
+                              startedAt={turn.startedAt} compact={Boolean(turn.draft)} />
                             {turn.draft && (
                               // 검증 전 초안: 근거 확인이 끝나면 확인된 답변으로 바뀌고, 확인에 실패하면 지워진다.
                               // 확정된 답변처럼 읽히지 않게 안내를 먼저 두고 초안은 흐린 글씨로 보여 준다.
@@ -1443,7 +1445,8 @@ function ChatView({
                         )
                       ) : (
                         !visibleAssistant(turn, index) && ((ownerBusy && index === turns.length - 1) || index === voiceHiddenIndex || (turn.id && regeneratingTurn === turn.id)) ? (
-                          <OwnerProgress />
+                          <OwnerProgress key={index === voiceHiddenIndex ? voiceReveal.startedAt : "text"}
+                            voice={index === voiceHiddenIndex ? voiceReveal : null} />
                         ) : (
                         <>
                           <p>
@@ -1460,8 +1463,6 @@ function ChatView({
                         aria-label={audioMessageId === turn.id ? "음성 중단" : "답변 음성 재생"}
                         title={audioMessageId === turn.id ? "음성 중단" : "답변 음성 재생"}
                         disabled={voiceActive}
-                        onPointerEnter={() => warmAudio(turn.id)}
-                        onFocus={() => warmAudio(turn.id)}
                         onClick={() => playAudio(turn.id)}>
                         <Icon name={audioMessageId === turn.id ? "stop" : "speaker"} size={17} />
                       </button>}
@@ -1545,11 +1546,11 @@ function ChatView({
             </div>
           ) : (
             !viewerBlocked && <ChatInput key={`${authRevision}:${authenticated}:${viewer}:${conversationId ?? "new"}`} jwt={jwt} onSend={send} onStop={viewer ? stopViewerResponse : stopResponse}
-              onVoiceTurn={viewer && !clone ? undefined : (text) => sendRef.current(text, { voice: true })}
+              onVoiceTurn={viewer && !clone ? undefined : (text, onAudio) => sendRef.current(text, { voice: true, onAudio })}
               voiceApi={viewer ? viewerVoiceApi : undefined}
               onVoiceStart={() => { stopAudio(); setVoiceActive(true); }}
-              onVoiceEnd={() => { setVoiceActive(false); setVoiceReveal(null); }}
-              onVoiceReveal={viewer ? undefined : revealVoiceAnswer}
+              onVoiceEnd={() => { setVoiceActive(false); setVoiceReveal(null); revealViewerVoiceAnswer(); }}
+              onVoiceReveal={viewer ? revealViewerVoiceAnswer : revealVoiceAnswer}
               generating={viewer ? viewerPending : ownerBusy} disabled={loading || editing} />
           )}
           <small className="ui-muted text-muted">

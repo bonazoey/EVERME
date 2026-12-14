@@ -1,7 +1,7 @@
 // AI가 읽을 필요가 없습니다. 사용하지 않는 보관용 코드입니다(README.md 참고).
 package com.example.everme.conversation.service;
 
-import com.example.everme.conversation.support.AudioJob;
+import com.example.everme.conversation.support.SpeechJob;
 import com.example.everme.conversation.support.AudioListener;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -41,12 +41,12 @@ class OwnerAudioConnectionTest {
         WebSocket socket = socket();
         AudioListener listener = new AudioListener(json, "marin");
         listener.onOpen(socket);
-        AudioJob first = new AudioJob();
+        SpeechJob first = new SpeechJob();
         listener.start(first, "첫 문장.");
         complete(listener, socket, "첫 문장!");
         byte[] firstWav = first.getCompleted().join();
         listener.clearJob();
-        AudioJob second = new AudioJob();
+        SpeechJob second = new SpeechJob();
         listener.start(second, "AI 두 번째.");
         complete(listener, socket, "ai 두 번째!");
         assertArrayEquals(firstWav, second.getCompleted().join());
@@ -60,13 +60,13 @@ class OwnerAudioConnectionTest {
         WebSocket socket = socket();
         AudioListener listener = new AudioListener(json, "marin");
         listener.onOpen(socket);
-        AudioJob job = new AudioJob();
+        SpeechJob job = new SpeechJob();
         listener.start(job, "원문");
         complete(listener, socket, "다른 문장");
         assertTrue(job.getCompleted().isCompletedExceptionally());
         listener.close();
         assertFalse(listener.usable());
-        AudioJob next = new AudioJob();
+        SpeechJob next = new SpeechJob();
         listener.start(next, "다음 문장");
         assertTrue(next.getCompleted().isCompletedExceptionally());
         verify(socket, times(2)).sendText(any(), eq(true));

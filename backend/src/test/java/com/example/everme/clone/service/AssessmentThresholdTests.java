@@ -2,10 +2,11 @@ package com.example.everme.clone.service;
 
 import com.example.everme.access.service.AccessHistoryService;
 import com.example.everme.access.service.ConversationAccessService;
-import com.example.everme.conversation.service.CloneConversationService;
+import com.example.everme.conversation.service.SessionService;
+import com.example.everme.conversation.service.ViewerConversationService;
 import com.example.everme.conversation.service.ContextService;
 import com.example.everme.conversation.service.ConversationKnowledgeService;
-import com.example.everme.conversation.service.OwnerAudioService;
+import com.example.everme.conversation.service.VoiceService;
 import com.example.everme.member.service.MemberDataService;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -23,6 +24,7 @@ import com.example.everme.conversation.entity.Context;
 import com.example.everme.conversation.entity.ContextSummaries;
 import com.example.everme.conversation.dao.ConversationSearchDao;
 import com.example.everme.conversation.dao.EvidenceDao;
+import com.example.everme.conversation.dao.MemoryDao;
 import com.example.everme.conversation.dao.SessionMessagesDao;
 import com.example.everme.clone.dao.ProfileDao;
 import com.example.everme.conversation.dao.SessionsDao;
@@ -103,10 +105,12 @@ class AssessmentThresholdTests {
     private final MemberDataService records = mock(MemberDataService.class);
     private final ContextService contexts = mock(ContextService.class);
     private final TransactionTemplate tx = new TransactionTemplate(mock(PlatformTransactionManager.class));
-    private final CloneConversationService clone = new CloneConversationService(sessions, turns, records,
+    private final SessionService sessionService = new SessionService(sessions, turns,
+        mock(MemoryDao.class), records, contexts, new ObjectMapper(), tx);
+    private final ViewerConversationService clone = new ViewerConversationService(sessions, turns, records,
         new ObjectMapper(), tx, contexts, mock(MessageWriter.class),
         mock(Ai.class), mock(ConversationTitles.class), mock(Catalog.class), new AiSchemas(),
-        mock(ConversationKnowledgeService.class), mock(CloneTools.class), mock(EvidenceDao.class));
+        mock(ConversationKnowledgeService.class), mock(CloneTools.class), mock(EvidenceDao.class), sessionService);
 
     @Test
     void deletionInvalidatesSummaryAndAdvancesVersionBeforeEmptySessionCheck() {
@@ -114,7 +118,7 @@ class AssessmentThresholdTests {
           "conversation_type", "viewer", "analysis", "{\"version\":3}"));
       when(turns.deleteViewerMessage("owner", "viewer", 1L, 7L)).thenReturn(1);
       when(sessions.deleteEmptyViewerSession("owner", "viewer", 1L)).thenReturn(1);
-      assertTrue(clone.deactivateMessage("owner", "viewer", 1L, 7L));
+      assertTrue(sessionService.deactivateViewerMessage("owner", "viewer", 1L, 7L));
       var order = inOrder(records, sessions, turns, contexts);
       order.verify(records).lockMember("owner");
       order.verify(sessions).selectSessionForUpdate(1L);
@@ -130,11 +134,11 @@ class AssessmentThresholdTests {
     void rejectsOtherParticipantsAndWrongMessagesBeforeInvalidatingContext() {
       when(sessions.selectSessionForUpdate(1L)).thenReturn(Map.of("owner_email", "owner", "viewer_email", "other", "conversation_type", "viewer"));
       assertEquals(404, assertThrows(ApiException.class,
-          () -> clone.deactivateMessage("owner", "viewer", 1L, 7L)).status());
+          () -> sessionService.deactivateViewerMessage("owner", "viewer", 1L, 7L)).status());
       verifyNoInteractions(turns, contexts);
       when(sessions.selectSessionForUpdate(1L)).thenReturn(Map.of("owner_email", "owner", "viewer_email", "viewer", "conversation_type", "viewer"));
       assertEquals(404, assertThrows(ApiException.class,
-          () -> clone.deactivateMessage("owner", "viewer", 1L, 99L)).status());
+          () -> sessionService.deactivateViewerMessage("owner", "viewer", 1L, 99L)).status());
       verifyNoInteractions(contexts);
     }
 
@@ -263,9 +267,10 @@ class AssessmentThresholdTests {
   @Nested
   class ViewerApi {
     private final ApiMemberContext members = mock(ApiMemberContext.class);
-    private final CloneConversationService conversations = mock(CloneConversationService.class);
+    private final ViewerConversationService conversations = mock(ViewerConversationService.class);
+    private final SessionService sessionService = mock(SessionService.class);
     private final ConversationAccessService access = mock(ConversationAccessService.class);
-    private final OwnerAudioService audio = mock(OwnerAudioService.class);
+    private final VoiceService audio = mock(VoiceService.class);
     private final AccessHistoryService history = mock(AccessHistoryService.class);
     private MockMvc mvc;
 
@@ -277,7 +282,7 @@ class AssessmentThresholdTests {
       when(access.requireParticipantConversationOwner("viewer", 2L)).thenThrow(new ApiException(404, "missing"));
       when(access.requireCloneAccess("owner", "viewer")).thenReturn(2);
       mvc = MockMvcBuilders.standaloneSetup(
-          new ViewerConversationController(members, conversations, access, audio, history))
+          new ViewerConversationController(members, conversations, sessionService, access, audio, history))
           .setControllerAdvice(new ApiErrorHandler()).build();
     }
 
@@ -286,11 +291,11 @@ class AssessmentThresholdTests {
       mvc.perform(MockMvcRequestBuilders.patch("/api/viewer/1")
           .header("Authorization", "Bearer viewer").contentType("application/json").content("{\"title\":\"my title\"}"))
           .andExpect(MockMvcResultMatchers.status().isNoContent());
-      verify(conversations).rename(eq("owner"), eq("viewer"), argThat(s -> s.getSessionId() == 1L && s.getTopic().equals("my title")));
+      verify(sessionService).renameViewerSession(eq("owner"), eq("viewer"), argThat(s -> s.getSessionId() == 1L && s.getTopic().equals("my title")));
       mvc.perform(MockMvcRequestBuilders.delete("/api/viewer/1")
           .header("Authorization", "Bearer viewer"))
           .andExpect(MockMvcResultMatchers.status().isNoContent());
-      when(conversations.deactivateMessage("owner", "viewer", 1L, 7L)).thenReturn(true);
+      when(sessionService.deactivateViewerMessage("owner", "viewer", 1L, 7L)).thenReturn(true);
       mvc.perform(MockMvcRequestBuilders.delete("/api/viewer/1/messages/7")
           .header("Authorization", "Bearer viewer"))
           .andExpect(MockMvcResultMatchers.jsonPath("$.conversationDeleted").value(true));
@@ -310,12 +315,12 @@ class AssessmentThresholdTests {
             .content(new ObjectMapper().writeValueAsString(Map.of("title", title))))
             .andExpect(MockMvcResultMatchers.status().isBadRequest());
       }
-      verifyNoInteractions(conversations);
+      verifyNoInteractions(conversations, sessionService);
     }
 
     @Test
     void summaryPreservesExistingContentAfterGrantDowngradeOrRevocation() throws Exception {
-      when(conversations.prepareConversationContext("owner", "viewer", 1L)).thenReturn(Map.of("sessionId", "1",
+      when(sessionService.prepareViewerConversationContext("owner", "viewer", 1L)).thenReturn(Map.of("sessionId", "1",
           "summaries", List.of(Map.of("summary", "previously shared")), "recent", List.of()));
       mvc.perform(MockMvcRequestBuilders.get("/api/viewer/1/context")
           .header("Authorization", "Bearer viewer"))

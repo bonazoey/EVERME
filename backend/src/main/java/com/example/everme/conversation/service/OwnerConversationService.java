@@ -5,6 +5,7 @@ import com.example.everme.member.service.MemberDataService;
 
 import com.example.everme.ai.OpenAiClient;
 
+import com.example.everme.conversation.support.SpeechText;
 import com.example.everme.conversation.support.KnowledgeResults;
 
 import java.time.Instant;
@@ -56,7 +57,7 @@ import com.example.everme.conversation.support.ConversationTitles;
 import com.example.everme.common.TextValidation;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-// 사용자 대화·원문 저장과 스트리밍 실행·취소·음성 전달·후속 문맥 동기화를 관리한다. 대화방 관리는 OwnerSessionService가 맡는다.
+// 사용자 대화·원문 저장과 스트리밍 실행·취소·음성 전달·후속 문맥 동기화를 관리한다. 대화방 관리는 SessionService가 맡는다.
 @Service
 public class OwnerConversationService {
   // 상수
@@ -72,9 +73,9 @@ public class OwnerConversationService {
   private final ContextService contextService;
   private final ConversationKnowledgeService conversationKnowledgeService;
   private final AssessmentService assessmentService;
-  private final OwnerAudioService audioService;
+  private final VoiceService voiceService;
   // 대화방 생성·조회·비활성화
-  private final OwnerSessionService ownerSessionService;
+  private final SessionService sessionService;
   // AI 호출·출력 스키마·검색 도구
   private final Ai ai;
   private final AiSchemas schemas;
@@ -89,14 +90,16 @@ public class OwnerConversationService {
   private final ConcurrentHashMap<UUID, ActiveConversationStream> activeStreams = new ConcurrentHashMap<>();
 
   // 생성자
-  public OwnerConversationService(SessionsDao sessionsDao, SessionMessagesDao sessionMessagesDao, MemberDataService memberDataService,
-      ObjectMapper json, TransactionTemplate tx, AiSchemas schemas, Ai ai, ConversationTitles titles, MessageWriter messages,
+  public OwnerConversationService(SessionsDao sessionsDao, SessionMessagesDao sessionMessagesDao,
+      MemberDataService memberDataService,
+      ObjectMapper json, TransactionTemplate tx, AiSchemas schemas, Ai ai, ConversationTitles titles,
+      MessageWriter messages,
       ContextService contextService, ConversationKnowledgeService conversationKnowledgeService, ProfileDao profileDao,
-      OwnerAudioService audioService, AssessmentService assessmentService,
-      CloneTools cloneTools, OwnerSessionService ownerSessionService) {
-    this.ownerSessionService = ownerSessionService;
+      VoiceService voiceService, AssessmentService assessmentService,
+      CloneTools cloneTools, SessionService sessionService) {
+    this.sessionService = sessionService;
     this.cloneTools = cloneTools;
-    this.audioService = audioService;
+    this.voiceService = voiceService;
     this.assessmentService = assessmentService;
     this.conversationKnowledgeService = conversationKnowledgeService;
     this.sessionsDao = sessionsDao;
@@ -185,7 +188,8 @@ public class OwnerConversationService {
     String vector = null;
     try {
       // 정정 후에도 content 컬럼과 같은 문장을 임베딩한다.
-      vector = Vectors.format(ai.embed(List.of(MessageWriter.formatConversationContent(openingQuestion, content, reply))).getFirst());
+      vector = Vectors.format(
+          ai.embed(List.of(MessageWriter.formatConversationContent(openingQuestion, content, reply))).getFirst());
     } catch (RuntimeException failure) {
       log.warn("owner_correction_embedding_deferred", failure);
     }
@@ -209,7 +213,7 @@ public class OwnerConversationService {
       if (cancelled.getAsBoolean())
         throw new CancellationException();
     });
-    return ownerSessionService.getConversation(email, sessionId);
+    return sessionService.getOwnerConversation(email, sessionId);
   }
 
   // 사용자가 "기억해 줘"라고 요청한 내용을 답변 결과에서 꺼낸다. 없으면 빈 문자열이다.
@@ -247,7 +251,7 @@ public class OwnerConversationService {
         throw ApiException.conflict("메시지가 변경되었습니다. 다시 시도해 주세요.");
       contextService.deactivateMessage(messageId);
       memberDataService.updateRequestedMemory(email, messageId, "", "");
-      boolean deleted = sessionsDao.deleteEmptyOwnerSession(OwnerSessionService.ownerSession(email, sessionId, null)) == 1;
+      boolean deleted = sessionsDao.deleteEmptyOwnerSession(SessionService.ownerSession(email, sessionId, null)) == 1;
       if (deleted)
         contextService.deactivateSession(sessionId);
       return deleted;
@@ -290,9 +294,10 @@ public class OwnerConversationService {
   }
 
   // 사용자 발언의 스트리밍 답변을 생성하고 원문을 저장한다.
+  // onAnswer는 답변 생성이 끝나고 저장하기 전에 완성된 답변으로 불린다(첫 구간 음성을 바로 만들기 시작한다).
   public Map<String, Object> generateAndSaveReply(String user, Long existing,
       String content, List<String> suggestedQuestions, String selectedQuestion,
-      Consumer<String> onDelta, BooleanSupplier cancelled) {
+      Consumer<String> onDelta, Consumer<String> onAnswer, BooleanSupplier cancelled) {
     try (Log.Timing timing = Log.timing("dialogue.message")) {
       Instant receivedAt = Instant.now();
       // content의 빈 값·길이는 MessageRequest(@NotBlank, @Size)에서 검증한다.
@@ -329,6 +334,7 @@ public class OwnerConversationService {
         throw new CancellationException();
       String reply = JsonUtils.text(result.data().get("assistant"));
       TextValidation.modelText(reply, 20000, "AI 응답");
+      onAnswer.accept(reply);
       List<Object> turns = JsonUtils.array();
       Map<String, Object> turn = pair(content, reply);
       turn.put("classification", replyClassification(result));
@@ -343,7 +349,7 @@ public class OwnerConversationService {
         throw new CancellationException();
       Long batch = storeTurns(user, topic, existing, target, original, turns, receivedAt, Instant.now(), cancelled);
       timing.mark("store_turns_including_topic");
-      Map<String, Object> response = ownerSessionService.getConversation(user, batch);
+      Map<String, Object> response = sessionService.getOwnerConversation(user, batch);
       response.put("metrics", AiUsage.metrics(result));
       timing.mark("read_response_from_db");
       timing.success();
@@ -382,9 +388,9 @@ public class OwnerConversationService {
             firstOpeningQuestion = JsonUtils.text(JsonUtils.path(turns.getFirst(), "openingQuestion"));
           } else {
             firstUserText = JsonUtils.text(original.getFirst().get("user_text"));
-            firstOpeningQuestion = ownerSessionService.openingQuestion(original.getFirst());
+            firstOpeningQuestion = sessionService.ownerOpeningQuestion(original.getFirst());
           }
-          resolvedTopic = OwnerSessionService.provisionalTopic(firstUserText, firstOpeningQuestion);
+          resolvedTopic = SessionService.ownerProvisionalTopic(firstUserText, firstOpeningQuestion);
         }
       }
       if (needsTopic && original.size() + turns.size() >= 3) {
@@ -394,17 +400,25 @@ public class OwnerConversationService {
             break;
           Map<String, Object> titleTurn = pair(turn.get("user_text"), turn.get("assistant_text"));
           // 첫 쌍이 추천 질문에 대한 답이면 제목 생성 입력에 질문을 함께 넘긴다.
-          String titleOpeningQuestion = titleTurns.isEmpty() ? ownerSessionService.openingQuestion(turn) : "";
+          String titleOpeningQuestion = titleTurns.isEmpty() ? sessionService.ownerOpeningQuestion(turn) : "";
           if (!titleOpeningQuestion.isBlank())
             titleTurn.put("openingQuestion", titleOpeningQuestion);
           titleTurns.add(titleTurn);
         }
         titleTurns.addAll(turns);
-        resolvedTopic = titles.generateTitle(OwnerPrompts.OWNER_CHAT_TITLE, List.of(), titleTurns);
-        TextValidation.modelText(resolvedTopic, 20, "자동 확정 주제");
-        if (resolvedTopic.codePointCount(0, resolvedTopic.length()) < 5)
-          throw ApiException.badGateway("자동 확정 주제는 5~20자로 작성해야 합니다.");
-        topicSource = "auto";
+        // 제목 생성이 실패해도 답변 저장은 막지 않는다. 임시 제목(provisional)을 유지해 다음 발언 때 다시 만든다.
+        try {
+          String generated = titles.generateTitle(OwnerPrompts.OWNER_CHAT_TITLE, List.of(), titleTurns);
+          TextValidation.modelText(generated, 20, "자동 확정 주제");
+          if (generated.codePointCount(0, generated.length()) < 5)
+            throw ApiException.badGateway("자동 확정 주제는 5~20자로 작성해야 합니다.");
+          resolvedTopic = generated;
+          topicSource = "auto";
+        } catch (CancellationException cancellation) {
+          throw cancellation;
+        } catch (RuntimeException failure) {
+          log.warn("owner_title_deferred ownerEmail={} sessionId={} reason={}", user, existing, failure.getMessage());
+        }
       }
       timing.mark("infer_topic_if_required");
       List<float[]> preparedVectors;
@@ -435,7 +449,7 @@ public class OwnerConversationService {
             memberDataService.lockMember(user);
             int n = 0;
             if (existing == null) {
-              sessionsDao.insertOwnerSession(OwnerSessionService.ownerSession(user, batch, storedTopic));
+              sessionsDao.insertOwnerSession(SessionService.ownerSession(user, batch, storedTopic));
             } else {
               sessionsDao.selectSessionForUpdate(batch);
               Map<String, Object> now = memberDataService.requireOwnerSession(user, batch);
@@ -470,7 +484,7 @@ public class OwnerConversationService {
               sessionMessagesDao.updateMessagesPending(batch);
               n = ((Number) now.get("turn_count")).intValue();
               if (!storedTopic.equals(JsonUtils.text(now.getOrDefault("stored_topic", now.get("topic"))))) {
-                if (sessionsDao.updateOwnerSessionAutoTopic(OwnerSessionService.ownerSession(user, batch, storedTopic)) != 1)
+                if (sessionsDao.updateOwnerSessionAutoTopic(SessionService.ownerSession(user, batch, storedTopic)) != 1)
                   throw ApiException.conflict("대화 제목이 변경되었습니다. 다시 시도해 주세요.");
               }
             }
@@ -520,7 +534,7 @@ public class OwnerConversationService {
 
   // 추천 질문을 준비하고 저장 성공 후 문맥 동기화를 비동기로 이어 간다.
   private Map<String, Object> generateReplyAndScheduleFollowUp(String email, Long sessionId, String content,
-      String selectedQuestion, Consumer<String> onDelta, BooleanSupplier cancelled) {
+      String selectedQuestion, Consumer<String> onDelta, Consumer<String> onAnswer, BooleanSupplier cancelled) {
     List<String> questions = assessmentService.getSuggestedQuestions(email);
     // 길이는 MessageRequest(@Size(max = 500))에서 검증하므로 공백 질문만 없는 것으로 처리한다.
     String question = null;
@@ -531,7 +545,7 @@ public class OwnerConversationService {
       questions.add(question);
     }
     Map<String, Object> response = generateAndSaveReply(email, sessionId,
-        content, questions, question, onDelta, cancelled);
+        content, questions, question, onDelta, onAnswer, cancelled);
     Long id = ((Number) response.get("id")).longValue();
     Runnable followUp = () -> {
       try {
@@ -585,15 +599,18 @@ public class OwnerConversationService {
     return true;
   }
 
-  // 가상 스레드에서 답변을 스트리밍하면서 첫 음성 구간을 미리 준비하고, 저장 후 음성·완료 이벤트를 보낸다.
+  // 가상 스레드에서 답변을 스트리밍한다. 음성 턴이면 첫 구간 음성을 답변 생성 중에 만들기 시작해 TTS가 만드는 대로
+  // 저장을 기다리지 않고 조각으로 보내 바로 재생하게 하고, 저장 후 전체 구간 수와 완료 이벤트를 보낸다.
+  // 저장이 실패하면 error 이벤트를 보내며 화면은 재생 중인 첫 구간을 멈춘다.
   // 새 대화면 답변 생성 전에 대화방을 만들어 session 이벤트로 알리고, 첫 답변이 저장되지 않으면(취소·실패) 그 대화방을 지운다.
   // 취소되면 오류 대신 완료로 끝낸다.
   private void run(String email, UUID requestId, SessionMessages message, String selectedQuestion, boolean voice,
       OwnerStreamEvents events, AtomicBoolean cancelled) {
     Long createdSessionId = null;
     boolean saved = false;
-    try (StreamingAnswerAudio prepared = new StreamingAnswerAudio(
-        text -> audioService.prepareFirstSegmentAudio(email, requestId, text))) {
+    try (StreamingAnswerAudio prepared = voice ? new StreamingAnswerAudio(
+        (text, onPcm) -> voiceService.prepareFirstSegmentSpeech(email, text, onPcm),
+        audioListener(requestId, events, cancelled)) : null) {
       events.ready(requestId);
       if (cancelled.get()) {
         events.complete();
@@ -601,28 +618,29 @@ public class OwnerConversationService {
       }
       Long sessionId = message.getSessionId();
       if (sessionId == null) {
-        String topic = OwnerSessionService.provisionalTopic(message.getUserText(), selectedQuestion);
-        createdSessionId = ownerSessionService.createOwnerSession(email, topic);
+        String topic = SessionService.ownerProvisionalTopic(message.getUserText(), selectedQuestion);
+        createdSessionId = sessionService.createOwnerSession(email, topic);
         sessionId = createdSessionId;
         events.session(sessionId, topic);
       }
       Consumer<String> onDelta = delta -> {
         events.delta(delta);
-        if (!cancelled.get())
+        if (prepared != null && !cancelled.get())
           prepared.append(delta);
       };
       Map<String, Object> result = generateReplyAndScheduleFollowUp(email, sessionId, message.getUserText(),
-          selectedQuestion, onDelta, cancelled::get);
+          selectedQuestion, onDelta, answer -> {
+            if (prepared != null && !cancelled.get())
+              prepared.complete(answer);
+          }, cancelled::get);
       saved = true;
       if (cancelled.get()) {
         events.complete();
         return;
       }
-      List<String> segments = audioService.splitAnswerIntoAudioSegments(lastAnswer(result));
-      if (voice)
-        deliverAudio(prepared, segments, requestId, events, cancelled);
-      else if (!segments.isEmpty())
-        prepared.retain(segments.getFirst());
+      if (prepared != null)
+        deliverAudio(prepared, SpeechText.split(lastAnswer(result)), requestId, events,
+            cancelled);
       if (cancelled.get()) {
         events.complete();
         return;
@@ -640,7 +658,7 @@ public class OwnerConversationService {
     } finally {
       // 취소·실패로 첫 답변이 저장되지 않았으면 미리 만든 빈 대화방을 남기지 않는다.
       if (!saved)
-        ownerSessionService.discardEmptyOwnerSession(email, createdSessionId);
+        sessionService.discardEmptyOwnerSession(email, createdSessionId);
     }
   }
 
@@ -675,22 +693,55 @@ public class OwnerConversationService {
     return (String) turns.getLast().get("assistant_text");
   }
 
-  // 저장된 최종 답변과 일치하는 준비 음성만 반환하며 음성 실패는 텍스트 저장 성공과 분리한다.
+  // 첫 구간 음성 조각을 저장을 기다리지 않고 보낸다. 첫 조각이 나가기까지 걸린 시간을 기록한다.
+  private StreamingAnswerAudio.Listener audioListener(UUID requestId, OwnerStreamEvents events,
+      AtomicBoolean cancelled) {
+    long startedAt = System.nanoTime();
+    AtomicBoolean first = new AtomicBoolean(true);
+    return new StreamingAnswerAudio.Listener() {
+      @Override
+      public void chunk(String text, byte[] pcm) {
+        if (cancelled.get())
+          return;
+        events.audioChunk(pcm, text.length());
+        if (first.getAndSet(false))
+          log.info("owner_speech_first_chunk requestId={} chars={} sinceRequestMs={}",
+              requestId, text.length(), (System.nanoTime() - startedAt) / 1_000_000);
+      }
+
+      @Override
+      public void end(String text) {
+        if (!cancelled.get())
+          events.audioEnd();
+      }
+
+      @Override
+      public void failed(String text, RuntimeException failure) {
+        if (!cancelled.get())
+          events.audioError("답변 음성을 준비하지 못했습니다. 대화 화면에서 다시 재생해 주세요.");
+      }
+    };
+  }
+
+  // 첫 구간 음성을 다 보낼 때까지 기다린 뒤 전체 구간 수를 알린다. 완료 이벤트 뒤에는 응답이 닫히므로 먼저 기다린다.
+  // 첫 구간을 답변 생성 중에 찾지 못했으면 저장된 첫 구간으로 지금 만든다. 음성 실패는 준비 스레드가 이미 알렸으며
+  // 텍스트 저장 성공과 분리한다.
   private void deliverAudio(StreamingAnswerAudio prepared, List<String> segments, UUID requestId,
       OwnerStreamEvents events, AtomicBoolean cancelled) throws InterruptedException {
     long waitingAt = System.nanoTime();
-    byte[] wav;
     try {
-      wav = prepared.finish(segments.getFirst(), cancelled::get);
-    } catch (ExecutionException | IllegalStateException failure) {
-      if (!cancelled.get())
-        events.audioError("답변 음성을 준비하지 못했습니다. 대화 화면에서 다시 재생해 주세요.");
+      if (!prepared.await(segments.getFirst(), cancelled::get))
+        return;
+    } catch (ExecutionException failure) {
       return;
     }
-    if (wav == null || cancelled.get())
+    if (cancelled.get())
       return;
-    events.audio(wav, segments.size(), segments.getFirst().length());
-    log.info("owner_audio_prepared requestId={} preparationMs={} waitAfterSaveMs={}",
+    // 먼저 보낸 첫 구간이 저장된 첫 구간과 다르면 기록만 남긴다. 이후 구간은 저장된 답변으로 이어서 재생된다.
+    if (!segments.getFirst().equals(prepared.preparedText()))
+      log.warn("owner_speech_early_mismatch requestId={}", requestId);
+    events.audioSegments(segments.size());
+    log.info("owner_speech_prepared requestId={} preparationMs={} waitAfterSaveMs={}",
         requestId, prepared.elapsedMs(), (System.nanoTime() - waitingAt) / 1_000_000);
   }
 
@@ -706,7 +757,8 @@ public class OwnerConversationService {
         Log.requestNumber(), currentSession, Thread.currentThread().getName(), excludeCurrentSession);
     KnowledgeToolSession session = cloneTools.createKnowledgeToolSession(owner, owner, currentSession, 4, false,
         () -> SearchPlan.prepare(ai, schemas, JsonUtils.text(request.get("content")), request, cancelled));
-    if (excludeCurrentSession) session.excludeSession(currentSession);
+    if (excludeCurrentSession)
+      session.excludeSession(currentSession);
     instructions += "\n" + KnowledgePrompts.FIXED_SEARCH;
     try (Log.Timing timing = Log.timing("owner.knowledge_answer")) {
       long start = replyStarted, inputTokens = 0, outputTokens = 0, cachedTokens = 0;

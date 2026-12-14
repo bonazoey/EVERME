@@ -1,6 +1,6 @@
 package com.example.everme.member.controller;
 
-import com.example.everme.conversation.service.OwnerSessionService;
+import com.example.everme.conversation.service.SessionService;
 import com.example.everme.member.support.ApiMemberContext;
 import com.example.everme.member.entity.AuthSessions;
 import com.example.everme.member.entity.EvermeSettings;
@@ -40,7 +40,7 @@ class MemberEntityRequestTest {
         when(authentication.email(any())).thenReturn("owner@example.test");
         mvc = MockMvcBuilders.standaloneSetup(new MemberController(members, settingsService, jwt,
             mock(EmailVerificationService.class), mock(TwoFactorService.class), authentication,
-            mock(OwnerSessionService.class))).build();
+            mock(SessionService.class))).build();
     }
 
     @Test

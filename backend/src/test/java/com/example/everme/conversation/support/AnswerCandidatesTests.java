@@ -9,7 +9,7 @@ import java.util.ArrayList;
 import java.util.Set;
 import com.example.everme.exception.ApiException;
 import com.example.everme.conversation.service.ConversationKnowledgeService;
-import com.example.everme.conversation.service.CloneConversationService;
+import com.example.everme.conversation.service.ViewerConversationService;
 import org.springframework.ai.document.Document;
 import org.springframework.test.util.ReflectionTestUtils;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test;
 class AnswerCandidatesTests {
   @Test
   void redundantCandidateReviewRequiresMultipleCandidatesAndProvidedEvidence() {
-    CloneConversationService service = mock(CloneConversationService.class);
+    ViewerConversationService service = mock(ViewerConversationService.class);
     List<Object> candidates = List.of(
         candidate("설명을 듣고 치료를 고려할 것 같아.", 60, List.of("decision.example")),
         candidate("가족을 생각하며 치료를 고려할 것 같아.", 40, List.of("decision.example")));
@@ -51,7 +51,7 @@ class AnswerCandidatesTests {
 
   @Test
   void acceptsProvidedProfileWithOrWithoutOwnerRecordsButRejectsUnprovidedCodes() {
-    CloneConversationService service = mock(CloneConversationService.class);
+    ViewerConversationService service = mock(ViewerConversationService.class);
     evidence.add("PROFILE", "decision.example", Map.of("definition", Map.of("label", "판단"),
         "value", Map.of("score", 70, "weight", 10)));
     Map<String, Object> inference = Map.of("type", "INFERENCE", "text", "설명을 듣고 판단할 것 같아.",
@@ -112,7 +112,7 @@ class AnswerCandidatesTests {
 
   @Test
   void validatesMissingInferenceAgainstProvidedOwnerEvidence() {
-    CloneConversationService service = mock(CloneConversationService.class);
+    ViewerConversationService service = mock(ViewerConversationService.class);
     Map<String, Object> draft = Map.of("claims", List.of());
     List<Object> sources = List.of(Map.of("id", "1", "type", "SESSION_RAG"));
     Map<String, Object> issue = Map.of("type", "MISSING_INFERENCE", "claimIndex", 0,

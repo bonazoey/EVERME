@@ -1,10 +1,11 @@
 // Plays a saved answer segment by segment: the next segment is fetched while the current one plays.
-export async function playSegmentedAudio({ audio, load, signal, onPlaying,
-  createUrl = (blob) => URL.createObjectURL(blob), revokeUrl = (url) => URL.revokeObjectURL(url) }) {
+// load(index, signal) returns { pcm, segmentCount, segmentEnd }; pcm is a stream of PCM chunks that
+// playStream(value, signal, onStart) plays as it arrives.
+// segmentCount may be a Promise when the first segment arrives before the answer is saved.
+// onPlaying(index, value, progress): progress(chars) is the played fraction (0~1).
+export async function playSegmentedAudio({ load, signal, onPlaying, playStream }) {
   const controller = new AbortController();
-  let finish;
-  let url;
-  const abort = () => { controller.abort(); audio.pause(); finish?.(); };
+  const abort = () => controller.abort();
   signal.addEventListener("abort", abort, { once: true });
   if (signal.aborted) abort();
   // Capture prefetch failures immediately, including while the preceding segment is playing.
@@ -15,37 +16,20 @@ export async function playSegmentedAudio({ audio, load, signal, onPlaying,
   try {
     let pending = fetchSegment(0);
     for (let index = 0; !controller.signal.aborted; index++) {
-      const { value, error } = await pending;
+      const next = await pending;
       if (controller.signal.aborted) return;
+      if (!next) break;
+      const { value, error } = next;
       if (error) throw error;
-      const { blob, segmentCount = 1 } = value;
-      const more = index + 1 < segmentCount;
-      if (more) pending = fetchSegment(index + 1);
-      url = createUrl(blob);
-      audio.src = url;
-      await new Promise((resolve, reject) => {
-        finish = resolve;
-        audio.onended = resolve;
-        audio.onerror = () => reject(new Error("답변 음성을 재생하지 못했습니다."));
-        Promise.resolve(audio.play()).then(() => {
-          // 몇 번째 구간이 재생되기 시작했는지와 그 구간 정보(segmentEnd 등)를 알린다.
-          if (!controller.signal.aborted) onPlaying?.(index, value);
-        }, reject);
+      // 다음 구간은 전체 구간 수가 정해지는 대로 지금 구간 재생과 동시에 불러온다.
+      pending = Promise.resolve(value.segmentCount ?? 1).then(
+        (count) => (index + 1 < count ? fetchSegment(index + 1) : null), (failure) => ({ error: failure }));
+      await playStream(value, controller.signal, (progress) => {
+        if (!controller.signal.aborted) onPlaying?.(index, value, progress);
       });
-      finish = undefined;
-      audio.onended = null;
-      audio.onerror = null;
-      revokeUrl(url);
-      url = undefined;
-      if (!more) break;
     }
   } finally {
     controller.abort();
     signal.removeEventListener("abort", abort);
-    audio.pause();
-    audio.onended = null;
-    audio.onerror = null;
-    audio.removeAttribute("src");
-    if (url) revokeUrl(url);
   }
 }

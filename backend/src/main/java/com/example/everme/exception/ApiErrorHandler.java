@@ -3,6 +3,7 @@ package com.example.everme.exception;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.ConstraintViolationException;
+import java.io.IOException;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,6 +14,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -76,6 +78,13 @@ public class ApiErrorHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Object> handleUnexpectedException(Exception exception, HttpServletResponse response)
             throws Exception {
+        // 스트리밍 중 브라우저가 연결을 끊은 것(대화방 이동·음성 대화 종료·새로고침)은 서버 오류가 아니다.
+        // 답변 생성·저장은 연결과 별개로 계속되므로 기록만 남기고 응답은 보내지 않는다.
+        if (response.isCommitted()
+                && (exception instanceof IOException || exception instanceof AsyncRequestNotUsableException)) {
+            log.debug("client_disconnected reason={}", exception.getMessage());
+            return null;
+        }
         log.error("처리하지 못한 요청 오류", exception);
         // 이미 전송 중인 SSE 응답에는 JSON 오류 본문을 덧붙이지 않는다.
         if (response.isCommitted()) throw exception;

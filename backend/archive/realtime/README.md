@@ -19,8 +19,8 @@
 | 파일 | 원래 위치 |
 |---|---|
 | `AudioListener.java`, `AudioConnectionKey.java`, `TranscriptMismatchException.java` | `src/main/java/com/example/everme/conversation/support/` |
-| `AudioJob.java` (소켓·재시도 하위 작업이 있는 원래 버전) | 같은 위치의 현재 `AudioJob.java`를 대체 |
+| `SpeechJob.java` (소켓·재시도 하위 작업이 있는 원래 버전) | `src/main/java/com/example/everme/conversation/support/` |
 | `OwnerAudioConnectionTest.java` | `src/test/java/com/example/everme/conversation/service/` |
-| `OwnerAudioServiceRealtimeTts.java.txt` | `OwnerAudioService`의 `generateAudio`·`synthesizeSpeech`·`wav`·`cancelAudioJobs`를 이 파일의 필드·메서드로 교체, 끝의 `VOICE_OUTPUT_PROMPT`는 `OwnerPrompts`로 |
+| `VoiceServiceRealtimeTts.java.txt` | `VoiceService`의 `generateSpeech`·`synthesizeSpeech`·`wav`를 이 파일의 필드·메서드로 교체, 끝의 `VOICE_OUTPUT_PROMPT`는 `OwnerPrompts`로 |
 
 전사 비교를 완화한 버전(`matchesAnswer`)은 커밋 `04f946a`, Realtime 구현 전체는 커밋 `3886f12` 직전 기록에서도 볼 수 있습니다.

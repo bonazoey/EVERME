@@ -26,7 +26,6 @@ import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.conversation.dao.SessionMessagesDao;
 import com.example.everme.conversation.dao.EvidenceDao;
 import com.example.everme.conversation.entity.SessionMessages;
-import com.example.everme.conversation.entity.Sessions;
 import com.example.everme.exception.ApiException;
 import com.example.everme.conversation.prompt.ViewerPrompts;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -52,7 +51,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 // 정보이용자 대화와 대변인 답변·근거 확인을 조율한다.
 @Service
-public class CloneConversationService {
+public class ViewerConversationService {
   private final SessionsDao sessionDao;
   private final SessionMessagesDao messageDao;
   private final MemberDataService records;
@@ -67,8 +66,9 @@ public class CloneConversationService {
   private final ConversationKnowledgeService memory;
   private final CloneTools cloneTools;
   private final EvidenceDao evidenceDao;
+  private final SessionService sessions;
 
-  public CloneConversationService(SessionsDao sessionDao, SessionMessagesDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, ContextService contexts, MessageWriter messages, Ai ai, ConversationTitles titles, Catalog catalog, AiSchemas schemas, ConversationKnowledgeService memory, CloneTools cloneTools, EvidenceDao evidenceDao) {
+  public ViewerConversationService(SessionsDao sessionDao, SessionMessagesDao messageDao, MemberDataService records, ObjectMapper json, TransactionTemplate tx, ContextService contexts, MessageWriter messages, Ai ai, ConversationTitles titles, Catalog catalog, AiSchemas schemas, ConversationKnowledgeService memory, CloneTools cloneTools, EvidenceDao evidenceDao, SessionService sessions) {
     this.sessionDao = sessionDao;
     this.messageDao = messageDao;
     this.records = records;
@@ -83,74 +83,21 @@ public class CloneConversationService {
     this.memory = memory;
     this.cloneTools = cloneTools;
     this.evidenceDao = evidenceDao;
+    this.sessions = sessions;
   }
 
-  private static final Logger log = LoggerFactory.getLogger(CloneConversationService.class);
+  private static final Logger log = LoggerFactory.getLogger(ViewerConversationService.class);
   // 대화 제목을 만드는 데 쓰는 첫 대화 쌍 수(소유자 대화와 같음)
   private static final int TITLE_TURNS = 3;
-
-  // 본인 대변인 대화 제목을 변경한다. 클론 권한 철회 후에도 본인 기록은 관리할 수 있다.
-  public void rename(String owner, String viewer, Sessions session) {
-    String title = session.getTopic() == null ? "" : session.getTopic().trim();
-    if (title.isEmpty() || title.length() > 1000) throw ApiException.badRequest("대화 제목을 확인해 주세요.");
-    if (sessionDao.updateViewerSessionTopic(owner, viewer, session.getSessionId(), title) != 1)
-      throw new ApiException(404, "대화방을 찾을 수 없습니다.");
-  }
-
-  // 본인 대화와 문맥을 같은 트랜잭션에서 논리 비활성화한다.
-  public void deactivate(String owner, String viewer, Long sessionId) {
-    tx.executeWithoutResult(status -> {
-      lockViewerSession(owner, viewer, sessionId);
-      if (sessionDao.deleteViewerSession(owner, viewer, sessionId) != 1)
-        throw new ApiException(404, "대화방을 찾을 수 없습니다.");
-      contexts.deactivateSession(sessionId);
-    });
-  }
-
-  // 삭제는 소유자 분석 상태에 의존하지 않는다. 버전을 올려 생성 중인 답변의 저장도 차단한다.
-  public boolean deactivateMessage(String owner, String viewer, Long sessionId, Long messageId) {
-    return Boolean.TRUE.equals(tx.execute(status -> {
-      Map<String, Object> session = lockViewerSession(owner, viewer, sessionId);
-      if (messageDao.deleteViewerMessage(owner, viewer, sessionId, messageId) != 1)
-        throw new ApiException(404, "메시지를 찾을 수 없습니다.");
-      Map<String, Object> details = JsonUtils.parseMap(json, session.get("analysis"));
-      details.put("version", JsonUtils.longValue(details.get("version")) + 1);
-      sessionDao.updateSessionAnalysis(sessionId, JsonUtils.write(json, details));
-      contexts.deactivateMessage(messageId);
-      contexts.invalidateSummaries(sessionId);
-      boolean deleted = sessionDao.deleteEmptyViewerSession(owner, viewer, sessionId) == 1;
-      if (deleted) contexts.deactivateSession(sessionId);
-      return deleted;
-    }));
-  }
-
-  // 참여자 범위만 확인한다. 이미 만들어진 본인 대화 요약은 현재 클론 등급으로 다시 가리지 않는다.
-  public Map<String, Object> prepareConversationContext(String owner, String viewer, Long sessionId) {
-    if (sessionDao.selectViewerSession(sessionId, owner, viewer) == null)
-      throw new ApiException(404, "대화방을 찾을 수 없습니다.");
-    Map<String, Object> result = new LinkedHashMap<>(contexts.prepareConversationContext(sessionId));
-    result.put("sessionId", sessionId.toString());
-    return result;
-  }
 
   // 저장된 답변 본문을 조회하며 음성·근거와 동일한 공개 등급 검사를 적용한다.
   public String getAssistantText(String owner, String viewer, Long sessionId, Long messageId, int maxAccessLevel) {
     Map<String, Object> response = getStoredAnswer(owner, viewer, sessionId, messageId);
-    if (!answerVisible(response, maxAccessLevel))
+    if (!SessionService.answerVisible(response, maxAccessLevel))
       throw new ApiException(403, "현재 접근 범위로는 볼 수 없는 답변이에요.");
     String answer = JsonUtils.text(response.get("answer"));
     if (answer.isBlank()) throw ApiException.conflict("아직 생성된 AI 답변이 없습니다.");
     return answer;
-  }
-
-  // 답변 저장·삭제는 모두 소유자 행 다음 세션 행 순서로 잠근다.
-  private Map<String, Object> lockViewerSession(String owner, String viewer, Long sessionId) {
-    records.lockMember(owner);
-    Map<String, Object> session = sessionDao.selectSessionForUpdate(sessionId);
-    if (session == null || !owner.equals(session.get("owner_email"))
-        || !viewer.equals(session.get("viewer_email")) || !"viewer".equals(session.get("conversation_type")))
-      throw new ApiException(404, "대화방을 찾을 수 없습니다.");
-    return session;
   }
 
   // 현재 문맥과 검색 도구를 이용해 정보이용자 접근 등급 안에서 대변인 답변을 생성하고 원문을 보존한다.
@@ -163,129 +110,12 @@ public class CloneConversationService {
     return generateAndSaveAnswer(ownerEmail, viewerEmail == null ? ownerEmail : viewerEmail, message.getSessionId(), message.getUserText(), maxAccessLevel, control);
   }
 
-  // 요청 범위와 현재 상태를 확인하고 작업 또는 대화 세션을 시작한다.
-  public Map<String, Object> createConversation(String owner, String actor, Long batch) {
-    records.requireMember(owner);
-    records.requireMember(actor);
-    if (batch != null) records.requireOwnerSession(owner, batch);
-    Long session = records.getNextSequenceValue("sessions", "session_id");
-    Map<String, Object> details = JsonUtils.object();
-    details.put("version", 0);
-    if (batch != null) details.put("batchId", batch.toString());
-    tx.executeWithoutResult(
-        status -> {
-          records.lockMember(owner);
-          sessionDao.insertViewerSession(session, owner, actor, JsonUtils.write(json, details));
-        });
-    return getCurrentConversationHistory(owner, actor);
-  }
-
-  // 선택한 소유자·정보이용자의 현재(최신) 대화 이력을 조회한다. 방금 만든 빈 대화처럼 등급 판단이 필요 없는 경우에 쓴다.
-  public Map<String, Object> getCurrentConversationHistory(String owner, String actor) {
-    return getCurrentConversationHistory(owner, actor, ConversationAccessService.OWNER_LEVEL);
-  }
-
-  // 선택한 소유자·정보이용자의 현재(최신) 대화 이력을 지금 접근 등급 기준으로 조회한다.
-  public Map<String, Object> getCurrentConversationHistory(String owner, String actor, int maxAccessLevel) {
-    records.requireMember(owner);
-    records.requireMember(actor);
-    return buildConversationHistory(owner, actor, sessionDao.selectCurrentViewerSession(owner, actor), maxAccessLevel);
-  }
-
-  // 지정한 대변인 대화의 이력을 지금 접근 등급 기준으로 조회한다. 본인의 대화가 아니면 빈 결과다.
-  public Map<String, Object> getConversationHistory(String owner, String actor, Long sessionId, int maxAccessLevel) {
-    records.requireMember(owner);
-    records.requireMember(actor);
-    return buildConversationHistory(owner, actor, sessionDao.selectViewerSession(sessionId, owner, actor), maxAccessLevel);
-  }
-
-  // 대화 이력을 조립한다. 답변 당시 등급이 지금 등급보다 높았던 답변은 내용을 가리고(hidden),
-  // 그런 답변이 있는 대화는 이어서 질문할 수 없게(continuable=false) 한다. 이어서 물으면 가린 답변이 대화 문맥으로 다시 쓰이기 때문이다.
-  private Map<String, Object> buildConversationHistory(String owner, String actor, Map<String, Object> selected, int maxAccessLevel) {
-    Map<String, Object> result = JsonUtils.object();
-    if (selected == null) return result;
-    Long session = (Long) selected.get("session_id");
-    Map<String, Object> details = JsonUtils.parseMap(json, selected.get("analysis"));
-    result.put("sessionId", session.toString());
-    result.put("viewerEmail", actor.toString());
-    result.put("version", JsonUtils.longValue(details.get("version")));
-    result.put("batchId", details.get("batchId"));
-    boolean continuable = true;
-    List<Object> messages = JsonUtils.childList(result, "messages");
-    for (Map<String, Object> turn : messageDao.selectAllViewerMessages(owner, actor, session)) {
-      Map<String, Object> metadata = JsonUtils.parseMap(json, turn.get("metadata"));
-      Map<String, Object> message = JsonUtils.object();
-      message.put("messageId", String.valueOf(turn.get("id")));
-      message.put("question", JsonUtils.text(metadata.get("user_text")));
-      Object response = metadata.get("response");
-      if (answerVisible(response, maxAccessLevel)) {
-        message.put("response", withoutSourceContent(response));
-      } else {
-        continuable = false;
-        Map<String, Object> hidden = JsonUtils.object();
-        hidden.put("hidden", true);
-        message.put("response", hidden);
-      }
-      messages.add(message);
-    }
-    result.put("continuable", continuable);
-    return result;
-  }
-
-  // 저장된 답변이 지금 등급으로 볼 수 있는지 확인한다. 답변 당시 등급(accessLevel)이 없으면 L4만 볼 수 있다.
-  private static boolean answerVisible(Object response, int maxAccessLevel) {
-    if (maxAccessLevel >= ConversationAccessService.OWNER_LEVEL) return true;
-    Object level = JsonUtils.path(response, "accessLevel");
-    return level instanceof Number number && number.intValue() <= maxAccessLevel;
-  }
-
-  // 정보이용자의 대변인 대화 목록을 마지막 질문 순으로 조회한다. 권한이 철회된 클론과의 대화와 빈 대화는 뺀다.
-  // 저장한 제목이 없으면 첫 질문 앞부분을 쓴다.
-  public Map<String, Object> getConversations(String viewer) {
-    records.requireMember(viewer);
-    List<Object> items = JsonUtils.array();
-    for (Map<String, Object> row : sessionDao.selectAllViewerSessions(viewer)) {
-      Map<String, Object> item = JsonUtils.object();
-      String question = JsonUtils.text(row.get("first_question")).strip();
-      item.put("id", String.valueOf(row.get("session_id")));
-      item.put("ownerEmail", row.get("owner_email"));
-      item.put("ownerName", row.get("owner_name"));
-      // 첫 3쌍으로 만든 제목이 있으면 쓰고, 아직 없으면 첫 질문 앞부분을 임시 제목으로 쓴다.
-      String topic = JsonUtils.text(row.get("topic")).strip();
-      item.put("title", !topic.isEmpty() ? topic : question.length() > 30 ? question.substring(0, 30) : question);
-      item.put("messageCount", ((Number) row.get("message_count")).intValue());
-      item.put("lastMessageAt", row.get("last_message_at"));
-      items.add(item);
-    }
-    Map<String, Object> result = JsonUtils.object();
-    result.put("items", items);
-    return result;
-  }
-
-  // 다시 여는 대화에는 저장 당시의 출처 원문·도구 결과를 싣지 않는다. 원문은 evidence()가 현재 등급으로 다시 확인해 준다.
-  private Object withoutSourceContent(Object stored) {
-    if (!JsonUtils.isMap(stored)) return stored;
-    Map<String, Object> response = JsonUtils.copy(JsonUtils.map(stored));
-    response.remove("trace");
-    List<Object> sources = JsonUtils.array();
-    for (Object value : JsonUtils.list(JsonUtils.path(response, "provenance", "sources"))) {
-      Map<String, Object> source = JsonUtils.object();
-      source.put("id", JsonUtils.path(value, "id"));
-      source.put("type", JsonUtils.path(value, "type"));
-      Object similarity = JsonUtils.path(value, "similarity");
-      if (similarity != null) source.put("similarity", similarity);
-      sources.add(source);
-    }
-    if (JsonUtils.isMap(response.get("provenance"))) JsonUtils.map(response.get("provenance")).put("sources", sources);
-    return response;
-  }
-
   // FR-069: 저장된 답변의 출처를 현재 접근 등급으로 다시 확인한다. 소유자 기록은 원문 전체 문장·날짜와 함께 돌려주고,
   // 등급 밖이거나 확인할 수 없는 기록은 내용 없이 hidden=true로 가린다. 정보이용자 본인 대화 출처는 저장된 내용을 그대로 쓴다.
   public Map<String, Object> evidence(String owner, String viewer, Long sessionId, Long messageId, int maxAccessLevel) {
     Map<String, Object> response = getStoredAnswer(owner, viewer, sessionId, messageId);
     // 대화 이력에서 가린 답변(답변 당시 등급이 지금보다 높음)은 근거도 보여주지 않는다.
-    if (!answerVisible(response, maxAccessLevel)) {
+    if (!SessionService.answerVisible(response, maxAccessLevel)) {
       throw new ApiException(403, "현재 접근 범위로는 볼 수 없는 답변이에요.");
     }
     List<Object> sources = JsonUtils.array();
@@ -303,7 +133,7 @@ public class CloneConversationService {
   // 문장 규칙(추론 앞 "제 추측으로는"·"내 생각엔", 불확실 안내)은 AnswerClaims.speech가 정한다.
   public String getAnswerSpeechText(String owner, String viewer, Long sessionId, Long messageId, int maxAccessLevel) {
     Map<String, Object> response = getStoredAnswer(owner, viewer, sessionId, messageId);
-    if (!answerVisible(response, maxAccessLevel)) {
+    if (!SessionService.answerVisible(response, maxAccessLevel)) {
       throw new ApiException(403, "현재 접근 범위로는 들을 수 없는 답변이에요.");
     }
     String speech = AnswerClaims.speech(response);
@@ -864,7 +694,7 @@ public class CloneConversationService {
     }
     Map<String, Object> row = records.requireMember(user);
     // 최신 대화뿐 아니라 본인의 이전 대화에도 이어서 질문할 수 있다.
-    Map<String, Object> context = getConversationHistory(user, actor, sessionId, maxAccessLevel);
+    Map<String, Object> context = sessions.getViewerConversationHistory(user, actor, sessionId, maxAccessLevel);
     if (!sessionId.toString().equals(JsonUtils.text(context.get("sessionId"))))
       throw new ApiException(404, "대화를 찾을 수 없습니다.");
     if (!JsonUtils.bool(context.get("continuable")))
@@ -1114,7 +944,7 @@ public class CloneConversationService {
     memory.requireAccess(user, actor, maxAccessLevel);
     tx.executeWithoutResult(
         transaction -> {
-          Map<String, Object> selected = lockViewerSession(user, actor, sessionId);
+          Map<String, Object> selected = sessions.lockViewerSession(user, actor, sessionId);
           if (JsonUtils.longValue(JsonUtils.parseMap(json, selected.get("analysis")).get("version")) != version)
             throw ApiException.conflict("대화가 변경되었습니다. 다시 질문해 주세요.");
           Map<String, Object> next = JsonUtils.parseMap(json, selected.get("analysis"));

@@ -1,4 +1,5 @@
 import api, { authenticatedFetch } from "./axios";
+import { readSpeechResponse } from "../../components/chat/pcmStreamPlayback.mjs";
 
 // 소유자 이메일로 새 대변인 대화를 시작한다.
 export function createViewerConversation(ownerEmail) {
@@ -165,8 +166,8 @@ export function stopViewerMessage(jwt, requestId) {
 }
 
 // 대변인 대화의 실시간 음성 입력을 연결한다(듣기·전사만, 모델이 스스로 답하지 않음). 클론 이용 권한이 있어야 한다.
-export function connectViewerRealtime(jwt, ownerEmail, sdp) {
-  return api.post("/api/viewer/realtime", sdp, {
+export function connectViewerVoiceInput(jwt, ownerEmail, sdp) {
+  return api.post("/api/viewer/voice-input", sdp, {
     headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/sdp" },
     params: { ownerEmail },
     timeout: 55000,
@@ -174,26 +175,19 @@ export function connectViewerRealtime(jwt, ownerEmail, sdp) {
 }
 
 // 실시간 음성 입력 연결을 종료한다.
-export function disconnectViewerRealtime(jwt, id) {
-  return api.delete(`/api/viewer/realtime/${encodeURIComponent(id)}`, {
+export function disconnectViewerVoiceInput(jwt, id) {
+  return api.delete(`/api/viewer/voice-input/${encodeURIComponent(id)}`, {
     headers: { Authorization: `Bearer ${jwt}` },
   });
 }
 
-// 저장된 대변인 답변의 음성(WAV)을 받는다. 소유자가 고른 목소리로, 추론 문장은 "제 추측으로는"을 붙여 읽는다.
-// segment를 주면 긴 답변을 나눈 구간 하나만 받고, 전체 구간 수는 X-Audio-Segments 헤더로 온다(소유자 대화 음성과 같은 규칙).
-export function getViewerMessageAudio(jwt, conversationId, messageId, signal, segment) {
-  return api.get(`/api/viewer/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio`, {
-    headers: { Authorization: `Bearer ${jwt}` }, responseType: "blob", signal, timeout: 100000,
-    params: segment == null ? undefined : { segment },
-  });
-}
-
-// 답변 음성 생성을 중단한다.
-export function stopViewerMessageAudio(jwt, conversationId, messageId) {
-  return api.post(`/api/viewer/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/stop`, null, {
-    headers: { Authorization: `Bearer ${jwt}` },
-  });
+// 저장된 대변인 답변의 음성을 TTS가 만드는 대로 받는다. 소유자가 고른 목소리로, 추론 문장은 "제 추측으로는"을 붙여 읽는다.
+// segment를 주면 긴 답변을 나눈 구간 하나만 받는다(소유자 대화 음성과 같은 규칙). { pcm, segmentCount }를 돌려준다.
+export async function getViewerMessageAudio(jwt, conversationId, messageId, signal, segment) {
+  const query = segment == null ? "" : `?segment=${encodeURIComponent(segment)}`;
+  return readSpeechResponse(await authenticatedFetch(
+    `${api.defaults.baseURL}/api/viewer/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/audio${query}`,
+    { headers: { Authorization: `Bearer ${jwt}`, Accept: "audio/pcm, application/json" }, signal }));
 }
 
 // 답변 근거의 원본 기록을 현재 접근 등급으로 다시 확인해 받는다. 등급 밖 출처는 hidden=true로 온다.

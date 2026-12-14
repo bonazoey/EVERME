@@ -15,11 +15,13 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import com.example.everme.exception.ApiException;
 import com.example.everme.member.support.ApiMemberContext;
+import com.example.everme.conversation.support.SpeechText;
 import com.example.everme.conversation.support.ViewerAnswerControl;
 import com.example.everme.access.service.AccessHistoryService;
-import com.example.everme.conversation.service.CloneConversationService;
+import com.example.everme.conversation.service.SessionService;
+import com.example.everme.conversation.service.ViewerConversationService;
 import com.example.everme.access.service.ConversationAccessService;
-import com.example.everme.conversation.service.OwnerAudioService;
+import com.example.everme.conversation.service.VoiceService;
 import com.example.everme.common.ApiResponse;
 import com.example.everme.conversation.entity.SessionMessages;
 import jakarta.validation.Valid;
@@ -27,6 +29,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -46,22 +49,24 @@ import com.example.everme.conversation.entity.Sessions;
 public class ViewerConversationController {
     private static final Logger log = LoggerFactory.getLogger(ViewerConversationController.class);
     private final ApiMemberContext members;
-    private final CloneConversationService conversations;
+    private final ViewerConversationService conversations;
+    private final SessionService sessions;
     private final ConversationAccessService access;
     // 음성 입력 연결·답변 음성 생성은 소유자 대화의 음성 서비스(이민형 담당)를 그대로 호출한다.
-    private final OwnerAudioService audioService;
+    private final VoiceService voiceService;
     // 진행 중인 스트림 질문(requestId별). 중지 요청은 질문한 이용자 본인만 할 수 있다.
     private final ConcurrentHashMap<UUID, ViewerAnswerControl> activeAnswers = new ConcurrentHashMap<>();
     // 클론 접근 이력(FR-078): 대화 시작·질문·근거 조회·음성 연결·답변 음성의 허용·거부를 남긴다.
     private final AccessHistoryService accessHistory;
 
-    public ViewerConversationController(ApiMemberContext members, CloneConversationService conversations, ConversationAccessService access,
-            OwnerAudioService audioService,
+    public ViewerConversationController(ApiMemberContext members, ViewerConversationService conversations, SessionService sessions, ConversationAccessService access,
+            VoiceService voiceService,
             AccessHistoryService accessHistory) {
         this.members = members;
         this.conversations = conversations;
+        this.sessions = sessions;
         this.access = access;
-        this.audioService = audioService;
+        this.voiceService = voiceService;
         this.accessHistory = accessHistory;
     }
 
@@ -96,7 +101,7 @@ public class ViewerConversationController {
     @GetMapping("")
     public ResponseEntity<ApiResponse> getConversations(@RequestHeader(value = "Authorization", required = false) String authorization) {
         String viewer = members.email(authorization);
-        return ResponseEntity.ok(new ApiResponse(conversations.getConversations(viewer)));
+        return ResponseEntity.ok(new ApiResponse(sessions.getViewerConversations(viewer)));
     }
 
     // 소유자 이메일로 대변인 세션을 시작한다. 이용자는 인증 회원으로 고정한다.
@@ -106,7 +111,7 @@ public class ViewerConversationController {
         if (request.getCloneId() != null) throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "클론 ID 조회는 아직 지원하지 않습니다. 소유자 이메일을 사용해 주세요.");
         String owner = request.getOwnerEmail();
         int accessLevel = checkAccess(owner, viewer, null, AccessHistoryService.CONVERSATION_START);
-        Map<String, Object> started = conversations.createConversation(owner, viewer, null);
+        Map<String, Object> started = sessions.createViewerSession(owner, viewer, null);
         Long sessionId = started.get("sessionId") == null ? null : Long.valueOf(String.valueOf(started.get("sessionId")));
         accessHistory.recordAllowedAccess(owner, viewer, sessionId, AccessHistoryService.CONVERSATION_START, accessLevel, null);
         return ResponseEntity.status(HttpStatus.CREATED).body(new ApiResponse(started));
@@ -119,7 +124,7 @@ public class ViewerConversationController {
         String viewer = members.email(authorization);
         String owner = access.requireAccessibleConversationOwner(viewer, conversationId);
         int accessLevel = access.requireCloneAccess(owner, viewer);
-        Map<String, Object> history = conversations.getConversationHistory(owner, viewer, conversationId, accessLevel);
+        Map<String, Object> history = sessions.getViewerConversationHistory(owner, viewer, conversationId, accessLevel);
         if (!conversationId.toString().equals(String.valueOf(history.get("sessionId")))) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "대화를 찾을 수 없습니다.");
         }
@@ -138,7 +143,7 @@ public class ViewerConversationController {
         Sessions session = new Sessions();
         session.setSessionId(conversationId);
         session.setTopic(request.getTitle());
-        conversations.rename(owner, viewer, session);
+        sessions.renameViewerSession(owner, viewer, session);
         return ResponseEntity.noContent().build();
     }
 
@@ -147,7 +152,7 @@ public class ViewerConversationController {
     public ResponseEntity<Void> deactivateConversation(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId) {
         String viewer = members.email(authorization);
-        conversations.deactivate(access.requireParticipantConversationOwner(viewer, conversationId), viewer, conversationId);
+        sessions.deactivateViewerSession(access.requireParticipantConversationOwner(viewer, conversationId), viewer, conversationId);
         return ResponseEntity.noContent().build();
     }
 
@@ -190,7 +195,7 @@ public class ViewerConversationController {
         String viewer = members.email(authorization);
         String owner = access.requireParticipantConversationOwner(viewer, conversationId);
         int accessLevel = checkAndRecord(owner, viewer, conversationId, AccessHistoryService.MESSAGE_SEND);
-        CloneConversationService service = conversations;
+        ViewerConversationService service = conversations;
         SseEmitter emitter = new SseEmitter(180_000L);
         // 화면이 다른 대화로 옮겨 연결을 끊어도 답변은 끝까지 만들어 저장한다. 중지 요청(stopStream)만 생성을 멈춘다.
         ViewerAnswerControl control = new ViewerAnswerControl(viewer, conversationId, requestId, request.getContent(),
@@ -324,23 +329,12 @@ public class ViewerConversationController {
                 .header("X-Accel-Buffering", "no").body(emitter);
     }
 
-    // 대변인 답변 음성 생성을 중단한다(답변 생성 중지는 /stream/{requestId}/stop). 이미 받은 음성 재생은 화면이 멈춘다. FR-018
-    @PostMapping("/{conversationId}/messages/{messageId}/stop")
-    public ResponseEntity<Void> stopMessageAudio(@RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
-        String viewer = members.email(authorization);
-        String owner = access.requireAccessibleConversationOwner(viewer, conversationId);
-        // 음성 생성 작업은 audio()와 같은 키(소유자 이메일·대화·답변)로 등록돼 있다.
-        audioService.cancelAudioGeneration(owner, conversationId, messageId);
-        return ResponseEntity.noContent().build();
-    }
-
     /** FR-027; NFR-013: 메시지 논리 비활성화. */
     @DeleteMapping("/{conversationId}/messages/{messageId}")
     public ResponseEntity<Map<String, Boolean>> deleteMessage(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId) {
         String viewer = members.email(authorization);
-        boolean deleted = conversations.deactivateMessage(access.requireParticipantConversationOwner(viewer, conversationId), viewer, conversationId, messageId);
+        boolean deleted = sessions.deactivateViewerMessage(access.requireParticipantConversationOwner(viewer, conversationId), viewer, conversationId, messageId);
         return ResponseEntity.ok(Map.of("conversationDeleted", deleted));
     }
 
@@ -350,7 +344,7 @@ public class ViewerConversationController {
             @PathVariable("conversationId") Long conversationId) {
         String viewer = members.email(authorization);
         String owner = access.requireParticipantConversationOwner(viewer, conversationId);
-        Map<String, Object> result = conversations.prepareConversationContext(owner, viewer, conversationId);
+        Map<String, Object> result = sessions.prepareViewerConversationContext(owner, viewer, conversationId);
         accessHistory.recordAllowedAccess(owner, viewer, conversationId, AccessHistoryService.SUMMARY_READ, null, null);
         return ResponseEntity.ok(new ApiResponse(result));
     }
@@ -374,10 +368,10 @@ public class ViewerConversationController {
     }
 
     // 대변인 답변 음성: 지금 권한·등급을 다시 확인하고, 서버 규칙으로 만든 문장(추론 앞 "제 추측으로는"·"내 생각엔", 불확실 안내)을 읽는다. FR-059
-    // 생성은 소유자 대화와 같은 OwnerAudioService(TTS 모델)를 쓴다.
+    // 생성은 소유자 대화와 같은 VoiceService(TTS 모델)를 쓰며, 만드는 대로 PCM(24kHz·16bit·모노) 조각을 흘려 보낸다.
     // 오류 응답은 JSON으로 받을 수 있게 produces에 application/json도 둔다.
-    @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = { "audio/wav", MediaType.APPLICATION_JSON_VALUE })
-    public ResponseEntity<byte[]> getMessageAudio(@RequestHeader(value = "Authorization", required = false) String authorization,
+    @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = { "audio/pcm", MediaType.APPLICATION_JSON_VALUE })
+    public ResponseEntity<StreamingResponseBody> getMessageAudio(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("conversationId") Long conversationId, @PathVariable("messageId") Long messageId,
             @RequestParam(value = "segment", required = false) Integer segment) {
         String viewer = members.email(authorization);
@@ -391,35 +385,35 @@ public class ViewerConversationController {
             throw failure;
         }
         // 음성 대화 화면은 긴 답변을 구간(segment)으로 나눠 차례로 받는다(소유자 대화 음성과 같은 규칙). 구간을 안 주면 전체를 한 번에 읽는다.
-        OwnerAudioService audio = audioService;
-        List<String> segments = segment == null ? List.of(speech) : audio.splitAnswerIntoAudioSegments(speech);
+        List<String> segments = segment == null ? List.of(speech) : SpeechText.split(speech);
         if (segment != null && (segment < 0 || segment >= segments.size()))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "음성 구간을 확인해 주세요.");
         if (segment == null || segment == 0)
             accessHistory.recordAllowedAccess(owner, viewer, conversationId, AccessHistoryService.MESSAGE_AUDIO, accessLevel, null);
-        // OwnerAudioService는 첫 인자 회원의 설정으로 목소리를 고른다. 클론은 소유자가 고른 목소리로 말하므로 소유자 이메일을 넘긴다.
-        byte[] wav = audio.getOrGenerateAnswerAudio(owner, conversationId, messageId, segments.get(segment == null ? 0 : segment));
-        return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/wav"))
+        // VoiceService는 첫 인자 회원의 설정으로 목소리를 고른다. 클론은 소유자가 고른 목소리로 말하므로 소유자 이메일을 넘긴다.
+        String text = segments.get(segment == null ? 0 : segment);
+        StreamingResponseBody body = output -> voiceService.streamAnswerSpeech(owner, text, output);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/pcm"))
                 .header("X-Audio-Segments", Integer.toString(segments.size()))
-                .header("Cache-Control", "private, no-store").body(wav);
+                .header("Cache-Control", "private, no-store").header("X-Accel-Buffering", "no").body(body);
     }
 
-    // 대변인 대화의 실시간 음성 입력 연결을 만든다. 듣기·발화 구분·전사만 하며 모델이 스스로 답하지 않는다(OwnerAudioService 설정).
+    // 대변인 대화의 실시간 음성 입력 연결을 만든다. 듣기·발화 구분·전사만 하며 모델이 스스로 답하지 않는다(VoiceService 설정).
     // 대화할 클론의 이용 권한이 있어야 연결한다.
-    @PostMapping(value = "/realtime", consumes = "application/sdp")
-    public ResponseEntity<Map<String, String>> connectRealtime(@RequestHeader(value = "Authorization", required = false) String authorization,
+    @PostMapping(value = "/voice-input", consumes = "application/sdp")
+    public ResponseEntity<Map<String, String>> connectVoiceInput(@RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestParam("ownerEmail") String ownerEmail, @RequestBody String sdp) {
         String viewer = members.email(authorization);
         checkAndRecord(ownerEmail, viewer, null, AccessHistoryService.VOICE_CONNECT);
-        return ResponseEntity.ok().header("Cache-Control", "no-store").body(audioService.connectRealtime(viewer, sdp));
+        return ResponseEntity.ok().header("Cache-Control", "no-store").body(voiceService.connectVoiceInput(viewer, sdp));
     }
 
     // 이용자 본인의 실시간 음성 연결을 종료한다. 이미 끝난 연결도 성공으로 처리한다.
-    @DeleteMapping("/realtime/{id}")
-    public ResponseEntity<Void> disconnectRealtime(@RequestHeader(value = "Authorization", required = false) String authorization,
+    @DeleteMapping("/voice-input/{id}")
+    public ResponseEntity<Void> disconnectVoiceInput(@RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable("id") UUID id) {
         String viewer = members.email(authorization);
-        audioService.disconnectRealtime(viewer, id);
+        voiceService.disconnectVoiceInput(viewer, id);
         return ResponseEntity.noContent().build();
     }
 
@@ -428,6 +422,6 @@ public class ViewerConversationController {
     public ApiResponse getCurrentConversation(@RequestHeader(value = "Authorization", required = false) String authorization, @RequestParam("ownerEmail") String ownerEmail) {
         String viewer = members.email(authorization);
         int accessLevel = access.requireCloneAccess(ownerEmail, viewer);
-        return new ApiResponse(conversations.getCurrentConversationHistory(ownerEmail, viewer, accessLevel));
+        return new ApiResponse(sessions.getCurrentViewerConversationHistory(ownerEmail, viewer, accessLevel));
     }
 }

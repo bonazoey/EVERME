@@ -29,7 +29,7 @@ public class AudioListener implements WebSocket.Listener {
     private final ObjectMapper json;
     private final String voice;
     // 지금 처리 중인 작업과 읽을 원문
-    private AudioJob job;
+    private SpeechJob job;
     private String answer;
     // 조각난 이벤트 텍스트·누적 PCM·음성 전사
     private final StringBuilder incoming = new StringBuilder();
@@ -61,12 +61,12 @@ public class AudioListener implements WebSocket.Listener {
         return ready;
     }
 
-    // 유휴 목록에 돌려놓으며 버전을 올리고 새 버전을 반환한다. OwnerAudioService 잠금 안에서 호출한다.
+    // 유휴 목록에 돌려놓으며 버전을 올리고 새 버전을 반환한다. VoiceService 잠금 안에서 호출한다.
     public long markIdle() {
         return ++idleVersion;
     }
 
-    // 마지막으로 유휴 목록에 돌려놓은 버전. OwnerAudioService 잠금 안에서 호출한다.
+    // 마지막으로 유휴 목록에 돌려놓은 버전. VoiceService 잠금 안에서 호출한다.
     public long getIdleVersion() {
         return idleVersion;
     }
@@ -103,7 +103,7 @@ public class AudioListener implements WebSocket.Listener {
     }
 
     // 새 작업을 연결하고 대화 기록 없이 원문을 그대로 읽도록 음성 응답을 요청한다.
-    public synchronized void start(AudioJob next, String text) {
+    public synchronized void start(SpeechJob next, String text) {
         job = next;
         answer = text;
         pcm.reset();
