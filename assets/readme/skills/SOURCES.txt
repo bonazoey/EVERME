@@ -1,0 +1,5 @@
+- 구성·기본 기술 로고: [readme-template 백엔드 템플릿](https://github.com/yewon-Noh/readme-template/tree/main/backend), [skills](https://github.com/yewon-Noh/readme-template/tree/main/skills) — MIT License
+- PostgreSQL PNG: [PostgreSQL 공식 로고](https://wiki.postgresql.org/wiki/Logo)
+- Next.js·Tailwind CSS 투명 PNG: [Icons8 Next.js](https://icons8.com/icon/search/nextjs), [Icons8 Tailwind CSS](https://icons8.com/icon/search/tailwind-css)
+
+각 기술의 상표는 해당 권리자에게 귀속됩니다.
