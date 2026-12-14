@@ -37,7 +37,7 @@
   - JWT 권한 처리
 - 텍스트·음성 대화
   - STT/TTS
-  - 실제 모델은 application.properties와 OwnerAudioService 설정을 확인한다. 과거 모델·종료일 메모를 구현 사실로 사용하지 않는다.
+  - 실제 모델은 application.properties와 VoiceService 설정을 확인한다. 과거 모델·종료일 메모를 구현 사실로 사용하지 않는다.
 - 대화 기록 관리
 - 개인화 대화 및 대화 맥락 유지
 
@@ -53,7 +53,7 @@
 
 - 제품 소개는 루트 README, 실행·구조는 backend/README.md·frontend/README.md를 참고한다. 구현 상태는 Controller·Service·DAO·XML과 실제 설정을 기준으로 확인한다.
 - 민감도 분류는 사용자 대화 응답 생성 단계에서 수행하며 지침은 conversation/prompt/OwnerPrompts.USER_MESSAGE_CLASSIFICATION에 있다. 성향 분석·충분성 평가와 구분한다. 민감도 정책 담당과 실제 실행 위치는 별개의 개념이다.
-- 소유자 답변·정정·재생성은 OwnerConversationService, 대화 목록·조회·제목·논리 삭제·내보내기는 OwnerSessionService가 담당한다.
+- 소유자 답변·정정·재생성은 OwnerConversationService, 대화 목록·조회·제목·논리 삭제·내보내기는 SessionService(소유자·대변인 대화방 공통)가 담당한다.
 - 분석은 AnalysisJobService가 버튼 요청으로 등록·재개한다. 대화 저장 후 자동 분석 등록이나 서버 시작 시 자동 복구를 임의로 추가하지 않는다.
 - 초대·개인/그룹 권한·접근 이력은 서버와 연결되어 있다. 프론트엔드 편집 중 상태를 실제 서버 권한으로 간주하지 않는다.
 - DB 설계는 backend/db/everme.dbml·everme.dbdiagram, 생성·마이그레이션 SQL은 backend/db/sql/에 있다. 설계 변경만으로 실행 DB가 갱신되지는 않는다.

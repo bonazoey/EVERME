@@ -68,13 +68,13 @@ Controller → Service → Dao → PostgreSQL 흐름이며 SQL은 MyBatis XML로
 | 회원·설정 | `MemberController`, `MemberService`, `EvermeSettingsService` | `/api/member` |
 | Google 연동 | `GoogleOAuthController`, `GoogleOAuthService` | `/api/member/oauth/google` |
 | 소유자 답변·정정·재생성 | `OwnerConversationService` | `/api/owner` |
-| 소유자 세션·이력·제목·삭제·내보내기 | `OwnerSessionService` | `/api/owner` 및 회원 내보내기 흐름 |
-| 실시간 음성 | `OwnerAudioService` | `/api/owner/realtime`, `/api/viewer/realtime` |
+| 소유자·대변인 대화방 세션·이력·제목·삭제·내보내기 | `SessionService` | `/api/owner`, `/api/viewer` 및 회원 내보내기 흐름 |
+| 음성 입력·답변 음성(PCM 스트리밍) | `VoiceService` | `/api/owner/voice-input`, `/api/viewer/voice-input`, `.../messages/{messageId}/audio` |
 | 클론 대시보드·목록 | `CloneController`, `AssessmentService` | `/api/clone`, `/api/viewer/clones` |
 | 분석 등록·최근 작업·SSE·요소 점수 | `AnalysisController`, `AnalysisJobService`, `AnalysisService` | `/api/analysis` |
 | 초대 | `InvitationController`, `InvitationService` | `/api/invitation` |
 | 개인·그룹 권한·이력 | `AccessController`, `AccessService`, `AccessHistoryService` | `/api/access` |
-| 대변인 답변·이력·문맥·출처 | `ViewerConversationController`, `CloneConversationService` | `/api/viewer` |
+| 대변인 답변·이력·문맥·출처 | `ViewerConversationController`, `ViewerConversationService` | `/api/viewer` |
 | 검색·도구 | `ConversationKnowledgeService`, `CloneTools` | 서버 내부 검색·Tool Calling |
 
 세부 메소드·입력은 Controller와 요청 DTO를 기준으로 확인합니다. [API 안내](docs/API_ENDPOINTS.md)는 탐색용 문서입니다.
@@ -94,7 +94,7 @@ Controller → Service → Dao → PostgreSQL 흐름이며 SQL은 MyBatis XML로
 - 초대 수락과 접근 권한 부여는 같은 트랜잭션에서 처리합니다. 개인 등급은 그룹 상한을 넘지 않게 검증하며, 그룹 하향 시 초과하는 활성 권한·대기 초대 등급도 낮춥니다.
 - `ConversationAccessService`가 현재 클론 접근과 대화 참여자를 검사합니다. 검색·도구·출처·저장 답변·음성은 각 단계의 현재 접근 조건을 적용합니다.
 - 현재 권한 하향만으로 기존 대화 요약을 제거하지 않습니다. 메시지 삭제 시 파생 요약을 무효화하고 남은 원문으로 재구성합니다.
-- `MemberDataService`는 명시적 기억 저장과 병합 등을, `OwnerSessionService`는 소유자 대화 이력·내보내기를 담당합니다. 삭제한 `MemoryService`나 `OwnerDialogueService`를 전제로 기능을 추가하지 않습니다.
+- `MemberDataService`는 명시적 기억 저장과 병합 등을, `SessionService`는 소유자·대변인 대화방 이력·내보내기를 담당합니다. 삭제한 `MemoryService`나 `OwnerDialogueService`를 전제로 기능을 추가하지 않습니다.
 
 ## SQL·시연 데이터
 

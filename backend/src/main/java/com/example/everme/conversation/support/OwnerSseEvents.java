@@ -24,12 +24,21 @@ public final class OwnerSseEvents implements OwnerStreamEvents {
   public void session(Long sessionId, String topic) { send("session", Map.of("id", sessionId, "topic", topic)); }
 
   @Override
+  public void status(Map<String, Object> progress) { send("status", progress); }
+
+  @Override
   public void delta(String text) { send("delta", Map.of("text", text)); }
 
   @Override
-  public void audio(byte[] wav, int segmentCount) {
-    send("audio", Map.of("wav", Base64.getEncoder().encodeToString(wav), "segmentCount", segmentCount));
+  public void audioChunk(byte[] pcm, int segmentEnd) {
+    send("audio_chunk", Map.of("pcm", Base64.getEncoder().encodeToString(pcm), "segmentEnd", segmentEnd));
   }
+
+  @Override
+  public void audioEnd() { send("audio_end", Map.of()); }
+
+  @Override
+  public void audioSegments(int segmentCount) { send("audio_segments", Map.of("segmentCount", segmentCount)); }
 
   @Override
   public void audioError(String message) { send("audio_error", Map.of("message", message)); }
@@ -44,7 +53,7 @@ public final class OwnerSseEvents implements OwnerStreamEvents {
   }
 
   @Override
-  public void complete() {
+  public synchronized void complete() {
     if (detached) return;
     try {
       emitter.complete();
@@ -54,7 +63,8 @@ public final class OwnerSseEvents implements OwnerStreamEvents {
   }
 
   // 끊긴 연결에 보내면 IOException(쓰기 실패)이나 IllegalStateException(이미 완료된 emitter)이 난다.
-  private void send(String name, Object data) {
+  // 첫 구간 음성은 음성 준비 스레드가 답변 스트리밍과 동시에 보내므로 전송을 직렬화한다.
+  private synchronized void send(String name, Object data) {
     if (detached) return;
     try {
       emitter.send(SseEmitter.event().name(name).data(data));

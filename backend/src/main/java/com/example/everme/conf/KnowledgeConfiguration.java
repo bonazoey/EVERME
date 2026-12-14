@@ -33,7 +33,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.support.TransactionTemplate;
 import com.example.everme.conversation.dao.ConversationSearchDao;
 import com.example.everme.conversation.service.ConversationKnowledgeService;
-import com.example.everme.conversation.service.CloneConversationService;
+import com.example.everme.conversation.service.SessionService;
+import com.example.everme.conversation.service.ViewerConversationService;
 import com.example.everme.conversation.service.OwnerConversationService;
 import com.example.everme.conversation.support.ViewerAnswerControl;
 import org.apache.ibatis.session.SqlSessionFactory;
@@ -47,7 +48,7 @@ public class KnowledgeConfiguration {
     @Bean
     @ConditionalOnProperty(name = "knowledge.command")
     CommandLineRunner knowledgeCommand(Environment environment, JdbcTemplate jdbc, TransactionTemplate tx,
-            ConversationSearchDao dao, ConversationKnowledgeService knowledge, CloneConversationService clones,
+            ConversationSearchDao dao, ConversationKnowledgeService knowledge, ViewerConversationService clones, SessionService sessions,
             OwnerConversationService owners, SqlSessionFactory factory, ObjectMapper json,
             ConfigurableApplicationContext context) {
         return args -> {
@@ -95,7 +96,7 @@ public class KnowledgeConfiguration {
                                 "INSERT INTO session_messages(session_id,content,user_text,assistant_text,user_received_at,assistant_received_at,pair_no,status,access_level) VALUES(?,?,?, ?,now(),now(),2,'saved',1) RETURNING id",
                                 Long.class, session, "USER: 사과\nASSISTANT: 그렇구나", "사과", "그렇구나");
                         knowledge.indexConversation(session);
-                        Map<String, Object> conversation = clones.createConversation(owner, owner, session);
+                        Map<String, Object> conversation = sessions.createViewerSession(owner, owner, session);
                         Long viewerSession = Long.valueOf(String.valueOf(conversation.get("sessionId")));
                         Map<String, Object> result = clones.generateAndSaveAnswer(owner, owner, viewerSession,
                                 "검증기록Q7에서 사용자가 좋아한다고 답한 과일은 무엇인가요?", 4, ViewerAnswerControl.none());
@@ -104,7 +105,7 @@ public class KnowledgeConfiguration {
                             throw new IllegalStateException("생략된 과일 답변을 실제 원문 근거로 확인하지 못했습니다.");
                         StringBuilder streamed = new StringBuilder();
                         Map<String, Object> ownerResult = owners.generateAndSaveReply(owner, null,
-                                "검증기록Q7에서 내가 좋아한다고 답한 과일이 뭐였지?", List.of(), null, streamed::append, () -> false);
+                                "검증기록Q7에서 내가 좋아한다고 답한 과일이 뭐였지?", List.of(), null, streamed::append, answer -> { }, () -> false);
                         if (!String.valueOf(ownerResult.get("turns")).contains("사과")
                                 || !streamed.toString().contains("사과"))
                             throw new IllegalStateException("owner 검색·스트리밍 경로에서 과일 답변을 확인하지 못했습니다.");

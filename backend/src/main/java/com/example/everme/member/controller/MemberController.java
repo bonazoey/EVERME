@@ -43,7 +43,7 @@ import com.example.everme.member.entity.Member;
 import com.example.everme.member.service.EmailVerificationService;
 import com.example.everme.member.service.JwtService;
 import com.example.everme.member.service.EvermeSettingsService;
-import com.example.everme.conversation.service.OwnerSessionService;
+import com.example.everme.conversation.service.SessionService;
 import com.example.everme.member.service.MemberService;
 import com.example.everme.member.service.TwoFactorService;
 
@@ -60,20 +60,20 @@ public class MemberController {
     // Authorization 헤더에서 인증된 회원 이메일을 꺼낸다.
     private final ApiMemberContext apiMemberContext;
     // 내 대화·기억 데이터 내보내기
-    private final OwnerSessionService ownerSessionService;
+    private final SessionService sessionService;
 
     // 생성자
     public MemberController(MemberService memberService, EvermeSettingsService evermeSettingsService,
             JwtService jwtService, EmailVerificationService emailVerificationService,
             TwoFactorService twoFactorService, ApiMemberContext apiMemberContext,
-            OwnerSessionService ownerSessionService) {
+            SessionService sessionService) {
         this.memberService = memberService;
         this.evermeSettingsService = evermeSettingsService;
         this.jwtService = jwtService;
         this.emailVerificationService = emailVerificationService;
         this.twoFactorService = twoFactorService;
         this.apiMemberContext = apiMemberContext;
-        this.ownerSessionService = ownerSessionService;
+        this.sessionService = sessionService;
     }
 
     /** 회원가입용 이메일 인증번호 발송 요청. */
@@ -213,7 +213,7 @@ public class MemberController {
         String email = apiMemberContext.email(authorization);
         return ResponseEntity.ok().header(HttpHeaders.CACHE_CONTROL, "private, no-store")
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=everme-data.json")
-                .body(ownerSessionService.exportConversations(email));
+                .body(sessionService.exportOwnerConversations(email));
     }
 
     /** FR-006: 내 프로필. */

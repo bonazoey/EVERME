@@ -65,9 +65,9 @@ flowchart LR
     B --> E[SMTP · Google OAuth]
 ```
 
-- **대화:** `OwnerConversationService`가 소유자 답변 생성을, `OwnerSessionService`가 소유자 대화방·기록 관리를 담당합니다.
+- **대화:** `OwnerConversationService`가 소유자 답변 생성을, `SessionService`가 소유자·대변인 대화방·기록 관리를 담당합니다.
 - **분석:** `AnalysisJobService`가 영속 작업과 실행 순서를 관리하며 `AnalysisService`·`AssessmentService`가 프로필 반영·충분성 평가를 수행합니다. 분석은 버튼 요청으로 시작하고 진행률은 SSE로 전달합니다.
-- **검색·답변:** `ConversationKnowledgeService`·`CloneTools`가 원문·문맥·장기기억·프로필 조회를 연결하고, `CloneConversationService`가 답변과 근거를 처리합니다.
+- **검색·답변:** `ConversationKnowledgeService`·`CloneTools`가 원문·문맥·장기기억·프로필 조회를 연결하고, `ViewerConversationService`가 답변과 근거를 처리합니다.
 - **접근 통제:** JWT·로그인 세션·회원 상태와 현재 클론 권한을 확인합니다. 저장된 답변·출처·음성도 해당 경로의 현재 공개 범위를 검사합니다.
 
 ### 데이터와 답변의 구분

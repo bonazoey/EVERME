@@ -152,10 +152,10 @@ public MemberController(MemberService memberService) {
 
 ## 현재 서비스 연결 기준
 
-- OwnerConversationService는 소유자 답변·스트리밍·정정·재생성, OwnerSessionService는 소유자 세션·이력·제목·논리 삭제·내보내기를 담당한다. 기존 호출·트랜잭션 경계를 유지한다.
+- OwnerConversationService는 소유자 답변·스트리밍·정정·재생성, SessionService는 소유자·대변인 세션·이력·제목·논리 삭제·내보내기를 담당한다. 기존 호출·트랜잭션 경계를 유지한다.
 - 민감도 분류는 OwnerPrompts.USER_MESSAGE_CLASSIFICATION을 포함한 대화 응답에서 수행하고 MessageWriter·메시지 갱신 경로에서 classification/access_level을 저장한다. 이를 분석 버튼 실행 단계로 옮기지 않는다.
 - AnalysisPrompts는 성향 분석·요약·기억 병합 등에 사용한다. 민감도 분류 상수를 clone 패키지에 중복 정의하지 않는다.
 - AnalysisJobService는 analysis_jobs·analysis_job_items를 사용한다. 조회·SSE는 본인 작업만 허용하며 실행 권한·저장된 입력·재개 정책을 유지한다.
-- 검색·도구는 ConversationKnowledgeService·CloneTools, 명시적 기억은 MemberDataService, 대변인 답변·근거는 CloneConversationService의 기존 계약을 확인한다.
+- 검색·도구는 ConversationKnowledgeService·CloneTools, 명시적 기억은 MemberDataService, 대변인 답변·근거는 ViewerConversationService의 기존 계약을 확인한다.
 - conversation_starters·clone_validation_cases는 미사용으로 제거된 테이블이다. 추천 질문이나 평가 변경 시 이 테이블이 존재한다고 가정하지 않는다.
 - DB 테스트에는 독립 스키마 생성·롤백 검증이 포함된다. 읽기 전용 테스트라고 일괄 설명하지 않는다. 운영 스키마를 직접 변경하는 검증을 추가하지 않는다.

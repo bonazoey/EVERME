@@ -3,17 +3,17 @@ package com.example.everme.conversation.controller;
 import com.example.everme.member.support.ApiMemberContext;
 import com.example.everme.conversation.entity.SessionMessages;
 import com.example.everme.conversation.entity.Sessions;
-import com.example.everme.conversation.service.OwnerAudioService;
+import com.example.everme.conversation.service.VoiceService;
 import com.example.everme.conversation.service.OwnerConversationService;
-import com.example.everme.conversation.service.OwnerSessionService;
+import com.example.everme.conversation.service.SessionService;
 import com.example.everme.conversation.support.ActiveConversationStream;
-import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -27,18 +27,20 @@ import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
 
 class OwnerRequestBindingTest {
     private final ApiMemberContext members = mock(ApiMemberContext.class);
     private final OwnerConversationService conversations = mock(OwnerConversationService.class);
-    private final OwnerSessionService sessions = mock(OwnerSessionService.class);
-    private final OwnerAudioService audio = mock(OwnerAudioService.class);
+    private final SessionService sessions = mock(SessionService.class);
+    private final VoiceService audio = mock(VoiceService.class);
     private MockMvc mvc;
 
     @BeforeEach
@@ -59,12 +61,12 @@ class OwnerRequestBindingTest {
 
     @Test
     void audioPathAndSegmentParamReachService() throws Exception {
-        when(conversations.getAssistantText("owner@example.test", 12L, 34L)).thenReturn("answer");
-        when(audio.splitAnswerIntoAudioSegments("answer")).thenReturn(List.of("first", "second"));
-        when(audio.getOrGenerateAnswerAudio("owner@example.test", 12L, 34L, "second")).thenReturn(new byte[]{1, 2});
-        mvc.perform(get("/api/owner/12/messages/34/audio").param("segment", "1"))
+        when(conversations.getAssistantText("owner@example.test", 12L, 34L)).thenReturn("첫 문장이에요. 두 번째 문장이에요.");
+        MvcResult started = mvc.perform(get("/api/owner/12/messages/34/audio").param("segment", "1"))
+            .andExpect(request().asyncStarted()).andReturn();
+        mvc.perform(asyncDispatch(started))
             .andExpect(status().isOk()).andExpect(header().string("X-Audio-Segments", "2"));
-        verify(audio).getOrGenerateAnswerAudio("owner@example.test", 12L, 34L, "second");
+        verify(audio).streamAnswerSpeech(eq("owner@example.test"), eq(" 두 번째 문장이에요."), any());
     }
 
     @Test
@@ -80,7 +82,7 @@ class OwnerRequestBindingTest {
             .content("{\"title\":\"New title\"}").param("conversationId", "99"))
             .andExpect(status().isNoContent());
         ArgumentCaptor<Sessions> captured = ArgumentCaptor.forClass(Sessions.class);
-        verify(sessions).rename(eq("owner@example.test"), captured.capture());
+        verify(sessions).renameOwnerSession(eq("owner@example.test"), captured.capture());
         assertEquals(12L, captured.getValue().getSessionId());
         assertEquals("New title", captured.getValue().getTopic());
     }

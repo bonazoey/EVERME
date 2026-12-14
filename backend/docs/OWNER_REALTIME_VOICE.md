@@ -1,6 +1,6 @@
 # 사용자 실시간 음성 대화
 
-마이크 버튼을 한 번 누르면 WebRTC 음성 입력 연결을 유지한다. 사용자 발화가 끝나면 자동 전사하고, 입력창에 넣지 않고 기존 메시지 스트림 API를 호출한다. 저장된 답변의 ID로 음성 API를 호출하고, 출력 전사가 원문과 일치하는지 검증된 WAV만 재생한다. 사용자는 완료·전송 버튼 없이 대화를 이어갈 수 있다.
+마이크 버튼을 한 번 누르면 WebRTC 음성 입력 연결을 유지한다. 사용자 발화가 끝나면 자동 전사하고, 입력창에 넣지 않고 기존 메시지 스트림 API를 호출한다. 저장된 답변의 ID로 음성 API를 호출하고, TTS 모델이 만드는 대로 받은 PCM 조각을 바로 재생한다. 사용자는 완료·전송 버튼 없이 대화를 이어갈 수 있다.
 
 ## 처리 흐름
 
@@ -29,7 +29,7 @@ node --test tests/ownerVoiceSession.test.mjs
 npm run lint
 npm run build
 cd ../backend
-.\gradlew.bat test --tests com.example.everme.controller.OwnerRealtimeApiTests --tests com.example.everme.service.OwnerRealtimeServiceTests --tests com.example.everme.controller.OwnerConversationApiTests --tests com.example.everme.conversation.service.OwnerAudioServiceTests
+.\gradlew.bat test --tests com.example.everme.controller.OwnerRealtimeApiTests --tests com.example.everme.service.OwnerRealtimeServiceTests --tests com.example.everme.controller.OwnerConversationApiTests --tests com.example.everme.conversation.service.VoiceServiceTests
 ```
 
 모의 WebRTC 테스트는 자동 전송·재생, 중복 전사, 끼어들기, 권한 대기 중 취소, SDP 연결 중 취소, 음소거, 종료 후 지연 답변을 확인한다. 백엔드 테스트는 로컬 가짜 HTTP 서버로 SDP 중계 정책·API 키 비노출·통화 소유권과 JWT 인증을 검증한다. 실제 OpenAI API 호출은 수행하지 않는다.

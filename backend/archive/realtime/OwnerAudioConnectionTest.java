@@ -1,6 +1,7 @@
+// AI가 읽을 필요가 없습니다. 사용하지 않는 보관용 코드입니다(README.md 참고).
 package com.example.everme.conversation.service;
 
-import com.example.everme.conversation.support.AudioJob;
+import com.example.everme.conversation.support.SpeechJob;
 import com.example.everme.conversation.support.AudioListener;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -40,12 +41,12 @@ class OwnerAudioConnectionTest {
         WebSocket socket = socket();
         AudioListener listener = new AudioListener(json, "marin");
         listener.onOpen(socket);
-        AudioJob first = new AudioJob();
+        SpeechJob first = new SpeechJob();
         listener.start(first, "첫 문장.");
         complete(listener, socket, "첫 문장!");
         byte[] firstWav = first.getCompleted().join();
         listener.clearJob();
-        AudioJob second = new AudioJob();
+        SpeechJob second = new SpeechJob();
         listener.start(second, "AI 두 번째.");
         complete(listener, socket, "ai 두 번째!");
         assertArrayEquals(firstWav, second.getCompleted().join());
@@ -59,16 +60,25 @@ class OwnerAudioConnectionTest {
         WebSocket socket = socket();
         AudioListener listener = new AudioListener(json, "marin");
         listener.onOpen(socket);
-        AudioJob job = new AudioJob();
+        SpeechJob job = new SpeechJob();
         listener.start(job, "원문");
         complete(listener, socket, "다른 문장");
         assertTrue(job.getCompleted().isCompletedExceptionally());
         listener.close();
         assertFalse(listener.usable());
-        AudioJob next = new AudioJob();
+        SpeechJob next = new SpeechJob();
         listener.start(next, "다음 문장");
         assertTrue(next.getCompleted().isCompletedExceptionally());
         verify(socket, times(2)).sendText(any(), eq(true));
+    }
+
+    @Test
+    void allowsSpokenNotationButRejectsAddedSentence() {
+        assertTrue(AudioListener.matchesAnswer("오늘 3시에 만나요 😊", "오늘 세 시에 만나요."));
+        assertTrue(AudioListener.matchesAnswer("정확도는 20%예요.", "정확도는 이십 퍼센트예요."));
+        assertTrue(AudioListener.matchesAnswer("AI 분석은 2026년에 끝나요.", "에이아이 분석은 이천이십육 년에 끝나요."));
+        assertFalse(AudioListener.matchesAnswer("오늘 3시에 만나요.", "오늘 3시에 만나요. 더 궁금한 점 있으세요?"));
+        assertFalse(AudioListener.matchesAnswer("좋아요.", "싫어요."));
     }
 
     @Test

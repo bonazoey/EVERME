@@ -38,20 +38,43 @@ function body(text) {
 
 test("returns prepared audio with the saved answer and preserves text streaming", async () => {
   const deltas = [];
-  const audio = { wav: "AQID".repeat(500), segmentCount: 3 };
+  const streams = [];
+  const statuses = [];
   const saved = { id: 42, turns: [{ id: 7, assistant_text: "첫 문장. 나머지 답변." }] };
-  const result = await readOwnerReplyEvents(body(event("delta", { text: "첫 문장. " })
-    + event("delta", { text: "나머지 답변." }) + event("audio", audio) + event("done", saved)),
-    new AbortController().signal, (text) => deltas.push(text));
+  const progress = { stage: "records", steps: [{ stage: "planning", atMs: 0 }, { stage: "records", atMs: 900, count: 2 }], elapsedMs: 1000 };
+  const result = await readOwnerReplyEvents(body(event("status", progress) + event("delta", { text: "첫 문장. " })
+    + event("audio_chunk", { pcm: "AQID", segmentEnd: 5 }) + event("delta", { text: "나머지 답변." })
+    + event("audio_chunk", { pcm: "BAU=", segmentEnd: 5 }) + event("audio_end", {})
+    + event("audio_segments", { segmentCount: 3 }) + event("done", saved)),
+    new AbortController().signal, (text) => deltas.push(text), undefined, (audio) => streams.push(audio),
+    (status) => statuses.push(status));
+  assert.deepEqual(statuses, [progress]);
   assert.deepEqual(deltas, ["첫 문장. ", "나머지 답변."]);
-  assert.deepEqual(result, { ...saved, initialAudio: audio });
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].segmentEnd, 5);
+  const chunks = [];
+  for await (const chunk of streams[0].stream) chunks.push([...chunk]);
+  assert.deepEqual(chunks, [[1, 2, 3], [4, 5]]);
+  assert.deepEqual(result, { ...saved, initialAudio: { streamed: true, segmentEnd: 5, segmentCount: 3 } });
 });
 
-test("never releases prepared audio without a successfully saved answer", async () => {
-  await assert.rejects(readOwnerReplyEvents(body(event("audio", { wav: "AQID", segmentCount: 1 })
-    + event("error", { message: "저장 실패" })), new AbortController().signal, () => {}), /저장 실패/);
-  await assert.rejects(readOwnerReplyEvents(body(event("audio", { wav: "AQID", segmentCount: 1 })),
+test("a failed save rejects the answer and stops the streamed first segment", async () => {
+  const streams = [];
+  await assert.rejects(readOwnerReplyEvents(body(event("audio_chunk", { pcm: "AQID", segmentEnd: 3 })
+    + event("error", { message: "저장 실패" })), new AbortController().signal, () => {}, undefined,
+    (audio) => streams.push(audio)), /저장 실패/);
+  await assert.rejects(async () => { for await (const chunk of streams[0].stream) void chunk; }, /끝까지 받지 못했습니다/);
+  await assert.rejects(readOwnerReplyEvents(body(event("audio_chunk", { pcm: "AQID", segmentEnd: 3 })),
     new AbortController().signal, () => {}), /완료되지 않았습니다/);
+});
+
+test("an audio failure during streaming stops the first segment but keeps the text answer", async () => {
+  const streams = [];
+  const result = await readOwnerReplyEvents(body(event("audio_chunk", { pcm: "AQID", segmentEnd: 3 })
+    + event("audio_error", { message: "음성 실패" }) + event("done", { id: 42 })),
+    new AbortController().signal, () => {}, undefined, (audio) => streams.push(audio));
+  await assert.rejects(async () => { for await (const chunk of streams[0].stream) void chunk; }, /음성 실패/);
+  assert.deepEqual(result, { id: 42, initialAudio: { error: "음성 실패" } });
 });
 
 test("audio preparation failure preserves the successful text answer", async () => {
@@ -69,7 +92,8 @@ test("text-only streams retain their existing response shape", async () => {
 test("cancellation discards buffered audio and answer data", async () => {
   const controller = new AbortController();
   const result = await readOwnerReplyEvents(body(event("delta", { text: "첫 문장" })
-    + event("audio", { wav: "AQID", segmentCount: 1 }) + event("done", { id: 42 })),
+    + event("audio_chunk", { pcm: "AQID", segmentEnd: 3 }) + event("done", { id: 42 })),
     controller.signal, () => controller.abort());
   assert.equal(result, null);
 });
+
