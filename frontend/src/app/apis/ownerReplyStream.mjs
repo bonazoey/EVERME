@@ -2,7 +2,8 @@ import { createPcmStream } from "../../components/chat/pcmStreamPlayback.mjs";
 
 // onAudio({ segmentEnd, stream }): 첫 구간 음성의 첫 조각이 오면 저장을 기다리지 않고 바로 재생할 수 있게
 // 조각 스트림을 넘긴다. 전체 구간 수는 저장 후 audio_segments 이벤트로 오며 완료 결과의 initialAudio에 합친다.
-export async function readOwnerReplyEvents(body, signal, onDelta, onSession, onAudio) {
+// onStatus({ stage, steps, elapsedMs }): 검색·원문 읽기·답변 작성 같은 진행 단계가 바뀔 때마다 받는다.
+export async function readOwnerReplyEvents(body, signal, onDelta, onSession, onAudio, onStatus) {
   const reader = body.getReader();
   // fetch를 실패시키지 않고 응답 스트림만 정상 종료한다.
   const cancelReader = () => { void reader.cancel().catch(() => {}); };
@@ -28,6 +29,7 @@ export async function readOwnerReplyEvents(body, signal, onDelta, onSession, onA
         const payload = JSON.parse(data);
         if (signal?.aborted) return null;
         if (type === "session") onSession?.(payload);
+        if (type === "status") onStatus?.(payload);
         if (type === "delta") onDelta(payload.text);
         if (type === "audio_chunk") {
           if (!audioStream) {

@@ -225,6 +225,7 @@ public class VoiceService {
   // 인증된 사용자의 SDP만 중계하며 모델·발화 감지·자동 응답 정책은 서버에서 결정한다.
   // 이 연결은 듣기·발화 감지·전사만 한다. create_response·interrupt_response가 모두 false라 모델은 대답하지 않고
   // VAD 이벤트만 보낸다. 답변 음성은 TTS가 요청마다 현재 목소리 설정으로 만들므로 출력 설정은 두지 않는다.
+  // 발화 감지 threshold는 기본값(0.5)보다 높여 주변 소음이 발화로 잡히는 일을 줄인다(작게 말하면 놓칠 수 있다).
   // sdp는 필수 @RequestBody라 null이 아니다.
   public Map<String, String> connectVoiceInput(String email, String sdp) {
     if (sdp.length() > 65536 || !sdp.startsWith("v=0") || !sdp.contains("m=audio")) {
@@ -237,7 +238,7 @@ public class VoiceService {
           "audio", Map.of("input", Map.of(
               "transcription", Map.of("model", transcriptionModel, "language", "ko", "prompt", OwnerPrompts.VOICE_INPUT_PROMPT),
               "noise_reduction", Map.of("type", "near_field"),
-              "turn_detection", Map.of("type", "server_vad", "threshold", 0.5,
+              "turn_detection", Map.of("type", "server_vad", "threshold", 0.65,
                   "prefix_padding_ms", 300, "silence_duration_ms", 700,
                   "create_response", false, "interrupt_response", false)))));
       String body = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"sdp\"\r\n"

@@ -41,36 +41,36 @@ export function refreshOwnerTopics(jwt) {
 
 // 새 대화(conversationId 없음)는 서버가 답변 전에 대화방을 만들면 onSession({ id, topic })으로 알린다.
 // 음성 턴은 저장 전에 준비된 첫 구간 음성을 onAudio(payload)로 먼저 넘긴다.
-export function streamOwnerMessage(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice = false, onSession, onAudio) {
+export function streamOwnerMessage(jwt, conversationId, content, selectedQuestion, requestId, signal, onDelta, voice = false, onSession, onAudio, onStatus) {
   const path = conversationId
     ? `/api/owner/${encodeURIComponent(conversationId)}/messages/stream`
     : "/api/owner/stream";
   return streamOwnerReply(jwt, "POST", `${path}?requestId=${encodeURIComponent(requestId)}&voice=${voice}`,
-    { content, selectedQuestion }, requestId, signal, onDelta, onSession, onAudio);
+    { content, selectedQuestion }, requestId, signal, onDelta, onSession, onAudio, onStatus);
 }
 
 // 발언을 정정하고 새 답변을 스트리밍한다. 중단하면 null을 돌려준다.
-export function correctOwnerMessage(jwt, conversationId, messageId, content, requestId, signal, onDelta) {
+export function correctOwnerMessage(jwt, conversationId, messageId, content, requestId, signal, onDelta, onStatus) {
   return streamOwnerReply(jwt, "PATCH",
     `/api/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}?requestId=${encodeURIComponent(requestId)}`,
-    { content }, requestId, signal, onDelta);
+    { content }, requestId, signal, onDelta, undefined, undefined, onStatus);
 }
 
 // 저장된 발언으로 답변을 다시 스트리밍한다. 중단하면 null을 돌려준다.
-export function regenerateOwnerMessage(jwt, conversationId, messageId, requestId, signal, onDelta) {
+export function regenerateOwnerMessage(jwt, conversationId, messageId, requestId, signal, onDelta, onStatus) {
   return streamOwnerReply(jwt, "POST",
     `/api/owner/${encodeURIComponent(conversationId)}/messages/${encodeURIComponent(messageId)}/regenerate?requestId=${encodeURIComponent(requestId)}`,
-    undefined, requestId, signal, onDelta);
+    undefined, requestId, signal, onDelta, undefined, undefined, onStatus);
 }
 
-async function streamOwnerReply(jwt, method, path, body, requestId, signal, onDelta, onSession, onAudio) {
+async function streamOwnerReply(jwt, method, path, body, requestId, signal, onDelta, onSession, onAudio, onStatus) {
   if (signal?.aborted) return null;
   let finishCancellation;
   const cancellation = new Promise((resolve) => { finishCancellation = () => resolve(null); });
   signal?.addEventListener("abort", finishCancellation, { once: true });
   try {
     return await Promise.race([
-      readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta, onSession, onAudio),
+      readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta, onSession, onAudio, onStatus),
       cancellation,
     ]);
   } catch (failure) {
@@ -81,7 +81,7 @@ async function streamOwnerReply(jwt, method, path, body, requestId, signal, onDe
   }
 }
 
-async function readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta, onSession, onAudio) {
+async function readOwnerReplyStream(jwt, method, path, body, requestId, signal, onDelta, onSession, onAudio, onStatus) {
   const headers = { Authorization: `Bearer ${jwt}`, Accept: "text/event-stream" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const response = await authenticatedFetch(`${api.defaults.baseURL}${path}`, {
@@ -100,7 +100,7 @@ async function readOwnerReplyStream(jwt, method, path, body, requestId, signal, 
     throw new Error(failure.message ?? "메시지를 보내지 못했습니다.");
   }
   if (!response.body) throw new Error("스트리밍 응답을 읽을 수 없습니다.");
-  return readOwnerReplyEvents(response.body, signal, onDelta, onSession, onAudio);
+  return readOwnerReplyEvents(response.body, signal, onDelta, onSession, onAudio, onStatus);
 }
 
 export function stopOwnerMessage(jwt, requestId) {

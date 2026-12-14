@@ -1,5 +1,5 @@
 import api, { authenticatedFetch } from "./axios";
-import { readSpeechResponse } from "../../components/chat/pcmStreamPlayback.mjs";
+import { createPcmStream, readSpeechResponse } from "../../components/chat/pcmStreamPlayback.mjs";
 
 // 소유자 이메일로 새 대변인 대화를 시작한다.
 export function createViewerConversation(ownerEmail) {
@@ -93,12 +93,16 @@ function serverError(status, body) {
 // signal로 중지하면 null을 돌려준다. 서버의 답변 생성 중지는 stopViewerMessage로 따로 알린다(저장 전이면 저장하지 않음).
 // 신뢰성 판정이 남은 답변(reliability.status가 PENDING)은 done에서 바로 돌려주고, 같은 연결로 이어 오는
 // reliability 이벤트({ messageId, reliability })를 onReliability로 알린다. 그 사이 중지하면 판정은 대화 이력에서 다시 읽는다.
-export async function streamViewerMessage(jwt, conversationId, content, requestId, signal, onStatus, onDraft, onReliability) {
+// voice=true(음성 대화)면 서버가 답변 확정 즉시 만든 첫 구간 음성 조각을 저장을 기다리지 않고 보낸다.
+// 첫 조각이 오면 onAudio({ stream })으로 조각 스트림을 넘기고, 전체 구간 수는 돌려주는 답변의 initialAudio에 담는다.
+// 저장이 실패하거나(error) 연결이 끝나면 조각 스트림도 실패로 끝내 재생을 멈추게 한다.
+export async function streamViewerMessage(jwt, conversationId, content, requestId, signal, onStatus, onDraft, onReliability,
+  { voice = false, onAudio } = {}) {
   if (signal?.aborted) return null;
   let response;
   try {
     response = await authenticatedFetch(
-      `${api.defaults.baseURL}/api/viewer/${encodeURIComponent(conversationId)}/messages/stream?requestId=${encodeURIComponent(requestId)}`,
+      `${api.defaults.baseURL}/api/viewer/${encodeURIComponent(conversationId)}/messages/stream?requestId=${encodeURIComponent(requestId)}&voice=${voice}`,
       {
         method: "POST",
         headers: {
@@ -122,28 +126,59 @@ export async function streamViewerMessage(jwt, conversationId, content, requestI
   let result = null;
   let failure = null;
   let answered;
+  let audioStream = null;
+  let audioFinished = false;
+  let initialAudio;
+  let reliabilitySettled = false;
+  // 답변을 받은 뒤에도 판정(reliability)과 첫 구간 음성을 다 받을 때까지 연결을 읽는다.
+  const finished = () => Boolean(result) && reliabilitySettled && (!audioStream || audioFinished);
   const answeredEvent = new Promise((resolve) => {
     answered = resolve;
   });
   const reading = readServerEvents(response, signal, (type, payload) => {
     if (type === "status") onStatus?.(payload);
     if (type === "draft") onDraft?.(payload.text);
+    if (type === "audio_chunk") {
+      if (!audioStream) {
+        audioStream = createPcmStream();
+        initialAudio = { ...initialAudio, streamed: true };
+        onAudio?.({ stream: audioStream, segmentEnd: payload.segmentEnd, text: payload.text });
+      }
+      audioStream.push(Uint8Array.from(atob(payload.pcm), (character) => character.charCodeAt(0)));
+    }
+    if (type === "audio_end") {
+      audioStream?.end();
+      audioFinished = true;
+      return finished();
+    }
+    if (type === "audio_segments") initialAudio = { ...initialAudio, segmentCount: payload.segmentCount, speech: payload.speech };
+    if (type === "audio_error") {
+      audioStream?.fail(new Error(payload.message));
+      audioFinished = true;
+      initialAudio = { error: payload.message };
+      return finished();
+    }
     if (type === "done") {
-      result = payload;
-      answered();
+      result = initialAudio ? { ...payload, initialAudio } : payload;
       // 판정이 남았으면 연결을 계속 읽어 reliability 이벤트를 기다린다.
-      return payload?.reliability?.status !== "PENDING";
+      reliabilitySettled = payload?.reliability?.status !== "PENDING";
+      answered();
+      return finished();
     }
     if (type === "reliability") {
       onReliability?.(payload);
-      return true;
+      reliabilitySettled = true;
+      return finished();
     }
     if (type === "error") {
       failure = serverError(payload.status ?? 502, payload);
+      audioStream?.fail(new Error(payload.message ?? "답변을 저장하지 못했어요."));
       return true;
     }
     return false;
   });
+  // 첫 구간 음성을 끝까지 받지 못하고 연결이 끝났으면(오류·중지·끊김) 재생도 멈추게 한다.
+  void reading.finally(() => audioStream?.fail(new Error("답변 음성을 끝까지 받지 못했어요."))).catch(() => {});
   try {
     await Promise.race([reading, answeredEvent]);
     // 답변을 받은 뒤의 판정 대기 중 오류(연결 끊김·중지)는 답변에 영향을 주지 않는다.
@@ -181,7 +216,7 @@ export function disconnectViewerVoiceInput(jwt, id) {
   });
 }
 
-// 저장된 대변인 답변의 음성을 TTS가 만드는 대로 받는다. 소유자가 고른 목소리로, 추론 문장은 "제 추측으로는"을 붙여 읽는다.
+// 저장된 대변인 답변의 음성을 TTS가 만드는 대로 받는다. segmentEnd는 이 구간이 끝나는 읽을 글(speech) 위치다. 소유자가 고른 목소리로, 추론 문장은 "제 추측으로는"을 붙여 읽는다.
 // segment를 주면 긴 답변을 나눈 구간 하나만 받는다(소유자 대화 음성과 같은 규칙). { pcm, segmentCount }를 돌려준다.
 export async function getViewerMessageAudio(jwt, conversationId, messageId, signal, segment) {
   const query = segment == null ? "" : `?segment=${encodeURIComponent(segment)}`;

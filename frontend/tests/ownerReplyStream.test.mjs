@@ -39,12 +39,16 @@ function body(text) {
 test("returns prepared audio with the saved answer and preserves text streaming", async () => {
   const deltas = [];
   const streams = [];
+  const statuses = [];
   const saved = { id: 42, turns: [{ id: 7, assistant_text: "첫 문장. 나머지 답변." }] };
-  const result = await readOwnerReplyEvents(body(event("delta", { text: "첫 문장. " })
+  const progress = { stage: "records", steps: [{ stage: "planning", atMs: 0 }, { stage: "records", atMs: 900, count: 2 }], elapsedMs: 1000 };
+  const result = await readOwnerReplyEvents(body(event("status", progress) + event("delta", { text: "첫 문장. " })
     + event("audio_chunk", { pcm: "AQID", segmentEnd: 5 }) + event("delta", { text: "나머지 답변." })
     + event("audio_chunk", { pcm: "BAU=", segmentEnd: 5 }) + event("audio_end", {})
     + event("audio_segments", { segmentCount: 3 }) + event("done", saved)),
-    new AbortController().signal, (text) => deltas.push(text), undefined, (audio) => streams.push(audio));
+    new AbortController().signal, (text) => deltas.push(text), undefined, (audio) => streams.push(audio),
+    (status) => statuses.push(status));
+  assert.deepEqual(statuses, [progress]);
   assert.deepEqual(deltas, ["첫 문장. ", "나머지 답변."]);
   assert.equal(streams.length, 1);
   assert.equal(streams[0].segmentEnd, 5);

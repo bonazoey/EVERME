@@ -1,6 +1,7 @@
 "use client";
 
 import { createUuid } from "@/common/uuid";
+import { wordEnd } from "./ownerVoiceSession.mjs";
 
 import { Fragment, useContext, useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { AuthContext } from "@/app/context/AuthContext";
@@ -126,6 +127,16 @@ function nextSteps(turn, progress) {
   return [...steps, { stage, atMs: Date.now() - (turn.startedAt ?? Date.now()) }];
 }
 
+// 사용자 대화 답변과 함께 저장된 진행 요약(metadata.response.progress). 이 기능 전에 저장된 답변은 null이다.
+function savedOwnerProgress(turn) {
+  try {
+    const progress = JSON.parse(turn.metadata ?? "null")?.response?.progress;
+    return Array.isArray(progress?.steps) ? progress : null;
+  } catch {
+    return null;
+  }
+}
+
 // 다시 열어 이어 보는 답변의 시작 시각(이 브라우저 시계 기준). 서버가 지난 시간을 주면 시계 차이 없이 맞춘다.
 function pendingStartedAt(pending) {
   if (typeof pending.elapsedMs === "number") return Date.now() - pending.elapsedMs;
@@ -220,14 +231,20 @@ function ViewerProgress({ steps, startedAt, compact }) {
   );
 }
 
-// 사용자 대화의 답변 대기 표시. 텍스트 대화는 "답변을 준비하고 있어요" 한 줄과 표시를 시작한 뒤 지난 초만 보여 준다
-// (다른 방에 갔다 돌아오면 초는 다시 센다). 음성 대화는 첫 글자가 오기 전 "생각", 글이 오고 첫 소리가 나기 전 "목소리 준비"로 나눈다.
-function OwnerProgress({ voice }) {
+// 사용자 대화의 답변 대기 표시. 서버가 보낸 진행 단계(질문 이해 → 기록 찾기 → 원문 읽기 → 생각 → 답변 작성)를
+// 대변인 대화와 같은 목록으로 보여 준다. 단계를 모르는 경우(다른 방에서 돌아와 이어 보는 답변·정정·재생성)는
+// "답변을 준비하고 있어요" 한 줄과 표시를 시작한 뒤 지난 초만 보여 준다.
+// 음성 대화는 첫 글자가 온 뒤 첫 소리가 나기 전까지 "목소리 준비" 단계를 덧붙인다.
+function OwnerProgress({ progress, voice }) {
   const [shownAt] = useState(() => Date.now());
-  if (!voice) return <ViewerProgress steps={[{ stage: "preparing", atMs: 0 }]} startedAt={shownAt} />;
-  const steps = [{ stage: "thinking", atMs: 0 }];
-  if (voice.textAt != null) steps.push({ stage: "voicing", atMs: voice.textAt - voice.startedAt });
-  return <ViewerProgress steps={steps} startedAt={voice.startedAt} />;
+  const startedAt = progress?.startedAt ?? voice?.startedAt ?? shownAt;
+  const steps = progress?.steps?.length ? [...progress.steps] : [{ stage: progress || voice ? "planning" : "preparing", atMs: 0 }];
+  if (voice?.textAt != null) {
+    // 음성 대화는 글을 숨겨 두므로 "답변 작성" 대신 첫 글자부터 "목소리 준비"로 보여 준다.
+    if (steps.length > 1 && steps.at(-1).stage === "writing") steps.pop();
+    steps.push({ stage: "voicing", atMs: Math.max(voice.textAt - startedAt, steps.at(-1).atMs) });
+  }
+  return <ViewerProgress steps={steps} startedAt={startedAt} />;
 }
 
 // 확정된 답변 위에 접어 두는 진행 요약(예: "기록 3건 확인 · 6.1초"). 펼치면 단계별 찾은 건수·걸린 시간을 본다.
@@ -349,15 +366,28 @@ function DraftText({ text }) {
 
 // 답변 영역 어디를 눌러도 응답 근거 창을 맨 위부터 연다(문장별로 나눠 누르지 않는다).
 // 글자를 드래그해 고르는 중이면 열지 않아 답변을 복사할 수 있다. 키보드로는 답변 끝의 "응답 근거 보기" 버튼(포커스 때만 보임)을 쓴다.
-function AnswerText({ response, onShowSource }) {
-  const claims = Array.isArray(response.claims) ? response.claims : [];
+// shown(0~1)을 주면 음성 대화에서 읽은 비율만큼만 글을 보인다(어절 끝까지). 다 보이기 전에는 출처 번호를 붙이지 않는다.
+function AnswerText({ response, onShowSource, shown = null }) {
+  const allClaims = Array.isArray(response.claims) ? response.claims : [];
+  const fullText = allClaims.length ? allClaims.map((claim) => claim.text ?? "").join(" ") : response.answer ?? "";
+  const limit = shown == null ? Infinity : wordEnd(fullText, Math.round(fullText.length * Math.min(1, Math.max(0, shown))), fullText.length);
+  // 보일 만큼 자른 문장. 아직 읽지 않은 문장은 뺀다(원래 순번 index는 유지한다).
+  const claims = [];
+  let offset = 0;
+  allClaims.forEach((claim, index) => {
+    const text = claim.text ?? "";
+    const visible = Math.max(0, Math.min(text.length, limit - offset));
+    if (visible > 0) claims.push({ ...claim, text: text.slice(0, visible), partial: visible < text.length, index });
+    offset += text.length + 1;
+  });
   function open() {
     if (window.getSelection()?.toString()) return;
     onShowSource(null);
   }
   // 연속된 유형만 묶는다. 출처 번호는 근거 창에서 쓰는 원래 문장 순번을 유지한다.
   const paragraphs = [];
-  claims.forEach((claim, index) => {
+  claims.forEach((claim) => {
+    const index = claim.index;
     if (!paragraphs.length || paragraphs.at(-1).type !== claim.type) {
       paragraphs.push({ type: claim.type, start: index, sentences: [] });
     }
@@ -366,8 +396,8 @@ function AnswerText({ response, onShowSource }) {
   return (
     // 호버 음영은 질문 말풍선과 같은 둥글기·안쪽 여백(rounded-[18px] px-4 py-2)이고, 같은 만큼 바깥 여백을 빼 글자 위치는 그대로다.
     <div onClick={open} className="-mx-4 -my-2 cursor-pointer rounded-[18px] px-4 py-2 hover:bg-slate-100">
-      {!paragraphs.length ? (
-        <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-ink">{response.answer}</p>
+      {!allClaims.length ? (
+        <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere] text-ink">{fullText.slice(0, limit)}</p>
       ) : (
         <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-3 gap-y-4 text-ink">
           {paragraphs.map(({ type, start, sentences }) => (
@@ -382,7 +412,7 @@ function AnswerText({ response, onShowSource }) {
                     <Fragment key={index}>
                       {offset > 0 && " "}
                       {claim.text}
-                      {type !== "NOTE" && numbers.length > 0 && (
+                      {type !== "NOTE" && !claim.partial && numbers.length > 0 && (
                         <sup className="ml-0.5 text-xs text-green">[{numbers.join(",")}]</sup>
                       )}
                     </Fragment>
@@ -456,6 +486,8 @@ function ChatView({
   const [sending, setSending] = useState(false);
   // 음성 대화의 마지막 답변을 음성 구간에 맞춰 보여 줄 글자 수. null이면 숨기지 않는다.
   const [voiceReveal, setVoiceReveal] = useState(null);
+  // 보내는 중인 답변의 진행 단계: { startedAt, steps }. 서버 status 이벤트로 단계가 바뀐다.
+  const [ownerProgress, setOwnerProgress] = useState(null);
   const [voiceActive, setVoiceActive] = useState(false);
   const [loading, setLoading] = useState(!viewer && /^\d+$/.test(conversationId ?? ""));
   const [error, setError] = useState("");
@@ -712,10 +744,19 @@ function ChatView({
     index === voiceHiddenIndex ? (turn.assistant ?? "").slice(0, voiceReveal.shown) : turn.assistant;
   // 음성이 재생을 시작한 구간 끝(end)까지 답변을 보여 준다. end가 null이면 숨김을 풀어 전부 보여 준다.
   // 대변인 음성 대화: 답변 음성이 재생되기 시작하거나 끊기면 숨겨 둔 답변을 모두 보여 준다(근거 표시 때문에 나눠 보여 주지 않는다).
-  function revealViewerVoiceAnswer() {
-    setViewerTurns((previous) => previous.some((turn) => turn.voicingAt != null)
-      ? previous.map((turn) => (turn.voicingAt != null ? { ...turn, voicingAt: null, steps: null } : turn))
-      : previous);
+  // 음성 대화의 마지막 답변 글을 읽을 글(speech) end 위치까지 드러낸다. end가 없으면(재생 끝·끊김) 전부 보인다.
+  // 저장 전에 첫 구간 음성이 먼저 나오기 시작하면(아직 pending) 위치만 기록해 두고, 답변이 오면 그 위치부터 보인다.
+  function revealViewerVoiceAnswer(end) {
+    setViewerTurns((previous) => {
+      const index = previous.findLastIndex((turn) => turn.voice);
+      if (index < 0) return previous;
+      const turn = previous[index];
+      const voiceShown = end == null ? null : Math.max(turn.voiceShown ?? 0, end);
+      if (turn.voicingAt == null && turn.voiceShown === voiceShown && (!turn.pending || turn.voiceRevealed)) return previous;
+      const next = { ...turn, voicingAt: null, voiceShown, steps: turn.pending ? turn.steps : null,
+        voiceRevealed: turn.pending || turn.voiceRevealed };
+      return previous.map((item, position) => (position === index ? next : item));
+    });
   }
   function revealVoiceAnswer(end) {
     setVoiceReveal((current) => (current && end != null ? { ...current, shown: Math.max(current.shown, end) } : null));
@@ -759,14 +800,15 @@ function ChatView({
   }
   // 질문을 보내고 검증·저장된 답변을 기다린다. 음성 턴이면 답변 음성을 요청할 대화·답변 ID를 돌려준다.
   // 중지(끼어들기)하면 서버가 저장 전에 멈추므로 화면에서도 그 질문을 지운다.
-  async function sendViewer(text, { voice = false } = {}) {
+  // onAudio(audio): 음성 턴에서 답변 확정 즉시 서버가 보내기 시작한 첫 구간 음성 조각 스트림을 넘긴다.
+  async function sendViewer(text, { voice = false, onAudio } = {}) {
     if (viewerStreamRef.current) return null;
     const requestId = crypto.randomUUID();
     const active = { controller: new AbortController(), requestId };
     viewerStreamRef.current = active;
     setEvidenceTurn(null);
     setEvidenceTarget(null);
-    setViewerTurns((previous) => [...previous, { key: requestId, user: text, pending: true, startedAt: Date.now(), steps: [] }]);
+    setViewerTurns((previous) => [...previous, { key: requestId, user: text, pending: true, voice, startedAt: Date.now(), steps: [] }]);
     try {
       const target = viewerTargetRef.current;
       if (!target.ownerEmail || !target.clone) throw new Error("대화할 AI 클론을 확인하지 못했어요.");
@@ -797,15 +839,22 @@ function ChatView({
                 ? { ...turn, response: { ...turn.response, reliability, ...(provenance ? { provenance } : {}) } }
                 : turn,
             ),
-          ));
+          ),
+        { voice, onAudio: (audio) => { if (!active.controller.signal.aborted) onAudio?.(audio); } });
       if (!data) {
         closeEvidenceOfTurn(requestId);
         setViewerTurns((previous) => previous.filter((turn) => turn.key !== requestId));
         return null;
       }
       // 음성 대화는 답변 음성이 나오기 시작할 때까지 진행 표시에 "목소리 준비" 단계를 이어 보여 주고 답변 글은 숨긴다.
-      updateViewerTurn(requestId, (turn) => ({ pending: false, status: null, draft: null, response: data,
-        steps: voice ? turn.steps : null, voicingAt: voice ? Date.now() - (turn.startedAt ?? Date.now()) : null }));
+      // 서버가 "목소리 준비" 단계를 보냈으면 그 시각을 쓴다. 저장 전에 이미 음성이 나오기 시작했으면(voiceRevealed) 바로 글을 보인다.
+      updateViewerTurn(requestId, (turn) => {
+        const waiting = voice && !turn.voiceRevealed;
+        const sent = turn.steps?.find((step) => step.stage === "voicing");
+        return { pending: false, status: null, draft: null, response: data, steps: waiting ? turn.steps : null,
+          voicingAt: waiting ? sent?.atMs ?? Date.now() - (turn.startedAt ?? Date.now()) : null,
+          speechLength: data.initialAudio?.speech?.length ?? null };
+      });
       announceAnswer(data);
       // 대화가 3쌍이 되어 서버가 제목을 새로 만들었으면 사이드바 제목을 바꾼다.
       if (data.title) {
@@ -814,7 +863,9 @@ function ChatView({
             rawTitle: data.title,
         });
       }
-      return voice ? { text: data.answer, conversationId: sessionId, messageId: data.messageId } : data;
+      // 음성 세션의 구간 끝 위치는 읽을 글(speech) 기준이라 그 글을 함께 넘긴다.
+      return voice ? { text: data.initialAudio?.speech || data.answer, conversationId: sessionId, messageId: data.messageId,
+        initialAudio: data.initialAudio } : data;
     } catch (error) {
       blockIfRevoked(error);
       const message = error.response || error.request
@@ -863,7 +914,7 @@ function ChatView({
     getOwnerConversation(currentToken(), conversationId, controller.signal)
       .then(({ data }) => {
         setSentTurns(data.turns.map((turn) => ({
-          id: turn.id, user: turn.user_text, assistant: turn.assistant_text,
+          id: turn.id, user: turn.user_text, assistant: turn.assistant_text, progress: savedOwnerProgress(turn),
         })));
         setOpeningQuestion(data.openingQuestion ?? null);
         completeConversation(mode, data.turns[0]?.user_text ?? "", String(data.id), base, data.topic);
@@ -904,7 +955,7 @@ function ChatView({
   async function send(text, { voice = false, onAudio } = {}) {
     if (viewer) {
       // 음성 턴은 답변 음성을 요청해야 해서 끝까지 기다린다. 글 입력은 바로 입력창을 비운다.
-      if (voice) return sendViewer(text, { voice: true });
+      if (voice) return sendViewer(text, { voice: true, onAudio });
       void sendViewer(text);
       return true;
     }
@@ -922,7 +973,9 @@ function ChatView({
       setSending(true);
       // 음성 턴은 답변 글을 숨겨 두었다가 음성이 재생되는 구간까지만 보여 준다.
       // startedAt·textAt은 대기 표시의 단계(생각 → 목소리 준비)와 걸린 시간에 쓴다.
-      setVoiceReveal(voice ? { shown: 0, startedAt: Date.now(), textAt: null } : null);
+      const startedAt = Date.now();
+      setVoiceReveal(voice ? { shown: 0, startedAt, textAt: null } : null);
+      setOwnerProgress({ startedAt, steps: null });
       setError("");
       // 작성 중인 답변을 대화방 ID로 공유해, 다른 방에 갔다가 돌아온 화면과 사이드바("답변 중")에서도 보이게 한다.
       // 새 대화는 서버가 첫 발언으로 대화방을 만들면(session 이벤트) 그 ID로 공유를 시작하고 사이드바·주소에 바로 반영한다.
@@ -931,8 +984,10 @@ function ChatView({
       let pendingKey = existingRoom;
       let createdRoom = null;
       let streamed = "";
+      // 다른 방에 갔다가 돌아온 화면도 같은 진행 단계를 보도록 공유한다.
+      let progress = { startedAt, steps: null };
       const sharePending = () => {
-        if (pendingKey) setOwnerPending(pendingKey, { user: text, assistant: streamed, requestId, openingQuestion: firstQuestion });
+        if (pendingKey) setOwnerPending(pendingKey, { user: text, assistant: streamed, requestId, openingQuestion: firstQuestion, progress });
       };
       // 첫 답변이 취소·실패하면 서버가 미리 만든 대화방을 지운다. 이 화면의 주소는 바로 되돌리고,
       // 사이드바는 서버에서 실제로 지워졌는지(저장된 발언이 없는지) 확인한 뒤 뺀다.
@@ -986,6 +1041,12 @@ function ChatView({
           },
           (audio) => {
             if (!controller.signal.aborted) onAudio?.({ ...audio, text: streamed.slice(0, audio.segmentEnd) });
+          },
+          (value) => {
+            if (controller.signal.aborted || !Array.isArray(value?.steps)) return;
+            progress = { startedAt, steps: value.steps };
+            sharePending();
+            setOwnerProgress(progress);
           });
         if (!data) discardCreatedRoom();
         // 답변을 기다리는 사이 다른 대화방으로 이동했으면 사이드바 목록만 갱신하고, 지금 보이는 다른 대화방 화면·주소는 건드리지 않는다.
@@ -1002,7 +1063,7 @@ function ChatView({
         }
         sessionIdRef.current = String(data.id);
         setSentTurns(data.turns.map((turn) => ({
-          id: turn.id, user: turn.user_text, assistant: turn.assistant_text,
+          id: turn.id, user: turn.user_text, assistant: turn.assistant_text, progress: savedOwnerProgress(turn),
         })));
         setMessage(text);
         setSelectedQuestion(null);
@@ -1023,6 +1084,7 @@ function ChatView({
         if (pendingKey) setOwnerPending(pendingKey, null);
         streamRef.current = null;
         requestRef.current = false;
+        setOwnerProgress(null);
         setSending(false);
       }
     }
@@ -1123,18 +1185,22 @@ function ChatView({
     setRegeneratingTurn(turn.id);
     setError("");
     stopAudio();
-    replaceTurn((item) => ({ ...item, user: userText, assistant: "" }));
+    replaceTurn((item) => ({ ...item, user: userText, assistant: "", progress: null }));
+    setOwnerProgress({ startedAt: Date.now(), steps: null });
     try {
       const data = await request(requestId, controller.signal, (delta) => {
         if (controller.signal.aborted) return;
         replaceTurn((item) => ({ ...item, assistant: item.assistant + delta }));
+      }, (value) => {
+        if (controller.signal.aborted || !Array.isArray(value?.steps)) return;
+        setOwnerProgress((current) => (current ? { ...current, steps: value.steps } : current));
       });
       if (!data) {
         replaceTurn(() => turn);
         return null;
       }
       setSentTurns(data.turns.map((item) => ({
-        id: item.id, user: item.user_text, assistant: item.assistant_text,
+        id: item.id, user: item.user_text, assistant: item.assistant_text, progress: savedOwnerProgress(item),
       })));
       return data;
     } catch (failure) {
@@ -1142,6 +1208,7 @@ function ChatView({
       throw failure;
     } finally {
       if (streamRef.current?.requestId === requestId) streamRef.current = null;
+      setOwnerProgress(null);
       setRegeneratingTurn(null);
       setEditing(false);
     }
@@ -1152,8 +1219,8 @@ function ChatView({
     if (viewer || !jwt || !id || !turn?.id || editing || ownerBusy) return;
     setAnswerFeedback((previous) => ({ ...previous, [index]: "답변을 다시 작성하고 있어요…" }));
     try {
-      const data = await rewriteTurn(turn, turn.user, (requestId, signal, onDelta) =>
-        regenerateOwnerMessage(jwt, id, turn.id, requestId, signal, onDelta));
+      const data = await rewriteTurn(turn, turn.user, (requestId, signal, onDelta, onStatus) =>
+        regenerateOwnerMessage(jwt, id, turn.id, requestId, signal, onDelta, onStatus));
       setAnswerFeedback((previous) => ({ ...previous, [index]: data ? "답변을 다시 작성했어요." : undefined }));
     } catch (failure) {
       setAnswerFeedback((previous) => ({ ...previous,
@@ -1171,8 +1238,8 @@ function ChatView({
     closeModal();
     setAnswerFeedback({});
     try {
-      await rewriteTurn(turn, text, (requestId, signal, onDelta) =>
-        correctOwnerMessage(jwt, id, turn.id, text, requestId, signal, onDelta));
+      await rewriteTurn(turn, text, (requestId, signal, onDelta, onStatus) =>
+        correctOwnerMessage(jwt, id, turn.id, text, requestId, signal, onDelta, onStatus));
     } catch (failure) {
       setError(failure.message ?? "발언을 정정하지 못했습니다.");
     }
@@ -1394,7 +1461,7 @@ function ChatView({
                         turn.pending || turn.voicingAt != null ? (
                           <>
                             <ViewerProgress
-                              steps={turn.voicingAt != null ? [...(turn.steps ?? []), { stage: "voicing", atMs: turn.voicingAt }] : turn.steps}
+                              steps={turn.voicingAt != null && turn.steps?.at(-1)?.stage !== "voicing" ? [...(turn.steps ?? []), { stage: "voicing", atMs: turn.voicingAt }] : turn.steps}
                               startedAt={turn.startedAt} compact={Boolean(turn.draft)} />
                             {turn.draft && (
                               // 검증 전 초안: 근거 확인이 끝나면 확인된 답변으로 바뀌고, 확인에 실패하면 지워진다.
@@ -1435,6 +1502,7 @@ function ChatView({
                             {/* 확실·일부 불확실 같은 답변 라벨은 두지 않는다. 판정과 근거는 응답 근거 창에서 본다. */}
                             <AnswerText
                               response={turn.response}
+                              shown={turn.voiceShown != null && turn.speechLength ? turn.voiceShown / turn.speechLength : null}
                               onShowSource={(claimIndex) => {
                                 setEvidenceCollapsed(false);
                                 setEvidenceTurn(index);
@@ -1445,10 +1513,13 @@ function ChatView({
                         )
                       ) : (
                         !visibleAssistant(turn, index) && ((ownerBusy && index === turns.length - 1) || index === voiceHiddenIndex || (turn.id && regeneratingTurn === turn.id)) ? (
-                          <OwnerProgress key={index === voiceHiddenIndex ? voiceReveal.startedAt : "text"}
+                          <OwnerProgress key={index === voiceHiddenIndex ? voiceReveal.startedAt : "progress"}
+                            progress={(turn.id && regeneratingTurn === turn.id) || (sending && index === turns.length - 1)
+                              ? ownerProgress : resumedAnswer && index === turns.length - 1 ? resumedAnswer.progress : null}
                             voice={index === voiceHiddenIndex ? voiceReveal : null} />
                         ) : (
                         <>
+                          {turn.progress && <ProgressSummary progress={turn.progress} />}
                           <p>
                             {visibleAssistant(turn, index) ??
                               "가족과 함께한 따뜻한 시간이었겠어요. 오늘 저녁에서 가장 기억에 남는 순간은 무엇인가요?"}

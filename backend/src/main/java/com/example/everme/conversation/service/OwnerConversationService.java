@@ -10,6 +10,7 @@ import com.example.everme.conversation.support.KnowledgeResults;
 
 import java.time.Instant;
 import com.example.everme.conversation.support.ActiveConversationStream;
+import com.example.everme.conversation.support.AnswerSteps;
 import com.example.everme.conversation.support.OwnerStreamEvents;
 import com.example.everme.conversation.support.StreamingAnswerAudio;
 import java.util.UUID;
@@ -22,6 +23,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
@@ -141,7 +143,7 @@ public class OwnerConversationService {
   // 분석에 이미 반영된 발언은 바꾸지 않으며, 그사이 메시지가 바뀌었으면 충돌로 거절한다.
   // 답변은 onDelta로 스트리밍하고, 저장 전에 취소되면 아무것도 바꾸지 않는다.
   private Map<String, Object> rewriteMessage(String email, SessionMessages target, boolean regenerate,
-      Consumer<String> onDelta, BooleanSupplier cancelled) {
+      Consumer<String> onDelta, AnswerSteps steps, BooleanSupplier cancelled) {
     Long sessionId = target.getSessionId();
     Long messageId = target.getId();
     Map<String, Object> member = memberDataService.requireMember(email);
@@ -166,7 +168,8 @@ public class OwnerConversationService {
     }
     if (cancelled.getAsBoolean())
       throw new CancellationException();
-    Result result = ownerReply(email, sessionId, input, instructions, onDelta, cancelled, true);
+    Result result = ownerReply(email, sessionId, input, instructions, onDelta, steps, cancelled, true);
+    Map<String, Object> progress = steps.summary();
     if (cancelled.getAsBoolean())
       throw new CancellationException();
     String reply = JsonUtils.text(result.data().get("assistant"));
@@ -182,6 +185,7 @@ public class OwnerConversationService {
     String openingQuestion = JsonUtils.text(message.get("opening_question"));
     if (!openingQuestion.isBlank())
       response.put("openingQuestion", openingQuestion);
+    response.put("progress", progress);
     metadata.put("response", response);
     metadata.put("edited_at", Instant.now().toString());
     metadata.put("assistant_received_at", Instant.now().toString());
@@ -298,6 +302,14 @@ public class OwnerConversationService {
   public Map<String, Object> generateAndSaveReply(String user, Long existing,
       String content, List<String> suggestedQuestions, String selectedQuestion,
       Consumer<String> onDelta, Consumer<String> onAnswer, BooleanSupplier cancelled) {
+    return generateAndSaveReply(user, existing, content, suggestedQuestions, selectedQuestion, onDelta, onAnswer,
+        AnswerSteps.none(), cancelled);
+  }
+
+  // steps로 검색·원문 읽기·답변 작성 같은 진행 단계를 알린다.
+  public Map<String, Object> generateAndSaveReply(String user, Long existing,
+      String content, List<String> suggestedQuestions, String selectedQuestion,
+      Consumer<String> onDelta, Consumer<String> onAnswer, AnswerSteps steps, BooleanSupplier cancelled) {
     try (Log.Timing timing = Log.timing("dialogue.message")) {
       Instant receivedAt = Instant.now();
       // content의 빈 값·길이는 MessageRequest(@NotBlank, @Size)에서 검증한다.
@@ -328,7 +340,8 @@ public class OwnerConversationService {
       String instructions = OwnerPrompts.OWNER_REPLY_WITH_CLASSIFICATION;
       if (cancelled.getAsBoolean())
         throw new CancellationException();
-      Result result = ownerReply(user, existing, input, instructions, onDelta, cancelled, false);
+      Result result = ownerReply(user, existing, input, instructions, onDelta, steps, cancelled, false);
+      Map<String, Object> progress = steps.summary();
       timing.mark("answer_llm");
       if (cancelled.getAsBoolean())
         throw new CancellationException();
@@ -339,6 +352,7 @@ public class OwnerConversationService {
       Map<String, Object> turn = pair(content, reply);
       turn.put("classification", replyClassification(result));
       turn.put("requestedMemory", requestedMemory(result));
+      turn.put("progress", progress);
       // 새 대화의 첫 발언이면 사용자가 고른 추천 질문을 AI의 첫 말로 함께 저장한다. 빈 질문은 respond에서 null로 바꾼다.
       if (firstTurn && selectedQuestion != null) {
         turn.put("openingQuestion", selectedQuestion);
@@ -496,6 +510,10 @@ public class OwnerConversationService {
               String openingQuestion = JsonUtils.text(JsonUtils.path(turn, "openingQuestion"));
               if (!openingQuestion.isBlank())
                 savedResponse.put("openingQuestion", openingQuestion);
+              // 답변 위에 접어 두는 진행 요약(단계·찾은 건수·걸린 시간). 다시 연 대화에서도 보이게 함께 저장한다.
+              Object progress = JsonUtils.path(turn, "progress");
+              if (progress != null)
+                savedResponse.put("progress", progress);
               messages.insertConversationPair(
                   id,
                   user,
@@ -534,7 +552,8 @@ public class OwnerConversationService {
 
   // 추천 질문을 준비하고 저장 성공 후 문맥 동기화를 비동기로 이어 간다.
   private Map<String, Object> generateReplyAndScheduleFollowUp(String email, Long sessionId, String content,
-      String selectedQuestion, Consumer<String> onDelta, Consumer<String> onAnswer, BooleanSupplier cancelled) {
+      String selectedQuestion, Consumer<String> onDelta, Consumer<String> onAnswer, AnswerSteps steps,
+      BooleanSupplier cancelled) {
     List<String> questions = assessmentService.getSuggestedQuestions(email);
     // 길이는 MessageRequest(@Size(max = 500))에서 검증하므로 공백 질문만 없는 것으로 처리한다.
     String question = null;
@@ -545,7 +564,7 @@ public class OwnerConversationService {
       questions.add(question);
     }
     Map<String, Object> response = generateAndSaveReply(email, sessionId,
-        content, questions, question, onDelta, onAnswer, cancelled);
+        content, questions, question, onDelta, onAnswer, steps, cancelled);
     Long id = ((Number) response.get("id")).longValue();
     Runnable followUp = () -> {
       try {
@@ -632,7 +651,7 @@ public class OwnerConversationService {
           selectedQuestion, onDelta, answer -> {
             if (prepared != null && !cancelled.get())
               prepared.complete(answer);
-          }, cancelled::get);
+          }, new AnswerSteps(events::status), cancelled::get);
       saved = true;
       if (cancelled.get()) {
         events.complete();
@@ -668,7 +687,8 @@ public class OwnerConversationService {
       OwnerStreamEvents events, AtomicBoolean cancelled) {
     try {
       events.ready(requestId);
-      Map<String, Object> result = rewriteMessage(email, message, regenerate, events::delta, cancelled::get);
+      Map<String, Object> result = rewriteMessage(email, message, regenerate, events::delta,
+          new AnswerSteps(events::status), cancelled::get);
       if (cancelled.get()) {
         events.complete();
         return;
@@ -749,8 +769,10 @@ public class OwnerConversationService {
   // 현재 문맥으로 먼저 답하며 검색이 필요할 때만 검색어를 생성하고 세션→장기기억 순서를 적용한다.
   // 지식 검색을 쓸 수 없으면 같은 도구 계약에서 최신 원문 벡터 검색으로 대체한다.
   // excludeCurrentSession이면 정정·재생성처럼 현재 대화방 결과를 검색 근거에서 뺀다.
+  // steps에는 도구를 부를 때 그 검색·읽기 단계와 찾은 건수를, 도구 결과를 받아 다시 생각할 때 "생각",
+  // 첫 답변 글이 나오면 "답변 작성"을 알린다.
   private Result ownerReply(String owner, Long currentSession, Map<String, Object> request, String instructions,
-      Consumer<String> onDelta, BooleanSupplier cancelled, boolean excludeCurrentSession) {
+      Consumer<String> onDelta, AnswerSteps steps, BooleanSupplier cancelled, boolean excludeCurrentSession) {
     long replyStarted = System.nanoTime();
     Log.conversationContext("owner", currentSession, request);
     log.info("owner_answer req={} sessionId={} worker={} excludeCurrentSession={}",
@@ -769,6 +791,8 @@ public class OwnerConversationService {
       for (int step = 0; step <= KnowledgeToolSession.TOOL_CALL_LIMIT; step++) {
         if (cancelled.getAsBoolean())
           throw new CancellationException();
+        if (step > 0)
+          steps.status("thinking");
         Map<String, ToolCallback> callbacks = step < KnowledgeToolSession.TOOL_CALL_LIMIT ? session.tools() : Map.of();
         List<Map<String, Object>> descriptors = new ArrayList<>();
         for (ToolCallback callback : callbacks.values())
@@ -777,6 +801,7 @@ public class OwnerConversationService {
           if (cancelled.getAsBoolean())
             throw new CancellationException();
           Log.firstText();
+          steps.status("writing");
           onDelta.accept(delta);
         });
         List<Object> compact = KnowledgeResults.compactModelInput(json, input);
@@ -822,9 +847,13 @@ public class OwnerConversationService {
             continue;
           if (cancelled.getAsBoolean())
             throw new CancellationException();
-          ToolCallback callback = callbacks.get(JsonUtils.text(output.get("name")));
+          String toolName = JsonUtils.text(output.get("name"));
+          ToolCallback callback = callbacks.get(toolName);
           if (callback == null)
             throw ApiException.badGateway("허용되지 않은 검색 도구입니다.");
+          String toolStage = toolStage(toolName);
+          if (toolStage != null)
+            steps.status(toolStage);
           Object parsed = JsonUtils.parse(json, callback.call(JsonUtils.text(output.get("arguments"))));
           if (excludeCurrentSession && currentSession != null && parsed instanceof List<?>) {
             List<Object> filtered = new ArrayList<>();
@@ -833,6 +862,13 @@ public class OwnerConversationService {
                 filtered.add(item);
             parsed = filtered;
           }
+          if (toolStage != null && COUNTED_TOOL_STAGES.contains(toolStage) && parsed instanceof List<?> items) {
+            int found = 0;
+            for (Object item : items)
+              if (!JsonUtils.text(JsonUtils.path(item, "id")).isEmpty())
+                found++;
+            steps.found(found);
+          }
           evidence.add(parsed, excludeCurrentSession ? currentSession : null);
           input.add(Map.of("type", "function_call_output", "call_id", JsonUtils.text(output.get("call_id")),
               "output", JsonUtils.write(json, parsed)));
@@ -840,6 +876,20 @@ public class OwnerConversationService {
       }
       throw ApiException.badGateway("답변 생성 단계를 완료하지 못했습니다.");
     }
+  }
+
+  // 찾은 건수를 붙이는 검색 단계
+  private static final Set<String> COUNTED_TOOL_STAGES = Set.of("records", "memory");
+
+  // 검색 도구를 화면 진행 단계 이름으로 바꾼다. 장기기억 전환 요청처럼 따로 보여 줄 필요가 없는 도구는 null이다.
+  private static String toolStage(String tool) {
+    return switch (tool) {
+      case "searchOwnerRecords" -> "records";
+      case "searchLongTermMemory" -> "memory";
+      case "getAnalysisProfile" -> "profile";
+      case "readConversation" -> "reading";
+      default -> null;
+    };
   }
 
   // 공급자가 구조화 출력을 위반해도 저장 전 기존 필드와 근거 배열을 검증한다.

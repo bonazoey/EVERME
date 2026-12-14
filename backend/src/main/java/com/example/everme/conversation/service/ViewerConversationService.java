@@ -877,6 +877,7 @@ public class ViewerConversationService {
         conversationContext, request, memoryIds, profileIds, memoryUsed, profileUsed, sessionId, control, reviewTokens);
     inTokens += reviewTokens[0];
     outTokens += reviewTokens[1];
+    control.confirmed(finalAnswer);
     knowledgeResults.log(JsonUtils.list(finalAnswer.get("evidenceIds")).size());
     knowledgeTools.logSummary();
     int facts = 0, inferences = 0, profileCitations = 0;

@@ -28,6 +28,8 @@ public final class ViewerAnswerControl {
   // 검증 전 답변 초안(지금까지 받은 문장 전체)과 초안을 화면에 보내는 함수
   private volatile String draft = "";
   private volatile Consumer<String> draftListener = text -> {};
+  // 근거 확인을 마쳐 확정된 답변(저장 전)을 받는 함수. 음성 대화는 여기서 첫 구간 음성을 만들기 시작한다.
+  private volatile Consumer<Map<String, Object>> confirmedListener = answer -> {};
   private Thread worker;
   private boolean cancelled;
   private boolean saving;
@@ -89,6 +91,16 @@ public final class ViewerAnswerControl {
     this.draft = text;
     if (!"writing".equals(stage) && text != null && !text.isBlank()) status("writing");
     if (!isCancelled()) draftListener.accept(text);
+  }
+
+  // 확정된 답변을 받을 함수를 정한다(음성 스트림 요청만 쓴다).
+  public void onConfirmed(Consumer<Map<String, Object>> listener) {
+    this.confirmedListener = listener;
+  }
+
+  // 근거 확인을 마친 답변을 알린다. 이후 저장 전 재확인에서 실패할 수 있으므로 받는 쪽은 저장 실패(error)에 대비한다.
+  public void confirmed(Map<String, Object> answer) {
+    if (!isCancelled()) confirmedListener.accept(answer);
   }
 
   // 답변을 만드는 작업 스레드를 연결한다.
