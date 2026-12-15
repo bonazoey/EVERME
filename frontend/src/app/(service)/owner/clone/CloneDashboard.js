@@ -285,7 +285,7 @@ export default function CloneDashboard() {
                                 aria-hidden="true"
                             >
                                 <strong className="grid -translate-x-[4px] grid-cols-[100px_18px] items-baseline gap-1 text-[30px] leading-none text-green tabular-nums">
-                                    <span className="text-right">{completeness === null ? "—" : formatAnimated(animatedCompleteness)}</span>
+                                    <span className="text-right">{completeness === null ? "—" : animatedCompleteness.toFixed(2)}</span>
                                     <span className="text-left text-[16px]">{completeness !== null ? "%" : ""}</span>
                                 </strong>
                             </div>
