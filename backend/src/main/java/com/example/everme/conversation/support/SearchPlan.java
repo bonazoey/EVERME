@@ -139,10 +139,11 @@ public final class SearchPlan {
       plan.retries += result.retries();
     }
     plan.elapsedMs = (System.nanoTime() - started) / 1_000_000;
-    log.info("search_plan req={} questionHash={} queryHash={} restored={} clarification={} scope={} fallback={} elapsedMs={} mode={}",
+    log.info("search_plan req={} questionHash={} queryHash={} restored={} clarification={} scope={} fallback={} elapsedMs={} mode={} attempt=1 query={}",
         com.example.everme.common.Log.requestNumber(), com.example.everme.common.Log.fingerprint(question),
         com.example.everme.common.Log.fingerprint(plan.query), restored, plan.clarification, plan.scope, fallback, plan.elapsedMs,
-        askBack ? "ask_back" : plan.clarification ? "unresolved" : restored ? "contextual" : skipped ? "original_no_context" : "original");
+        askBack ? "ask_back" : plan.clarification ? "unresolved" : restored ? "contextual" : skipped ? "original_no_context" : "original",
+        plan.query.replaceAll("\\p{Cntrl}", " "));
     return plan;
   }
 
@@ -180,9 +181,12 @@ public final class SearchPlan {
     return (String) query;
   }
 
-  // 정정·재생성 문맥에는 ID가 없는 항목도 있어 요청 내부 참조 ID를 부여한다. 모델에는 회원·프로필을 보내지 않는다.
+  // 문맥과 공개 범위로 제한된 기본정보에 참조 ID를 부여한다. 성향 프로필은 전달하지 않는다.
   private static Map<String, Object> referenceSources(Map<String, Object> context) {
     Map<String, Object> sources = new LinkedHashMap<>();
+    Map<String, Object> information = JsonUtils.map(context.get("memberInformation"));
+    if (!information.isEmpty()) sources.put("member-information", information);
+    if (context.get("viewerName") instanceof String name && !name.isBlank()) sources.put("viewer-name", name);
     for (String field : List.of("recent", "summaries")) {
       int index = 0;
       for (Object item : JsonUtils.list(context.get(field))) {

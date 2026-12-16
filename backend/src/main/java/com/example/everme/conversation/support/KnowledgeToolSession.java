@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.document.Document;
 
 // 한 질문의 검색 단계·예산·권한 있는 원문 읽기·검색 조건을 서버에서 관리한다.
 public final class KnowledgeToolSession {
@@ -21,6 +22,8 @@ public final class KnowledgeToolSession {
   private final Map<String, ToolCallback> tools = new LinkedHashMap<>();
   private final Map<String, String> cache = new HashMap<>();
   private final Map<String, Map<String, Object>> cursors = new HashMap<>();
+  private final Map<String, List<Document>> archiveCandidates = new HashMap<>();
+  private final Map<String, String> archiveNextCursors = new HashMap<>();
   private final Set<String> readable = new HashSet<>();
   private final Map<String, String> seenSources = new HashMap<>();
   private final Map<String, Set<String>> pendingReads = new LinkedHashMap<>();
@@ -37,6 +40,12 @@ public final class KnowledgeToolSession {
 
   public KnowledgeToolSession(Supplier<SearchPlan> planFactory) { this.planFactory = planFactory; }
   public SearchPlan existingPlan() { return plan; }
+  // 같은 요청·검색어에서는 후보 순서를 고정하고 페이지마다 현재 원문 권한을 재검사한다.
+  public List<Document> archivedCandidates(String key, Supplier<List<Document>> loader) {
+    return archiveCandidates.computeIfAbsent(key, ignored -> List.copyOf(loader.get()));
+  }
+  public String archiveNextCursor() { return archiveNextCursors.getOrDefault(searchPlan().query(), ""); }
+  public void archiveNextCursor(String cursor) { archiveNextCursors.put(searchPlan().query(), cursor); }
   public void excludeSession(Long sessionId) { excludedSession = sessionId; }
   public boolean excludes(Object sessionId) {
     return excludedSession != null && excludedSession.toString().equals(JsonUtils.text(sessionId));

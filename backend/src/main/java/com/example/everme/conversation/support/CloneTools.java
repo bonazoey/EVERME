@@ -278,8 +278,8 @@ public class CloneTools {
     session.registerTool(budgeted(createProfileElementScoresTool(owner, level), session, owner, actor, level));
     session.registerTool(budgeted(callback(owner, schemas.tool("requestLongTermMemory", "세션 검색·필요한 원문 확인 후에도 답변 근거가 부족할 때 이유를 적어 장기기억 단계 전환을 요청한다.",
         Map.of("reason", schemas.string())), scope, String.class), session, owner, actor, level));
-    session.registerTool(budgeted(callback(owner, schemas.tool("searchLongTermMemory", "세션 근거가 부족할 때 기존 장기기억 저장소만 유사도 검색한다. 서버에 확정된 검색어를 사용한다.",
-        Map.of()), scope), session, owner, actor, level));
+    session.registerTool(budgeted(callback(owner, schemas.tool("searchLongTermMemory", "장기기억을 유사도 순서로 8개씩 최대 24개 검색한다. 첫 cursor는 빈 문자열. 부족하면 반환된 nextCursor로 다음 페이지를 확인한다. nextCursor가 없으면 중단한다. 서버 검색어를 사용하며 커서를 직접 만들지 않는다.",
+        Map.of("cursor", schemas.string())), scope, String.class), session, owner, actor, level));
     return session;
   }
 
@@ -365,14 +365,18 @@ public class CloneTools {
 
   // 기존 혼합 검색 메소드는 보존하고 활성 도구는 이 저장소 전용 메소드에 연결한다.
   @Tool(description = "서버가 허용한 단계에서 장기기억 저장소만 검색합니다.")
-  public List<Object> searchLongTermMemory(ToolContext context) {
+  public List<Object> searchLongTermMemory(String cursor, ToolContext context) {
     KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
     List<Object> items = retrieval.searchVerifiedArchivedMemories(owner(context),
-        (String) context.getContext().get("actorEmail"), session.searchPlan().query(), maxAccessLevel(context), session);
+        (String) context.getContext().get("actorEmail"), session.searchPlan().query(), maxAccessLevel(context), session, cursor);
     List<String> anchors = items.stream().map(item -> JsonUtils.text(JsonUtils.path(item, "id")))
         .filter(id -> id.startsWith("memory:")).toList();
     items = completeOwnerToolSources(context, items, anchors);
     session.read(items);
+    if (!session.archiveNextCursor().isBlank()) {
+      items = new ArrayList<>(items);
+      items.add(Map.of("nextCursor", session.archiveNextCursor(), "hasNext", true));
+    }
     return items;
   }
 

@@ -15,8 +15,8 @@ import com.example.everme.exception.ApiException;
 // 대변인 답변의 문장별 사실·추론 표시와 불확실성을 서버 기준으로 검증·보정한다.
 // 모델이 낸 claims로 answer·evidenceIds·inferred를 계산해 기존 단계 검증(AnswerEvidence)에 넘긴다.
 public final class AnswerClaims {
-  // 소유자 사실로 인정하는 자료 경로. 대화 문맥·이용자 이력·프로필은 소유자 사실이 아니다.
-  private static final Set<String> OWNER_FACT_TYPES = Set.of("SESSION_RAG", "MEMORY");
+    // 소유자 원문과 공개 범위로 제한된 저장 기본정보만 사실 근거로 인정한다.
+  private static final Set<String> OWNER_FACT_TYPES = Set.of("SESSION_RAG", "MEMORY", "MEMBER_INFORMATION");
   private static final List<String> CLAIM_TYPES = List.of("FACT", "INFERENCE", "NOTE");
   private static final List<String> LEVELS = List.of("CERTAIN", "MODERATE", "UNCERTAIN");
   // 화면 표시 순서와 같다. INFERENCE_ONLY·PARTIAL_INFERENCE·CONFLICTING_RECORDS는 서버가 다시 계산한다.

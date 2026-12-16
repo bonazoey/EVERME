@@ -10,6 +10,19 @@ import java.util.Set;
 import com.example.everme.exception.ApiException;
 import com.example.everme.ai.Ai;
 import com.example.everme.ai.AiSchemas;
+import com.example.everme.conversation.dao.MemoryDao;
+import com.example.everme.conversation.dao.EvidenceDao;
+import com.example.everme.member.support.MemberInformation;
+import com.example.everme.member.service.MemberDataService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
+import org.springframework.ai.vectorstore.SearchRequest;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import com.example.everme.conversation.service.ConversationKnowledgeService;
 import com.example.everme.conversation.service.ViewerConversationService;
 import org.springframework.ai.document.Document;
@@ -21,6 +34,82 @@ import org.junit.jupiter.api.Test;
 
 // 예측 질문의 판단 후보가 합 100의 추정 비율로 정리되고, 제공하지 않은 근거는 지워지는지 확인한다.
 class AnswerCandidatesTests {
+  @Test
+  void memberInformationFiltersPrivateFieldsAndSupportsCitedFacts() {
+    Map<String, Object> stored = Map.of("basicFacts", Map.of("name", "박서연", "occupation", "도서관 담당자",
+            "phone", "excluded"), "overview", "private overview", "overviewLevel", "L4",
+        "relationships", List.of(Map.of("name", "김유나", "relationToOwner", "딸"),
+            Map.of("name", "비공개 인물", "level", "L4")), "keyMemories", List.of("private memory"));
+    Map<String, Object> publicInformation = MemberInformation.visible(stored, 1);
+    assertEquals(Map.of("basicFacts", Map.of("name", "박서연")), publicInformation);
+    Map<String, Object> personalInformation = MemberInformation.visible(stored, 2);
+    assertEquals(List.of(Map.of("name", "김유나", "relationToOwner", "딸")), personalInformation.get("relationships"));
+    assertTrue(!personalInformation.containsKey("overview") && !personalInformation.containsKey("keyMemories"));
+    AnswerEvidence informationEvidence = new AnswerEvidence();
+    informationEvidence.add("MEMBER_INFORMATION", "member-information", Map.of("memberInformation", personalInformation));
+    Map<String, Object> answer = AnswerClaims.normalize(new java.util.LinkedHashMap<>(Map.of("stage", "SESSION_RAG",
+        "claims", List.of(Map.of("type", "FACT", "text", "유나는 딸이야.", "evidenceIds", List.of("member-information"))),
+        "uncertainty", Map.of("level", "CERTAIN", "note", ""),
+        "reason", "저장된 가족 관계를 확인했어.")), informationEvidence);
+    assertEquals("FACT", ((Map<?, ?>) ((List<?>) answer.get("claims")).getFirst()).get("type"));
+    informationEvidence.buildProvenance(answer);
+  }
+
+  @Test
+  void editedMemberInformationIsRemovedWhenEvidenceIsRevalidated() throws Exception {
+    ConversationKnowledgeService service = mock(ConversationKnowledgeService.class, CALLS_REAL_METHODS);
+    MemberDataService members = mock(MemberDataService.class);
+    ObjectMapper mapper = new ObjectMapper();
+    ReflectionTestUtils.setField(service, "members", members);
+    ReflectionTestUtils.setField(service, "json", mapper);
+    doNothing().when(service).requireAccess("owner", "viewer", 2);
+    Map<String, Object> information = Map.of("basicFacts", Map.of("name", "박서연"));
+    when(members.requireMember("owner")).thenReturn(Map.of("information", mapper.writeValueAsString(information)));
+    List<Object> sources = List.of(Map.of("id", "member-information", "type", "MEMBER_INFORMATION",
+        "memberInformation", information));
+    assertEquals(1, service.revalidateReliabilitySources("owner", "viewer", 2, sources).size());
+    when(members.requireMember("owner")).thenReturn(Map.of("information", "{}"));
+    assertEquals(List.of(), service.revalidateReliabilitySources("owner", "viewer", 2, sources));
+  }
+
+  @Test
+  void archivePagesKeepCandidateOrderAndBindCursorsToQuery() {
+    ConversationKnowledgeService service = mock(ConversationKnowledgeService.class, CALLS_REAL_METHODS);
+    MemoryDao memories = mock(MemoryDao.class);
+    PgVectorStore store = mock(PgVectorStore.class);
+    EvidenceDao evidenceDao = mock(EvidenceDao.class);
+    ReflectionTestUtils.setField(service, "memoryDao", memories);
+    ReflectionTestUtils.setField(service, "memory", store);
+    ReflectionTestUtils.setField(service, "evidenceDao", evidenceDao);
+    ReflectionTestUtils.setField(service, "json", new ObjectMapper());
+    doNothing().when(service).requireAccess("owner", "viewer", 4);
+    when(memories.selectAllActiveArchivedMessageIds("owner")).thenReturn(List.of("1"));
+    List<Document> documents = new ArrayList<>();
+    for (int id = 24; id >= 1; id--) {
+      documents.add(Document.builder().id(String.valueOf(id)).text("test").score(0.5).build());
+    }
+    when(store.similaritySearch(any(SearchRequest.class))).thenReturn(documents);
+    SearchPlan plan = SearchPlan.prepareForViewer(mock(Ai.class), new AiSchemas(), "유품", Map.of(), () -> false);
+    KnowledgeToolSession session = new KnowledgeToolSession(() -> plan);
+    // 원문이 삭제됐거나 허용되지 않은 후보는 반환하지 않아도 다음 페이지로 진행한다.
+    assertEquals(List.of(), service.searchVerifiedArchivedMemories("owner", "viewer", "유품", 4, session, ""));
+    String second = session.archiveNextCursor();
+    assertTrue(!second.isBlank());
+    verify(evidenceDao).selectOwnerMemory(1L, "owner");
+    verify(evidenceDao).selectOwnerMemory(8L, "owner");
+    service.searchVerifiedArchivedMemories("owner", "viewer", "유품", 4, session, second);
+    String third = session.archiveNextCursor();
+    verify(evidenceDao).selectOwnerMemory(9L, "owner");
+    service.searchVerifiedArchivedMemories("owner", "viewer", "유품", 4, session, third);
+    verify(evidenceDao).selectOwnerMemory(24L, "owner");
+    assertEquals("", session.archiveNextCursor());
+    verify(store, times(1)).similaritySearch(any(SearchRequest.class));
+    verify(service, times(3)).requireAccess("owner", "viewer", 4);
+    plan.useRetryQuery("장례");
+    assertThrows(ApiException.class, () -> service.searchVerifiedArchivedMemories("owner", "viewer", "장례", 4, session, second));
+    assertThrows(ApiException.class, () -> service.searchVerifiedArchivedMemories("owner", "viewer", "장례", 4, session, "invented"));
+  }
+
   @Test
   void retryQueriesRequireInsufficientEvidenceAndAreDistinctAndBounded() {
     ViewerConversationService service = mock(ViewerConversationService.class);

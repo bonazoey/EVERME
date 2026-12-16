@@ -16,7 +16,7 @@ import com.example.everme.exception.ApiException;
 /** 서버가 실제 제공한 자료만 출처로 인정하고 조회 여부와 인용 여부를 구분한다. */
 public final class AnswerEvidence {
   private static final List<String> TYPES =
-      List.of("CHAT_CONTEXT", "SUMMARY", "SESSION_RAG", "MEMORY", "PROFILE", "VIEWER_RAG");
+      List.of("CHAT_CONTEXT", "SUMMARY", "SESSION_RAG", "MEMORY", "PROFILE", "VIEWER_RAG", "MEMBER_INFORMATION");
   private final Map<String, Map<String, Object>> sources = new LinkedHashMap<>();
   private final Set<String> checked = new HashSet<>();
 
@@ -73,7 +73,7 @@ public final class AnswerEvidence {
               types.contains("VIEWER_RAG")
                   && Set.of("CHAT_CONTEXT", "SUMMARY", "VIEWER_RAG").containsAll(types);
           case "SESSION_RAG", "CONTEXT" ->
-              types.contains("SESSION_RAG")
+              (types.contains("SESSION_RAG") || types.contains("MEMBER_INFORMATION"))
                   && !types.contains("MEMORY")
                   && !types.contains("PROFILE");
           // 장기기억 단계는 실제 장기기억 인용이 있어야 한다. 해석용 세션 원문은 함께 사용할 수 있다.
