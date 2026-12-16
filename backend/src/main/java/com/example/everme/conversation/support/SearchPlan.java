@@ -13,10 +13,10 @@ import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-// 첫 검색은 원문 또는 복원한 질문을 사용하고, 근거 부족 시 서버가 검증한 보완 검색어로 전환한다.
+// 지시 대상을 해소한 검색어 하나를 준비하고 요청 동안 고정한다.
 public final class SearchPlan {
   private static final Logger log = LoggerFactory.getLogger(SearchPlan.class);
-  private String query;
+  private final String query;
   private final List<String> keywords;
   private final String scope;
   private final boolean clarification;
@@ -38,12 +38,6 @@ public final class SearchPlan {
 
   public String query() { return query; }
 
-  // 재검색도 서버가 검증한 검색어만 사용한다.
-  public void useRetryQuery(String retryQuery) {
-    if (retryQuery == null || retryQuery.isBlank() || retryQuery.length() > 1000)
-      throw new IllegalArgumentException("검색어 형식 오류");
-    query = retryQuery;
-  }
   public List<String> keywords() { return keywords; }
   public String scope() { return scope; }
   public boolean needsClarification() { return clarification; }
@@ -76,10 +70,8 @@ public final class SearchPlan {
     return prepare(ai, schemas, question, context, cancelled, "generation", false);
   }
 
-  // 대변인 전용: 문맥 보완 필요 판단만 답변 모델(answer 단계)로 빠르게 하고, 드물게 쓰는 문맥 검색어 생성은 기존 generation 단계 그대로 둔다.
-  // 참고할 이전 대화가 없으면 판단 호출 없이 원문으로 검색한다. 이때 판단 모델이 문맥 필요로 답해도 아래 대체 규칙으로 가므로 그 규칙을 바로 적용한다.
-  // 검색어 생성이 대상을 하나로 정하지 못했다고 답하면(resolved=false) 그 되묻기 문장을 담아 askBack으로 돌려준다.
-  // 그 밖의 실패(형식 오류 등)는 모호함이 아니라 오류라서, 지시어가 없는 질문은 막지 않고 원문으로 검색한다.
+  // 대변인은 완결된 질문도 한 번 생성해 호칭·대명사를 해소하고 이후 모든 검색에 같은 검색어를 사용한다.
+  // 지시 대상을 확정하지 못하면 추측 검색 대신 되묻는다.
   public static SearchPlan prepareForViewer(Ai ai, AiSchemas schemas, String question, Map<String, Object> context,
       BooleanSupplier cancelled) {
     return prepare(ai, schemas, question, context, cancelled, "answer", true);
@@ -94,9 +86,18 @@ public final class SearchPlan {
     String resolved = question, clarifyQuestion = "";
     try {
       Map<String, Object> sources = referenceSources(context);
-      if (viewer && sources.isEmpty()) {
-        skipped = true;
-        plan = new SearchPlan(question, List.of(), "RECENT", unclearTarget(question));
+      if (viewer) {
+        resolving = true;
+        Map<String, Object> generated = call(ai, "generation", KnowledgePrompts.VIEWER_SEARCH_QUERY,
+            Map.of("question", question, "references", sources), schemas.contextualSearchQuery(), cancelled, usage);
+        if (Boolean.FALSE.equals(generated.get("resolved"))) {
+          askBack = true;
+          clarifyQuestion = clarifyText(generated.get("clarifyQuestion"));
+        } else {
+          resolved = validateContextualQuery(generated, sources, false);
+          restored = true;
+        }
+        plan = new SearchPlan(resolved, List.of(), "RECENT", askBack);
       } else {
         Map<String, Object> input = Map.of("question", question, "references", sources);
         Map<String, Object> decision = call(ai, stage, KnowledgePrompts.SEARCH_QUESTION_DECISION,
@@ -128,6 +129,7 @@ public final class SearchPlan {
       // 지시 대상 확인에 실패한 질문은 추측해서 검색하지 않는다.
       // 대변인은 모호하다는 답(askBack)을 위에서 따로 받으므로, 여기서는 지시어가 있는 질문만 막는다.
       boolean unresolved = !restored && ((resolving && !viewer) || unclearTarget(question));
+      if (viewer && unresolved) askBack = true;
       plan = new SearchPlan(restored ? resolved : question, List.of(), "RECENT", unresolved);
     }
     plan.askBack = askBack;
@@ -155,7 +157,7 @@ public final class SearchPlan {
 
   // 이전 대화 없이 지시어나 생략된 후속 질문만 있으면 검색 대상을 추측하지 않는다.
   private static boolean unclearTarget(String question) {
-    return question.matches("(?is).*(그 운동|그때|그것|그거|그분|거기|그 사람|that exercise|that time).*" )
+    return question.matches("(?is).*(엄마|어머니|아빠|아버지|당신|그녀|그 운동|그때|그것|그거|그분|거기|그 사람|that exercise|that time).*" )
         || question.strip().matches("(?is)(또|다른\\s*(건|것|거)|왜|그래서|그리고|더|그다음|그 다음|그때는|또는|more|why)[?？.!\\s]*");
   }
 
@@ -170,12 +172,16 @@ public final class SearchPlan {
   }
 
   private static String validateContextualQuery(Map<String, Object> value, Map<String, Object> sources) {
+    return validateContextualQuery(value, sources, true);
+  }
+
+  private static String validateContextualQuery(Map<String, Object> value, Map<String, Object> sources, boolean requireReferences) {
     Object query = value.get("query");
     if (!(query instanceof String text) || text.isBlank() || text.length() > 1000
         || !Boolean.TRUE.equals(value.get("resolved")))
       throw new IllegalArgumentException("검색 조건 형식 오류");
     List<Object> ids = JsonUtils.list(value.get("referenceIds"));
-    if (ids.isEmpty() || ids.size() > 5) throw new IllegalArgumentException("참조 문맥 없음");
+    if ((requireReferences && ids.isEmpty()) || ids.size() > 5) throw new IllegalArgumentException("참조 문맥 없음");
     for (Object id : ids) if (!(id instanceof String key) || !sources.containsKey(key))
       throw new IllegalArgumentException("참조 문맥 없음");
     return (String) query;

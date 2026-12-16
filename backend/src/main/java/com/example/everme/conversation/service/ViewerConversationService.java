@@ -280,20 +280,6 @@ public class ViewerConversationService {
     }
 
     // 제공한 전체 원문으로 누락을 검토하고, 유효한 수정 지시가 있을 때만 한 번 보완한다.
-    // 충분한 검색 결과에는 재검색하지 않고, 다른 검색어를 중복 없이 최대 두 개만 허용한다.
-    private static List<String> validateRetryQueries(Map<String, Object> coverage, String originalQuery) {
-        List<String> queries = new ArrayList<>();
-        if (!Boolean.FALSE.equals(coverage.get("sufficient"))) return queries;
-        for (Object value : JsonUtils.list(coverage.get("queries"))) {
-            if (!(value instanceof String query) || query.isBlank() || query.length() > 1000) continue;
-            String normalized = query.strip();
-            if (normalized.equals(originalQuery.strip()) || queries.contains(normalized)) continue;
-            queries.add(normalized);
-            if (queries.size() == 2) break;
-        }
-        return queries;
-    }
-
     private Map<String, Object> reviewViewerAnswer(String owner, String actor, int level, String question,
             Map<String, Object> draft, AnswerEvidence evidence, Map<String, Object> conversationContext,
             Map<String, Object> request, Set<String> memoryIds, Set<String> profileIds,
@@ -443,7 +429,6 @@ public class ViewerConversationService {
             }
         }
     }
-
 
   // 성향 분석 점수 한 항목이 근거로 삼은 소유자 원문(value.sourceIds)을 현재 접근 등급으로 다시 확인한다.
   // 반환: basisRecords(최대 PROFILE_BASIS_LIMIT건, 원문 id·content·recordedAt) · hiddenBasisCount(등급 밖이거나 찾을 수 없는 원문 수).
@@ -777,10 +762,7 @@ public class ViewerConversationService {
     Map<String, Object> finalAnswer = null;
     // 검색어 생성이 질문의 지시 대상을 하나로 정하지 못했다고 답하면, 추측 검색이나 근거 약한 답 대신 그 되묻기로 바로 답한다.
     // 답변 모델·검토·판정을 돌리지 않으므로 빠르고, 정보이용자가 대상을 밝히면 다음 질문에서 그 문맥으로 검색한다.
-    List<String> retryQueries = new ArrayList<>();
-    boolean coverageChecked = false;
-    boolean retrySearch = false;
-    int searchAttempt = 1;
+
     String retryArchiveCursor = "";
     SearchPlan plan = knowledgeTools.searchPlan();
     if (plan.askBack()) {
@@ -796,8 +778,8 @@ public class ViewerConversationService {
         outputs = List.of(Map.of("type", "function_call", "call_id", "prefetch_archive_page_" + step,
             "name", "searchLongTermMemory", "arguments", JsonUtils.write(json, Map.of("cursor", retryArchiveCursor))));
         retryArchiveCursor = "";
-      } else if (((step == 0 && memberInformation.isEmpty()) || retrySearch) && callbacks.containsKey("searchOwnerRecords")) {
-        retrySearch = false;
+      } else if ((step == 0 && memberInformation.isEmpty()) && callbacks.containsKey("searchOwnerRecords")) {
+
         // 모든 질문의 첫 도구가 소유자 기록 검색이라, 모델이 검색을 정하는 첫 왕복 없이 서버가 같은 호출을 먼저 실행한다.
         // 모델이 직접 부른 것과 같은 도구·예산·권한 검사를 거치고, 입력에도 같은 호출·결과 쌍으로 남는다.
         outputs = List.of(Map.of("type", "function_call", "call_id", "prefetch_search_owner_records_" + step,
@@ -829,10 +811,9 @@ public class ViewerConversationService {
         if (!called) {
           Map<String, Object> candidate = OpenAiClient.parseStructuredOutput(json, response);
           boolean needsMore = "INSUFFICIENT".equals(JsonUtils.text(candidate.get("stage")));
-          if ((!coverageChecked || !retryQueries.isEmpty() || !knowledgeTools.archiveNextCursor().isBlank())
+          if ((!knowledgeTools.archiveNextCursor().isBlank())
               && !plan.needsClarification() && !knowledgeTools.isBudgetExhausted()) {
-            boolean generateQueries = !coverageChecked;
-            coverageChecked = true;
+
             // 답변 검토와 별도로, 첫 검색이 질문의 핵심을 충족했는지 확인한다.
             List<Object> sources = memory.revalidateReliabilitySources(user, actor, maxAccessLevel, evidence.snapshotSources());
             try {
@@ -843,14 +824,7 @@ public class ViewerConversationService {
               outTokens += coverage.outputTokens();
               requireNotCancelled(control);
               needsMore = Boolean.FALSE.equals(coverage.data().get("sufficient"));
-              if (Boolean.TRUE.equals(coverage.data().get("sufficient"))) {
-                retryQueries.clear();
-              } else if (generateQueries) {
-                retryQueries.addAll(validateRetryQueries(coverage.data(), plan.query()));
-              }
-              // 요청된 검색 진단을 위해 보완 검색어를 JSON으로 이스케이프해 한 줄에 남긴다.
-              log.info("search_coverage req={} sufficient={} retryCount={} retryQueries={}", Log.requestNumber(),
-                  coverage.data().get("sufficient"), retryQueries.size(), JsonUtils.write(json, retryQueries));
+              log.info("search_coverage req={} sufficient={}", Log.requestNumber(), coverage.data().get("sufficient"));
             } catch (CancellationException cancelled) {
               throw cancelled;
             } catch (RuntimeException failure) {
@@ -859,25 +833,14 @@ public class ViewerConversationService {
               log.warn("search_coverage req={} outcome=fallback failureType={}", Log.requestNumber(), failure.getClass().getSimpleName());
             }
           }
-          // 검색어를 바꾸기 전에 같은 검색어의 다음 후보부터 확인한다.
+          // 근거가 부족하면 고정된 검색어의 다음 후보를 확인한다.
           if (needsMore && !knowledgeTools.archiveNextCursor().isBlank() && !knowledgeTools.isBudgetExhausted()
               && step < KnowledgeToolSession.TOOL_CALL_LIMIT - 1 && callbacks.containsKey("searchLongTermMemory")) {
             retryArchiveCursor = knowledgeTools.archiveNextCursor();
             log.info("search_archive_next req={} queryHash={}", Log.requestNumber(), Log.fingerprint(plan.query()));
             continue;
           }
-          if (!retryQueries.isEmpty() && !knowledgeTools.isBudgetExhausted()
-              && step < KnowledgeToolSession.TOOL_CALL_LIMIT - 1
-              && callbacks.containsKey("searchOwnerRecords")) {
-            plan.useRetryQuery(retryQueries.removeFirst());
-            searchAttempt++;
-            input.add(Map.of("role", "user", "content", JsonUtils.write(json,
-                Map.of("searchPlan", plan.modelInput(), "retrySearch", true))));
-            retrySearch = true;
-            log.info("search_retry req={} attempt={} query={} queryHash={} remaining={}", Log.requestNumber(),
-                searchAttempt, JsonUtils.write(json, plan.query()), Log.fingerprint(plan.query()), retryQueries.size());
-            continue;
-          }
+
           finalAnswer = candidate;
           break;
         }

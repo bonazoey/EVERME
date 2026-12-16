@@ -182,10 +182,9 @@ public class AiSchemas {
         return object(Map.of("observations", array(element), "memories", array(memory)));
     }
 
-    // 검색 근거의 충분성과 보완 검색어를 최대 두 개 받는다.
+    // 같은 검색어의 다음 페이지를 확인할지 판단할 충분성만 받는다.
     public Map<String, Object> searchCoverage() {
-        return object(Map.of("sufficient", Map.of("type", "boolean"),
-                "queries", array(string(), 0, 2)));
+        return object(Map.of("sufficient", Map.of("type", "boolean")));
     }
 
     // 답변에 필요한 사실의 누락과 근거 없는 주장을 수정 항목으로 받는다.

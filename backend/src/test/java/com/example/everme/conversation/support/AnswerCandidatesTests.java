@@ -105,36 +105,42 @@ class AnswerCandidatesTests {
     assertEquals("", session.archiveNextCursor());
     verify(store, times(1)).similaritySearch(any(SearchRequest.class));
     verify(service, times(3)).requireAccess("owner", "viewer", 4);
-    plan.useRetryQuery("장례");
+
     assertThrows(ApiException.class, () -> service.searchVerifiedArchivedMemories("owner", "viewer", "장례", 4, session, second));
     assertThrows(ApiException.class, () -> service.searchVerifiedArchivedMemories("owner", "viewer", "장례", 4, session, "invented"));
   }
 
   @Test
-  void retryQueriesRequireInsufficientEvidenceAndAreDistinctAndBounded() {
-    ViewerConversationService service = mock(ViewerConversationService.class);
-    assertEquals(List.of(), ReflectionTestUtils.invokeMethod(service, "validateRetryQueries",
-        Map.of("sufficient", true, "queries", List.of("다른 검색어")), "첫 질문"));
-    assertEquals(List.of("도윤 연락 문제", "서운했던 마음의 변화"),
-        ReflectionTestUtils.invokeMethod(service, "validateRetryQueries",
-            Map.of("sufficient", false, "queries", List.of("첫 질문", " ", 1, "가".repeat(1001),
-                " 도윤 연락 문제 ", "도윤 연락 문제", "서운했던 마음의 변화", "추가 검색어")), "첫 질문"));
-  }
-
-  @Test
-  void retrySearchUsesNewQueryInsteadOfCachedFirstResults() {
-    AiSchemas schemas = new AiSchemas();
-    SearchPlan plan = SearchPlan.prepareForViewer(mock(Ai.class), schemas,
-        "서운했던 마음", Map.of(), () -> false);
+  void completeViewerQuestionIsResolvedInOneGenerationAndThenFixed() {
+    Ai model = mock(Ai.class);
+    Ai.Result generated = new Ai.Result();
+    generated.setData(Map.of("resolved", true, "query", "박서연은 장례 방식과 유품, 계정 처리를 어떻게 정했는가?",
+        "referenceIds", List.of("member-information"), "clarifyQuestion", ""));
+    when(model.structured(any(), any(), any(), any())).thenReturn(generated);
+    SearchPlan plan = SearchPlan.prepareForViewer(model, new AiSchemas(),
+        "엄마는 장례 방식과 유품, 계정 처리를 어떻게 정했어?",
+        Map.of("memberInformation", Map.of("basicFacts", Map.of("name", "박서연"))), () -> false);
+    assertEquals("박서연은 장례 방식과 유품, 계정 처리를 어떻게 정했는가?", plan.query());
+    assertEquals(plan.query(), plan.bind("searchOwnerRecords", Map.of("query", "임의 검색어")).get("query"));
+    assertEquals(plan.query(), plan.bind("searchLongTermMemory", Map.of()).get("query"));
+    verify(model, times(1)).structured(any(), any(), any(), any());
     KnowledgeToolSession session = new KnowledgeToolSession(() -> plan);
     assertEquals("first", session.invoke("searchOwnerRecords", "{}", () -> "first"));
     assertEquals("first", session.invoke("searchOwnerRecords", "{}", () -> "wrong"));
-    plan.useRetryQuery("도윤 연락 문제 이후 마음의 변화");
-    assertEquals("second", session.invoke("searchOwnerRecords", "{}", () -> "second"));
-    assertEquals("second", session.invoke("searchOwnerRecords", "{}", () -> "wrong"));
-    assertThrows(IllegalArgumentException.class, () -> plan.useRetryQuery(" "));
   }
 
+  @Test
+  void unresolvedViewerPronounAsksBackInsteadOfSearching() {
+    Ai model = mock(Ai.class);
+    Ai.Result generated = new Ai.Result();
+    generated.setData(Map.of("resolved", false, "query", "", "referenceIds", List.of(),
+        "clarifyQuestion", "누구를 말하는 거야?"));
+    when(model.structured(any(), any(), any(), any())).thenReturn(generated);
+    SearchPlan plan = SearchPlan.prepareForViewer(model, new AiSchemas(), "그 사람은?", Map.of(), () -> false);
+    assertTrue(plan.askBack());
+    assertTrue(plan.needsClarification());
+    verify(model, times(1)).structured(any(), any(), any(), any());
+  }
   @Test
   void redundantCandidateReviewRequiresMultipleCandidatesAndProvidedEvidence() {
     ViewerConversationService service = mock(ViewerConversationService.class);

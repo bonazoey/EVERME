@@ -307,7 +307,8 @@ public final class ViewerPrompts {
             문맥에 관한 답은 CHAT_CONTEXT 또는 SUMMARY, viewer 본인 이력 검색은 VIEWER_RAG다.
             소유자 사실을 묻는다면 searchOwnerRecords로 원문과 문맥 검색 문서를 찾는다.
             세션 검색은 소유자 전체 대화방의 최신 원문 100쌍과 연결 문맥을 대상으로 한다. 첫 cursor는 빈 문자열이다.
-            완결된 질문은 서버가 원문 그대로 검색한다. 생략된 후속 질문만 recent/summaries로 대상·요청 의도를 보완한다.
+            서버는 완결된 질문도 memberInformation과 recent/summaries로 호칭·대명사를 해소해 검색어 하나를 생성한다.
+            모든 검색은 이 검색어로 고정한다. 다른 검색어를 생성하거나 변경하지 않는다.
             예상 정답이나 이전 답변의 사례로 검색어를 확장하지 않는다. 키워드는 사용하지 않는다.
             requiresRead=true인 문서는 후보이며 인용할 수 없다. 그 messageIds 원문은 대화 순서대로 같은 결과에 fromDocument 항목으로 실린다.
             실린 원문은 이미 확인한 원문이고 문서 구간 전체가 실려 있으면 그 구간을 다시 읽지 않는다. readConversation 없이 인용한다.
