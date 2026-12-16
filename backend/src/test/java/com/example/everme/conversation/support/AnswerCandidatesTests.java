@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.ArrayList;
 import java.util.Set;
 import com.example.everme.exception.ApiException;
+import com.example.everme.ai.Ai;
+import com.example.everme.ai.AiSchemas;
 import com.example.everme.conversation.service.ConversationKnowledgeService;
 import com.example.everme.conversation.service.ViewerConversationService;
 import org.springframework.ai.document.Document;
@@ -19,6 +21,31 @@ import org.junit.jupiter.api.Test;
 
 // 예측 질문의 판단 후보가 합 100의 추정 비율로 정리되고, 제공하지 않은 근거는 지워지는지 확인한다.
 class AnswerCandidatesTests {
+  @Test
+  void retryQueriesRequireInsufficientEvidenceAndAreDistinctAndBounded() {
+    ViewerConversationService service = mock(ViewerConversationService.class);
+    assertEquals(List.of(), ReflectionTestUtils.invokeMethod(service, "validateRetryQueries",
+        Map.of("sufficient", true, "queries", List.of("다른 검색어")), "첫 질문"));
+    assertEquals(List.of("도윤 연락 문제", "서운했던 마음의 변화"),
+        ReflectionTestUtils.invokeMethod(service, "validateRetryQueries",
+            Map.of("sufficient", false, "queries", List.of("첫 질문", " ", 1, "가".repeat(1001),
+                " 도윤 연락 문제 ", "도윤 연락 문제", "서운했던 마음의 변화", "추가 검색어")), "첫 질문"));
+  }
+
+  @Test
+  void retrySearchUsesNewQueryInsteadOfCachedFirstResults() {
+    AiSchemas schemas = new AiSchemas();
+    SearchPlan plan = SearchPlan.prepareForViewer(mock(Ai.class), schemas,
+        "서운했던 마음", Map.of(), () -> false);
+    KnowledgeToolSession session = new KnowledgeToolSession(() -> plan);
+    assertEquals("first", session.invoke("searchOwnerRecords", "{}", () -> "first"));
+    assertEquals("first", session.invoke("searchOwnerRecords", "{}", () -> "wrong"));
+    plan.useRetryQuery("도윤 연락 문제 이후 마음의 변화");
+    assertEquals("second", session.invoke("searchOwnerRecords", "{}", () -> "second"));
+    assertEquals("second", session.invoke("searchOwnerRecords", "{}", () -> "wrong"));
+    assertThrows(IllegalArgumentException.class, () -> plan.useRetryQuery(" "));
+  }
+
   @Test
   void redundantCandidateReviewRequiresMultipleCandidatesAndProvidedEvidence() {
     ViewerConversationService service = mock(ViewerConversationService.class);

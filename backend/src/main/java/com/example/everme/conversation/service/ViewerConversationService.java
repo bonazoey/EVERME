@@ -271,6 +271,20 @@ public class ViewerConversationService {
     }
 
     // 제공한 전체 원문으로 누락을 검토하고, 유효한 수정 지시가 있을 때만 한 번 보완한다.
+    // 충분한 검색 결과에는 재검색하지 않고, 다른 검색어를 중복 없이 최대 두 개만 허용한다.
+    private static List<String> validateRetryQueries(Map<String, Object> coverage, String originalQuery) {
+        List<String> queries = new ArrayList<>();
+        if (!Boolean.FALSE.equals(coverage.get("sufficient"))) return queries;
+        for (Object value : JsonUtils.list(coverage.get("queries"))) {
+            if (!(value instanceof String query) || query.isBlank() || query.length() > 1000) continue;
+            String normalized = query.strip();
+            if (normalized.equals(originalQuery.strip()) || queries.contains(normalized)) continue;
+            queries.add(normalized);
+            if (queries.size() == 2) break;
+        }
+        return queries;
+    }
+
     private Map<String, Object> reviewViewerAnswer(String owner, String actor, int level, String question,
             Map<String, Object> draft, AnswerEvidence evidence, Map<String, Object> conversationContext,
             Map<String, Object> request, Set<String> memoryIds, Set<String> profileIds,
@@ -743,6 +757,9 @@ public class ViewerConversationService {
     Map<String, Object> finalAnswer = null;
     // 검색어 생성이 질문의 지시 대상을 하나로 정하지 못했다고 답하면, 추측 검색이나 근거 약한 답 대신 그 되묻기로 바로 답한다.
     // 답변 모델·검토·판정을 돌리지 않으므로 빠르고, 정보이용자가 대상을 밝히면 다음 질문에서 그 문맥으로 검색한다.
+    List<String> retryQueries = new ArrayList<>();
+    boolean coverageChecked = false;
+    boolean retrySearch = false;
     SearchPlan plan = knowledgeTools.searchPlan();
     if (plan.askBack()) {
       String text = plan.clarifyQuestion().isBlank() ? DEFAULT_CLARIFY_QUESTION : plan.clarifyQuestion();
@@ -753,10 +770,11 @@ public class ViewerConversationService {
       requireNotCancelled(control);
       Map<String, ToolCallback> callbacks = step < KnowledgeToolSession.TOOL_CALL_LIMIT ? knowledgeTools.tools() : Map.of();
       List<Object> outputs;
-      if (step == 0 && callbacks.containsKey("searchOwnerRecords")) {
+      if ((step == 0 || retrySearch) && callbacks.containsKey("searchOwnerRecords")) {
+        retrySearch = false;
         // 모든 질문의 첫 도구가 소유자 기록 검색이라, 모델이 검색을 정하는 첫 왕복 없이 서버가 같은 호출을 먼저 실행한다.
         // 모델이 직접 부른 것과 같은 도구·예산·권한 검사를 거치고, 입력에도 같은 호출·결과 쌍으로 남는다.
-        outputs = List.of(Map.of("type", "function_call", "call_id", "prefetch_search_owner_records",
+        outputs = List.of(Map.of("type", "function_call", "call_id", "prefetch_search_owner_records_" + step,
             "name", "searchOwnerRecords", "arguments", "{\"cursor\":\"\"}"));
         log.info("viewer_prefetch req={} tool=searchOwnerRecords", Log.requestNumber());
       } else {
@@ -784,6 +802,44 @@ public class ViewerConversationService {
         }
         if (!called) {
           Map<String, Object> candidate = OpenAiClient.parseStructuredOutput(json, response);
+          if ((!coverageChecked || !retryQueries.isEmpty()) && !plan.needsClarification() && !knowledgeTools.isBudgetExhausted()) {
+            boolean generateQueries = !coverageChecked;
+            coverageChecked = true;
+            // 답변 검토와 별도로, 첫 검색이 질문의 핵심을 충족했는지 확인한다.
+            List<Object> sources = memory.revalidateReliabilitySources(user, actor, maxAccessLevel, evidence.snapshotSources());
+            try {
+              Ai.Result coverage = ai.structured("answer", KnowledgePrompts.SEARCH_COVERAGE,
+                  Map.of("question", question, "originalQuery", plan.query(), "draft", candidate, "sources", sources),
+                  schemas.searchCoverage());
+              inTokens += coverage.inputTokens();
+              outTokens += coverage.outputTokens();
+              requireNotCancelled(control);
+              if (Boolean.TRUE.equals(coverage.data().get("sufficient"))) {
+                retryQueries.clear();
+              } else if (generateQueries) {
+                retryQueries.addAll(validateRetryQueries(coverage.data(), plan.query()));
+              }
+              log.info("search_coverage req={} sufficient={} retryCount={}", Log.requestNumber(),
+                  coverage.data().get("sufficient"), retryQueries.size());
+            } catch (CancellationException cancelled) {
+              throw cancelled;
+            } catch (RuntimeException failure) {
+              requireNotCancelled(control);
+              if (failure instanceof ApiException api && api.status() < 500) throw api;
+              log.warn("search_coverage req={} outcome=fallback failureType={}", Log.requestNumber(), failure.getClass().getSimpleName());
+            }
+          }
+          if (!retryQueries.isEmpty() && !knowledgeTools.isBudgetExhausted()
+              && step < KnowledgeToolSession.TOOL_CALL_LIMIT - 1
+              && callbacks.containsKey("searchOwnerRecords")) {
+            plan.useRetryQuery(retryQueries.removeFirst());
+            input.add(Map.of("role", "user", "content", JsonUtils.write(json,
+                Map.of("searchPlan", plan.modelInput(), "retrySearch", true))));
+            retrySearch = true;
+            log.info("search_retry req={} queryHash={} remaining={}", Log.requestNumber(),
+                Log.fingerprint(plan.query()), retryQueries.size());
+            continue;
+          }
           finalAnswer = candidate;
           break;
         }

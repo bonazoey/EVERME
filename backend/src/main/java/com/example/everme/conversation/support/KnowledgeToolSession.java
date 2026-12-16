@@ -89,7 +89,8 @@ public final class KnowledgeToolSession {
     } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
         // 잘못된 JSON은 기존 도구 인자 검증에서 처리한다.
     }
-    String key = name + ":" + normalized;
+    // 재검색은 인자가 같아도 검색어가 다르면 이전 검색 캐시를 사용하지 않는다.
+    String key = name + ":" + normalized + (name.startsWith("search") ? ":" + searchPlan().query() : "");
     if (cache.containsKey(key)) {
         log.info("knowledge_tool req={} tool={} outcome=cache_hit calls={} argumentHash={}", Log.requestNumber(), name, calls, Log.fingerprint(arguments));
         return cache.get(key);

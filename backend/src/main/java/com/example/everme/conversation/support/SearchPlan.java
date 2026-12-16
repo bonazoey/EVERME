@@ -13,10 +13,10 @@ import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-// 완결된 질문은 원문을 유지하고 생략된 후속 질문만 문맥으로 보완해 요청 동안 고정한다.
+// 첫 검색은 원문 또는 복원한 질문을 사용하고, 근거 부족 시 서버가 검증한 보완 검색어로 전환한다.
 public final class SearchPlan {
   private static final Logger log = LoggerFactory.getLogger(SearchPlan.class);
-  private final String query;
+  private String query;
   private final List<String> keywords;
   private final String scope;
   private final boolean clarification;
@@ -37,6 +37,13 @@ public final class SearchPlan {
   }
 
   public String query() { return query; }
+
+  // 재검색도 서버가 검증한 검색어만 사용한다.
+  public void useRetryQuery(String retryQuery) {
+    if (retryQuery == null || retryQuery.isBlank() || retryQuery.length() > 1000)
+      throw new IllegalArgumentException("검색어 형식 오류");
+    query = retryQuery;
+  }
   public List<String> keywords() { return keywords; }
   public String scope() { return scope; }
   public boolean needsClarification() { return clarification; }
