@@ -2004,7 +2004,9 @@ function EvidencePanel({ response, pending = false, conversationId, level, targe
   // 등급 밖으로 다시 확인된 출처는 가린다. 유사도는 질문과 출처가 얼마나 비슷한지로, 출처마다 항상 보인다.
   // 출처마다 왼쪽 초록 세로선으로 구분한다(자기 분석 현황의 세부 성향 근거 발언과 같은 표시). 상자는 겹치지 않는다.
   const sourceList = (ids) => {
-    const cited = (ids ?? []).map((id) => sources.find((source) => source.id === id)).filter(Boolean);
+    // 기본정보는 답변·판정에 사용하되 내부 JSON을 출처 원문으로 표시하지 않는다.
+    const cited = (ids ?? []).map((id) => sources.find((source) => source.id === id))
+      .filter((source) => source && source.type !== "MEMBER_INFORMATION" && source.id !== "member-information");
     if (!cited.length) return null;
     return (
       <ul className="m-0 mt-4 space-y-2 p-0">
@@ -2096,6 +2098,7 @@ function EvidencePanel({ response, pending = false, conversationId, level, targe
                 <ul className="m-0 space-y-1 p-0 text-sm text-muted">
                   {conflict.evidenceIds.map((id) => {
                     const source = sources.find((item) => item.id === id);
+                    if (source?.type === "MEMBER_INFORMATION" || id === "member-information") return null;
                     return (
                       <li key={id} className="list-none">
                         {source && <span className="font-semibold tabular-nums">출처 {sourceNumber(id)} · </span>}
