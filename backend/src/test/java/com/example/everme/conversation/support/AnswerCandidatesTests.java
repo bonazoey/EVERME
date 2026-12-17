@@ -33,6 +33,39 @@ import org.junit.jupiter.api.Test;
 // 예측 질문의 판단 후보가 합 100의 추정 비율로 정리되고, 제공하지 않은 근거는 지워지는지 확인한다.
 class AnswerCandidatesTests {
     @Test
+    void choiceQuestionRoutesToInferenceWithoutDisablingRecordSearch() {
+        Ai model = mock(Ai.class);
+        Ai.Result decision = new Ai.Result();
+        decision.setData(Map.of("needsContext", false, "requiresInference", true));
+        when(model.structured(any(), any(), any(), any())).thenReturn(decision);
+        SearchPlan plan = SearchPlan.prepareForViewer(model, new AiSchemas(), "어떤 선택을 할 것 같아?", Map.of(), () -> false);
+        assertTrue(plan.requiresInference());
+        assertTrue(!plan.askBack());
+        plan.useRetryQuery("보완 검색어");
+        assertTrue(plan.requiresInference());
+        KnowledgeToolSession session = new KnowledgeToolSession(() -> plan);
+        session.searchPlan();
+        ToolCallback search = mock(ToolCallback.class);
+        when(search.getToolDefinition()).thenReturn(ToolDefinition.builder()
+            .name("searchOwnerRecords").description("test").inputSchema("{}").build());
+        session.registerTool(search);
+        assertTrue(session.tools().containsKey("searchOwnerRecords"));
+        verify(model, times(1)).structured(any(), any(), any(), any());
+    }
+
+    @Test
+    void recordedFactQuestionDoesNotForceChoiceInference() {
+        Ai model = mock(Ai.class);
+        Ai.Result decision = new Ai.Result();
+        decision.setData(Map.of("needsContext", false, "requiresInference", false));
+        when(model.structured(any(), any(), any(), any())).thenReturn(decision);
+        SearchPlan plan = SearchPlan.prepareForViewer(model, new AiSchemas(), "이미 정한 선택이 뭐였어?",
+            Map.of("recent", List.of(Map.of("id", "recent:1", "content", "앞선 문답"))), () -> false);
+        assertTrue(!plan.requiresInference());
+        assertTrue(!plan.askBack());
+    }
+
+    @Test
     void archiveTransitionBindsJsonReasonToJavaParameter() throws Exception {
         assertTrue(CloneTools.class.getMethod("requestLongTermMemory", String.class, ToolContext.class)
             .getParameters()[0].isNamePresent(), "툴 메소드 파라미터 이름이 컴파일 결과에 없습니다.");

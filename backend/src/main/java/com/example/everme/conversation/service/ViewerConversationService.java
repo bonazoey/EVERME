@@ -318,6 +318,7 @@ public class ViewerConversationService {
             reviewInput.put("draft", draft);
             reviewInput.put("conversationContext", conversationContext);
             reviewInput.put("sources", sources);
+            reviewInput.put("answerIntent", request.getOrDefault("answerIntent", "DEFAULT"));
             Ai.Result reviewed = ai.structured("answer", ViewerPrompts.ANSWER_REVIEW, reviewInput, schemas.answerReview());
             tokens[0] += reviewed.inputTokens();
             tokens[1] += reviewed.outputTokens();
@@ -338,8 +339,11 @@ public class ViewerConversationService {
                     if (request.containsKey(key)) revisionInput.put(key, request.get(key));
                 }
                 requireNotCancelled(control);
-                Ai.Result revised = ai.structured("answer", ViewerPrompts.KNOWLEDGE_ANSWER + "\n"
-                    + KnowledgePrompts.FIXED_SEARCH + "\n" + ViewerPrompts.ANSWER_REVISION,
+                String revisionPrompt = ViewerPrompts.KNOWLEDGE_ANSWER + "\n"
+                    + KnowledgePrompts.FIXED_SEARCH + "\n" + ViewerPrompts.ANSWER_REVISION;
+                if ("CHOICE_INFERENCE".equals(request.get("answerIntent")))
+                    revisionPrompt += "\n" + ViewerPrompts.CHOICE_INFERENCE;
+                Ai.Result revised = ai.structured("answer", revisionPrompt,
                     revisionInput, schemas.answer());
                 tokens[0] += revised.inputTokens();
                 tokens[1] += revised.outputTokens();
@@ -745,6 +749,10 @@ public class ViewerConversationService {
         allowed.add(id);
       }
     }
+    SearchPlan plan = knowledgeTools.searchPlan();
+    request.put("answerIntent", plan.requiresInference() ? "CHOICE_INFERENCE" : "DEFAULT");
+    String answerPrompt = ViewerPrompts.KNOWLEDGE_ANSWER + "\n" + KnowledgePrompts.FIXED_SEARCH;
+    if (plan.requiresInference()) answerPrompt += "\n" + ViewerPrompts.CHOICE_INFERENCE;
     request.put("question", question);
     input.add(Map.of("role", "user", "content", JsonUtils.write(json, request)));
     List<Object> trace = JsonUtils.array();
@@ -760,7 +768,6 @@ public class ViewerConversationService {
     List<String> retryQueries = new ArrayList<>();
     boolean coverageChecked = false;
     boolean retrySearch = false;
-    SearchPlan plan = knowledgeTools.searchPlan();
     if (plan.askBack()) {
       String text = plan.clarifyQuestion().isBlank() ? DEFAULT_CLARIFY_QUESTION : plan.clarifyQuestion();
       finalAnswer = clarificationAnswer(text);
@@ -785,7 +792,7 @@ public class ViewerConversationService {
         // 받는 동안 답변 문장을 "검증 전 초안"으로 화면에 흘려보내고, 검증·저장을 마친 답변(done)이 초안을 대신한다.
         ClaimTextStream drafts = new ClaimTextStream(json, control::draft);
         Map<String, Object> response =
-            ai.streamRespond(ViewerPrompts.KNOWLEDGE_ANSWER + "\n" + KnowledgePrompts.FIXED_SEARCH, KnowledgeResults.compactModelInput(json, input), schemas.answer(), tools,
+            ai.streamRespond(answerPrompt, KnowledgeResults.compactModelInput(json, input), schemas.answer(), tools,
                 drafts::accept, control::isCancelled);
         requireNotCancelled(control);
         if (!"completed".equals(JsonUtils.text(response.get("status")))) {

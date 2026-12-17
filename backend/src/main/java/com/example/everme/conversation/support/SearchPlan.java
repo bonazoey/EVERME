@@ -22,6 +22,7 @@ public final class SearchPlan {
   private final boolean clarification;
   // 대변인 전용: 검색어 생성이 지시 대상을 하나로 정하지 못했다고 답한 경우와 그때 만든 되묻기 문장.
   private boolean askBack;
+    private boolean requiresInference;
   private String clarifyQuestion = "";
   private long inputTokens;
   private long outputTokens;
@@ -48,6 +49,7 @@ public final class SearchPlan {
   public String scope() { return scope; }
   public boolean needsClarification() { return clarification; }
   public boolean askBack() { return askBack; }
+    public boolean requiresInference() { return requiresInference; }
   public String clarifyQuestion() { return clarifyQuestion; }
   public long inputTokens() { return inputTokens; }
   public long outputTokens() { return outputTokens; }
@@ -76,8 +78,8 @@ public final class SearchPlan {
     return prepare(ai, schemas, question, context, cancelled, "generation", false);
   }
 
-  // 대변인 전용: 문맥 보완 필요 판단만 답변 모델(answer 단계)로 빠르게 하고, 드물게 쓰는 문맥 검색어 생성은 기존 generation 단계 그대로 둔다.
-  // 참고할 이전 대화가 없으면 판단 호출 없이 원문으로 검색한다. 이때 판단 모델이 문맥 필요로 답해도 아래 대체 규칙으로 가므로 그 규칙을 바로 적용한다.
+  // 대변인 전용: 문맥 보완과 예상 선택 추론 여부를 기존 answer 판정 호출에서 함께 받는다.
+  // 첫 질문도 추론 유형을 판정하며, 문맥 검색어 생성이 필요한 경우에만 generation 단계를 사용한다.
   // 검색어 생성이 대상을 하나로 정하지 못했다고 답하면(resolved=false) 그 되묻기 문장을 담아 askBack으로 돌려준다.
   // 그 밖의 실패(형식 오류 등)는 모호함이 아니라 오류라서, 지시어가 없는 질문은 막지 않고 원문으로 검색한다.
   public static SearchPlan prepareForViewer(Ai ai, AiSchemas schemas, String question, Map<String, Object> context,
@@ -90,19 +92,17 @@ public final class SearchPlan {
     long started = System.nanoTime();
     List<Ai.Result> usage = new ArrayList<>();
     SearchPlan plan;
-    boolean resolving = false, restored = false, fallback = false, skipped = false, askBack = false;
+    boolean requiresInference = false;
+    boolean resolving = false, restored = false, fallback = false, askBack = false;
     String resolved = question, clarifyQuestion = "";
     try {
       Map<String, Object> sources = referenceSources(context);
-      if (viewer && sources.isEmpty()) {
-        skipped = true;
-        plan = new SearchPlan(question, List.of(), "RECENT", unclearTarget(question));
-      } else {
         Map<String, Object> input = Map.of("question", question, "references", sources);
         Map<String, Object> decision = call(ai, stage, KnowledgePrompts.SEARCH_QUESTION_DECISION,
             input, schemas.searchQuestionDecision(), cancelled, usage);
         if (!(decision.get("needsContext") instanceof Boolean))
           throw new IllegalArgumentException("검색 질문 판정 형식 오류");
+        requiresInference = viewer && Boolean.TRUE.equals(decision.get("requiresInference"));
         resolving = Boolean.TRUE.equals(decision.get("needsContext"));
         if (resolving) {
           if (sources.isEmpty()) throw new IllegalArgumentException("문맥 없음");
@@ -117,7 +117,6 @@ public final class SearchPlan {
           }
         }
         plan = new SearchPlan(resolved, List.of(), "RECENT", askBack);
-      }
     } catch (RuntimeException failure) {
       checkCancelled(cancelled);
       if (failure instanceof CancellationException) throw failure;
@@ -131,6 +130,7 @@ public final class SearchPlan {
       plan = new SearchPlan(restored ? resolved : question, List.of(), "RECENT", unresolved);
     }
     plan.askBack = askBack;
+    plan.requiresInference = requiresInference;
     plan.clarifyQuestion = clarifyQuestion;
     for (Ai.Result result : usage) {
       plan.inputTokens += result.inputTokens();
@@ -139,10 +139,10 @@ public final class SearchPlan {
       plan.retries += result.retries();
     }
     plan.elapsedMs = (System.nanoTime() - started) / 1_000_000;
-    log.info("search_plan req={} questionHash={} queryHash={} restored={} clarification={} scope={} fallback={} elapsedMs={} mode={}",
+    log.info("search_plan req={} questionHash={} queryHash={} restored={} clarification={} scope={} fallback={} elapsedMs={} mode={} requiresInference={}",
         com.example.everme.common.Log.requestNumber(), com.example.everme.common.Log.fingerprint(question),
         com.example.everme.common.Log.fingerprint(plan.query), restored, plan.clarification, plan.scope, fallback, plan.elapsedMs,
-        askBack ? "ask_back" : plan.clarification ? "unresolved" : restored ? "contextual" : skipped ? "original_no_context" : "original");
+        askBack ? "ask_back" : plan.clarification ? "unresolved" : restored ? "contextual" : "original", requiresInference);
     return plan;
   }
 

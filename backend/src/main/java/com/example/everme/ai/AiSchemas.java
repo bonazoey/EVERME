@@ -95,7 +95,8 @@ public class AiSchemas {
 
     // 현재 질문을 원문 그대로 검색할 수 있는지만 판정한다.
     public Map<String, Object> searchQuestionDecision() {
-        return object(Map.of("needsContext", Map.of("type", "boolean")));
+        return object(Map.of("needsContext", Map.of("type", "boolean"),
+                "requiresInference", Map.of("type", "boolean")));
     }
 
     // 생략된 후속 질문을 문맥으로 보완하고 참조 위치를 함께 받는다.
