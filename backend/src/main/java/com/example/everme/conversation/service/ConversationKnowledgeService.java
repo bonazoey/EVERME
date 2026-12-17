@@ -48,8 +48,6 @@ import com.example.everme.conversation.dao.SessionsDao;
 import com.example.everme.exception.ApiException;
 import com.example.everme.conversation.support.MessageWriter;
 import com.example.everme.conversation.support.KnowledgeToolSession;
-import com.example.everme.member.service.MemberDataService;
-import com.example.everme.member.support.MemberInformation;
 
 // 장기기억 보관과 소유자·정보이용자 범위별 벡터 검색을 담당한다.
 @Service
@@ -63,7 +61,6 @@ public class ConversationKnowledgeService {
   private final MemoryDao memoryDao;
   private final Ai ai;
   private final EvidenceDao evidenceDao;
-  private final MemberDataService members;
   private static final int MAX_KEYWORDS = 5, MIN_KEYWORD_LENGTH = 2, MAX_KEYWORD_LENGTH = 20;
   private final ConversationSearchDao knowledge;
   private final ObjectMapper json;
@@ -84,7 +81,7 @@ public class ConversationKnowledgeService {
   public ConversationKnowledgeService(@Qualifier("sessionMessageStore") PgVectorStore context,
       @Qualifier("memoryStore") PgVectorStore memory, SessionsDao sessionDao, SessionMessagesDao messageDao, MemoryDao memoryDao,
       Ai ai, ConversationSearchDao knowledge, ObjectMapper json, AiSchemas schemas, TransactionTemplate tx,
-      ConversationAccessService access, EvidenceDao evidenceDao, MemberDataService members) {
+      ConversationAccessService access, EvidenceDao evidenceDao) {
     this.context = context;
     this.memory = memory;
     this.sessionDao = sessionDao;
@@ -92,7 +89,6 @@ public class ConversationKnowledgeService {
     this.memoryDao = memoryDao;
     this.ai = ai;
     this.evidenceDao = evidenceDao;
-    this.members = members;
     this.knowledge = knowledge;
     this.json = json;
     this.schemas = schemas;
@@ -154,11 +150,6 @@ public class ConversationKnowledgeService {
 
   // 선택한 소유자의 장기기억만 벡터 검색한다.
   public List<Document> searchArchivedMemories(String owner, String question, int maxAccessLevel) {
-    return searchArchivedMemories(owner, question, maxAccessLevel, 8);
-  }
-
-  // 페이지 조회용 후보를 한 번에 확보해 요청 내 정렬과 중복을 안정적으로 유지한다.
-  private List<Document> searchArchivedMemories(String owner, String question, int maxAccessLevel, int limit) {
     List<Object> activeIds = new java.util.ArrayList<>();
     for (String id : memoryDao.selectAllActiveArchivedMessageIds(owner))
       activeIds.add(id);
@@ -168,7 +159,7 @@ public class ConversationKnowledgeService {
     List<Document> candidates = new ArrayList<>(memory.similaritySearch(
         SearchRequest.builder()
             .query(question)
-            .topK(limit)
+            .topK(8)
             .similarityThreshold(0.35)
             .filterExpression(withAccessLevel(
                 builder.and(scope(owner, owner, "owner"), builder.in("message_id", activeIds)), maxAccessLevel).build())
@@ -668,11 +659,6 @@ public class ConversationKnowledgeService {
             Map<String, Object> source = JsonUtils.copy(JsonUtils.map(value));
             String id = JsonUtils.text(source.get("id"));
             String type = JsonUtils.text(source.get("type"));
-            if ("MEMBER_INFORMATION".equals(type)) {
-                Map<String, Object> currentInformation = MemberInformation.visible(
-                    JsonUtils.parseMap(json, members.requireMember(owner).get("information")), level);
-                if (!currentInformation.equals(JsonUtils.map(source.get("memberInformation")))) continue;
-            }
             if ("PROFILE".equals(type) && !CloneTools.isProfileElementVisible(id, level)) continue;
             if (List.of("SESSION_RAG", "MEMORY").contains(type)) {
                 Map<String, Object> record = "MEMORY".equals(type)
@@ -755,23 +741,9 @@ public class ConversationKnowledgeService {
   // 소유자의 최신 원문·삭제 상태·현재 등급을 다시 확인한 장기기억과 해석용 직전 문답만 반환한다.
   public List<Object> searchVerifiedArchivedMemories(String owner, String actor, String query, int level,
       KnowledgeToolSession session) {
-    return searchVerifiedArchivedMemories(owner, actor, query, level, session, "");
-  }
-
-  // 유사도 컷을 유지하며 8개씩 최대 24개 후보를 확인한다. 커서는 요청·검색어·권한 범위에 묶는다.
-  public List<Object> searchVerifiedArchivedMemories(String owner, String actor, String query, int level,
-      KnowledgeToolSession session, String cursor) {
     requireAccess(owner, actor, level);
     List<Object> result = new ArrayList<>();
-    String key = JsonUtils.write(json, List.of("archive", owner, actor, level, query));
-    int offset = session.resolveCursorOffset(cursor, key);
-    List<Document> snapshot = session.archivedCandidates(key, () -> searchArchivedMemories(owner, query, level, 24));
-    int end = Math.min(offset + 8, snapshot.size());
-    if (offset > snapshot.size()) throw ApiException.badGateway("검색 커서가 유효하지 않습니다.");
-    List<Document> candidates = snapshot.subList(offset, end);
-    session.archiveNextCursor(end < snapshot.size() ? session.createCursor(key, end) : "");
-    LoggerFactory.getLogger(getClass()).info("memory_search_page req={} queryHash={} offset={} count={} hasNext={}",
-        com.example.everme.common.Log.requestNumber(), fingerprint(query), offset, candidates.size(), end < snapshot.size());
+    List<Document> candidates = searchArchivedMemories(owner, query, level);
     LoggerFactory.getLogger(getClass()).info("memory_search req={} level={} queryHash={} candidates={}",
         com.example.everme.common.Log.requestNumber(), level, com.example.everme.common.Log.fingerprint(query),
         candidates.stream().map(document -> Map.of("id", document.getId(), "similarity", String.valueOf(document.getScore()))).toList());

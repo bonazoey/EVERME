@@ -86,7 +86,7 @@ class AssessmentThresholdTests {
     when(model.embed(anyList())).thenReturn(List.of(new float[] {1}));
     when(turns.selectAllRecentOwnerMessages("owner")).thenReturn(List.of(Map.of("id", 1L)));
     var retrieval = new ConversationKnowledgeService(null, null, null, turns, null, model, knowledge,
-        new ObjectMapper(), new AiSchemas(), null, access, evidence, null);
+        new ObjectMapper(), new AiSchemas(), null, access, evidence);
     List<String> keywords = java.util.Arrays.asList(null, " a ", " alpha ", "alpha", "%_", "x\\y", "x".repeat(21), "four", "five", "six");
     List<String> patterns = List.of("alpha", "\\%\\_", "x\\\\y", "four", "five");
     try {

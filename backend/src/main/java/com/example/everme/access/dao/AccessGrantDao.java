@@ -9,6 +9,9 @@ import org.apache.ibatis.annotations.Param;
 @Mapper
 public interface AccessGrantDao {
 
+    // 로그인 이용자 자신의 클론 이용 권한을 철회한다.
+    int deleteViewerClone(@Param("ownerEmail") String ownerEmail, @Param("viewerEmail") String viewerEmail);
+
   // ------------------------------------------------------------------------------------------------------------------
   // insert
   // ------------------------------------------------------------------------------------------------------------------

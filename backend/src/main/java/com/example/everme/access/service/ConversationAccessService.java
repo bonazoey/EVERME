@@ -89,4 +89,12 @@ public class ConversationAccessService {
     }
     return dao;
   }
+
+    // 클론과 이력은 보존하고 로그인 이용자 자신의 이용 권한만 철회한다.
+    public void deleteAvailableClone(String viewerEmail, String ownerEmail) {
+        if (viewerEmail.equalsIgnoreCase(ownerEmail)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "자신의 클론은 여기서 삭제할 수 없습니다.");
+        }
+        grantDao().deleteViewerClone(ownerEmail, viewerEmail);
+    }
 }

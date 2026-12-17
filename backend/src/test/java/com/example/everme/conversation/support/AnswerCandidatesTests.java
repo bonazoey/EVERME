@@ -10,19 +10,17 @@ import java.util.Set;
 import com.example.everme.exception.ApiException;
 import com.example.everme.ai.Ai;
 import com.example.everme.ai.AiSchemas;
-import com.example.everme.conversation.dao.MemoryDao;
-import com.example.everme.conversation.dao.EvidenceDao;
-import com.example.everme.member.support.MemberInformation;
-import com.example.everme.member.service.MemberDataService;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
-import org.springframework.ai.vectorstore.SearchRequest;
-import static org.mockito.Mockito.doNothing;
+import com.example.everme.clone.support.Catalog;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.chat.model.ToolContext;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.any;
-import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.anyString;
 import com.example.everme.conversation.service.ConversationKnowledgeService;
 import com.example.everme.conversation.service.ViewerConversationService;
 import org.springframework.ai.document.Document;
@@ -34,113 +32,106 @@ import org.junit.jupiter.api.Test;
 
 // 예측 질문의 판단 후보가 합 100의 추정 비율로 정리되고, 제공하지 않은 근거는 지워지는지 확인한다.
 class AnswerCandidatesTests {
-  @Test
-  void memberInformationFiltersPrivateFieldsAndSupportsCitedFacts() {
-    Map<String, Object> stored = Map.of("basicFacts", Map.of("name", "박서연", "occupation", "도서관 담당자",
-            "phone", "excluded"), "overview", "private overview", "overviewLevel", "L4",
-        "relationships", List.of(Map.of("name", "김유나", "relationToOwner", "딸"),
-            Map.of("name", "비공개 인물", "level", "L4")), "keyMemories", List.of("private memory"));
-    Map<String, Object> publicInformation = MemberInformation.visible(stored, 1);
-    assertEquals(Map.of("basicFacts", Map.of("name", "박서연")), publicInformation);
-    Map<String, Object> personalInformation = MemberInformation.visible(stored, 2);
-    assertEquals(List.of(Map.of("name", "김유나", "relationToOwner", "딸")), personalInformation.get("relationships"));
-    assertTrue(!personalInformation.containsKey("overview") && !personalInformation.containsKey("keyMemories"));
-    AnswerEvidence informationEvidence = new AnswerEvidence();
-    informationEvidence.add("MEMBER_INFORMATION", "member-information", Map.of("memberInformation", personalInformation));
-    Map<String, Object> answer = AnswerClaims.normalize(new java.util.LinkedHashMap<>(Map.of("stage", "SESSION_RAG",
-        "claims", List.of(Map.of("type", "FACT", "text", "유나는 딸이야.", "evidenceIds", List.of("member-information"))),
-        "uncertainty", Map.of("level", "CERTAIN", "note", ""),
-        "reason", "저장된 가족 관계를 확인했어.")), informationEvidence);
-    assertEquals("FACT", ((Map<?, ?>) ((List<?>) answer.get("claims")).getFirst()).get("type"));
-    informationEvidence.buildProvenance(answer);
-  }
-
-  @Test
-  void editedMemberInformationIsRemovedWhenEvidenceIsRevalidated() throws Exception {
-    ConversationKnowledgeService service = mock(ConversationKnowledgeService.class, CALLS_REAL_METHODS);
-    MemberDataService members = mock(MemberDataService.class);
-    ObjectMapper mapper = new ObjectMapper();
-    ReflectionTestUtils.setField(service, "members", members);
-    ReflectionTestUtils.setField(service, "json", mapper);
-    doNothing().when(service).requireAccess("owner", "viewer", 2);
-    Map<String, Object> information = Map.of("basicFacts", Map.of("name", "박서연"));
-    when(members.requireMember("owner")).thenReturn(Map.of("information", mapper.writeValueAsString(information)));
-    List<Object> sources = List.of(Map.of("id", "member-information", "type", "MEMBER_INFORMATION",
-        "memberInformation", information));
-    assertEquals(1, service.revalidateReliabilitySources("owner", "viewer", 2, sources).size());
-    when(members.requireMember("owner")).thenReturn(Map.of("information", "{}"));
-    assertEquals(List.of(), service.revalidateReliabilitySources("owner", "viewer", 2, sources));
-  }
-
-  @Test
-  void archivePagesKeepCandidateOrderAndBindCursorsToQuery() {
-    ConversationKnowledgeService service = mock(ConversationKnowledgeService.class, CALLS_REAL_METHODS);
-    MemoryDao memories = mock(MemoryDao.class);
-    PgVectorStore store = mock(PgVectorStore.class);
-    EvidenceDao evidenceDao = mock(EvidenceDao.class);
-    ReflectionTestUtils.setField(service, "memoryDao", memories);
-    ReflectionTestUtils.setField(service, "memory", store);
-    ReflectionTestUtils.setField(service, "evidenceDao", evidenceDao);
-    ReflectionTestUtils.setField(service, "json", new ObjectMapper());
-    doNothing().when(service).requireAccess("owner", "viewer", 4);
-    when(memories.selectAllActiveArchivedMessageIds("owner")).thenReturn(List.of("1"));
-    List<Document> documents = new ArrayList<>();
-    for (int id = 24; id >= 1; id--) {
-      documents.add(Document.builder().id(String.valueOf(id)).text("test").score(0.5).build());
+    @Test
+    void archiveTransitionBindsJsonReasonToJavaParameter() throws Exception {
+        assertTrue(CloneTools.class.getMethod("requestLongTermMemory", String.class, ToolContext.class)
+            .getParameters()[0].isNamePresent(), "툴 메소드 파라미터 이름이 컴파일 결과에 없습니다.");
+        ConversationKnowledgeService retrieval = mock(ConversationKnowledgeService.class);
+        CloneTools tools = new CloneTools(null, mock(Catalog.class), new AiSchemas(), retrieval);
+        SearchPlan plan = SearchPlan.prepareForViewer(mock(Ai.class), new AiSchemas(), "질문", Map.of(), () -> false);
+        KnowledgeToolSession session = tools.createKnowledgeToolSession("owner", "viewer", 1L, 4, true, () -> plan);
+        session.searchedOwner(List.of(Map.of("id", "1")));
+        assertTrue(!session.tools().containsKey("searchLongTermMemory"));
+        String result = session.tools().get("requestLongTermMemory")
+            .call("{\"reason\":\"Need original evidence beyond recent messages\"}");
+        assertTrue(result.contains("\"allowed\":true"), result);
+        assertTrue(session.tools().containsKey("searchLongTermMemory"));
     }
-    when(store.similaritySearch(any(SearchRequest.class))).thenReturn(documents);
-    SearchPlan plan = SearchPlan.prepareForViewer(mock(Ai.class), new AiSchemas(), "유품", Map.of(), () -> false);
-    KnowledgeToolSession session = new KnowledgeToolSession(() -> plan);
-    // 원문이 삭제됐거나 허용되지 않은 후보는 반환하지 않아도 다음 페이지로 진행한다.
-    assertEquals(List.of(), service.searchVerifiedArchivedMemories("owner", "viewer", "유품", 4, session, ""));
-    String second = session.archiveNextCursor();
-    assertTrue(!second.isBlank());
-    verify(evidenceDao).selectOwnerMemory(1L, "owner");
-    verify(evidenceDao).selectOwnerMemory(8L, "owner");
-    service.searchVerifiedArchivedMemories("owner", "viewer", "유품", 4, session, second);
-    String third = session.archiveNextCursor();
-    verify(evidenceDao).selectOwnerMemory(9L, "owner");
-    service.searchVerifiedArchivedMemories("owner", "viewer", "유품", 4, session, third);
-    verify(evidenceDao).selectOwnerMemory(24L, "owner");
-    assertEquals("", session.archiveNextCursor());
-    verify(store, times(1)).similaritySearch(any(SearchRequest.class));
-    verify(service, times(3)).requireAccess("owner", "viewer", 4);
 
-    assertThrows(ApiException.class, () -> service.searchVerifiedArchivedMemories("owner", "viewer", "장례", 4, session, second));
-    assertThrows(ApiException.class, () -> service.searchVerifiedArchivedMemories("owner", "viewer", "장례", 4, session, "invented"));
+  @Test
+  void retryQueriesRequireInsufficientEvidenceAndAreDistinctAndBounded() {
+    ViewerConversationService service = mock(ViewerConversationService.class);
+    assertEquals(List.of(), ReflectionTestUtils.invokeMethod(service, "validateRetryQueries",
+        Map.of("sufficient", true, "queries", List.of("다른 검색어")), "첫 질문"));
+    assertEquals(List.of("도윤 연락 문제"),
+        ReflectionTestUtils.invokeMethod(service, "validateRetryQueries",
+            Map.of("sufficient", false, "queries", List.of("첫 질문", " ", 1, "가".repeat(1001),
+                " 도윤 연락 문제 ", "도윤 연락 문제", "서운했던 마음의 변화", "추가 검색어")), "첫 질문"));
   }
 
   @Test
-  void completeViewerQuestionIsResolvedInOneGenerationAndThenFixed() {
-    Ai model = mock(Ai.class);
-    Ai.Result generated = new Ai.Result();
-    generated.setData(Map.of("resolved", true, "query", "박서연은 장례 방식과 유품, 계정 처리를 어떻게 정했는가?",
-        "referenceIds", List.of("member-information"), "clarifyQuestion", ""));
-    when(model.structured(any(), any(), any(), any())).thenReturn(generated);
-    SearchPlan plan = SearchPlan.prepareForViewer(model, new AiSchemas(),
-        "엄마는 장례 방식과 유품, 계정 처리를 어떻게 정했어?",
-        Map.of("memberInformation", Map.of("basicFacts", Map.of("name", "박서연"))), () -> false);
-    assertEquals("박서연은 장례 방식과 유품, 계정 처리를 어떻게 정했는가?", plan.query());
-    assertEquals(plan.query(), plan.bind("searchOwnerRecords", Map.of("query", "임의 검색어")).get("query"));
-    assertEquals(plan.query(), plan.bind("searchLongTermMemory", Map.of()).get("query"));
-    verify(model, times(1)).structured(any(), any(), any(), any());
+  void retrySearchUsesNewQueryInsteadOfCachedFirstResults() {
+    AiSchemas schemas = new AiSchemas();
+    SearchPlan plan = SearchPlan.prepareForViewer(mock(Ai.class), schemas,
+        "서운했던 마음", Map.of(), () -> false);
     KnowledgeToolSession session = new KnowledgeToolSession(() -> plan);
     assertEquals("first", session.invoke("searchOwnerRecords", "{}", () -> "first"));
     assertEquals("first", session.invoke("searchOwnerRecords", "{}", () -> "wrong"));
+    plan.useRetryQuery("도윤 연락 문제 이후 마음의 변화");
+    assertEquals("second", session.invoke("searchOwnerRecords", "{}", () -> "second"));
+    assertEquals("second", session.invoke("searchOwnerRecords", "{}", () -> "wrong"));
+    assertThrows(IllegalArgumentException.class, () -> plan.useRetryQuery(" "));
   }
 
   @Test
-  void unresolvedViewerPronounAsksBackInsteadOfSearching() {
-    Ai model = mock(Ai.class);
-    Ai.Result generated = new Ai.Result();
-    generated.setData(Map.of("resolved", false, "query", "", "referenceIds", List.of(),
-        "clarifyQuestion", "누구를 말하는 거야?"));
-    when(model.structured(any(), any(), any(), any())).thenReturn(generated);
-    SearchPlan plan = SearchPlan.prepareForViewer(model, new AiSchemas(), "그 사람은?", Map.of(), () -> false);
-    assertTrue(plan.askBack());
-    assertTrue(plan.needsClarification());
-    verify(model, times(1)).structured(any(), any(), any(), any());
+  void serverPagesAdvanceAndRetryQueryStartsFromFirstPage() {
+    SearchPlan plan = SearchPlan.prepareForViewer(mock(Ai.class), new AiSchemas(), "첫 질문", Map.of(), () -> false);
+    KnowledgeToolSession session = new KnowledgeToolSession(() -> plan);
+    ToolCallback tool = mock(ToolCallback.class);
+    when(tool.getToolDefinition()).thenReturn(ToolDefinition.builder()
+        .name("searchOwnerRecords").description("test").inputSchema("{}").build());
+    session.registerTool(tool);
+    String next = session.createCursor("first", 8);
+    String third = session.createCursor("first", 16);
+    session.invoke("searchOwnerRecords", "{}", () -> {
+      assertEquals(0, session.resolveCursorOffset(session.nextSearchCursor("searchOwnerRecords"), "first"));
+      return "[{\"nextCursor\":\"" + next + "\",\"hasNext\":true}]";
+    });
+    session.invoke("searchOwnerRecords", "{}", () -> {
+      assertEquals(8, session.resolveCursorOffset(session.nextSearchCursor("searchOwnerRecords"), "first"));
+      return "[{\"nextCursor\":\"" + third + "\",\"hasNext\":true}]";
+    });
+    session.invoke("searchOwnerRecords", "{}", () -> {
+      assertEquals(16, session.resolveCursorOffset(session.nextSearchCursor("searchOwnerRecords"), "first"));
+      return "[]";
+    });
+    assertTrue(!session.tools().containsKey("searchOwnerRecords"));
+    assertTrue(session.invoke("searchOwnerRecords", "{}", () -> {
+      throw new AssertionError("끝난 검색을 다시 실행함");
+    }).contains("\"searchComplete\":true"));
+    plan.useRetryQuery("보완 검색어");
+    assertTrue(session.tools().containsKey("searchOwnerRecords"));
+    session.invoke("searchOwnerRecords", "{}", () -> {
+      assertEquals("", session.nextSearchCursor("searchOwnerRecords"));
+      return "[]";
+    });
+    KnowledgeToolSession anotherRequest = new KnowledgeToolSession(() -> plan);
+    assertEquals("", anotherRequest.nextSearchCursor("searchOwnerRecords"));
   }
+
+  @Test
+  void toolInjectsServerPageWithoutModelCursor() {
+    ConversationKnowledgeService retrieval = mock(ConversationKnowledgeService.class);
+    CloneTools tools = spy(new CloneTools(null, mock(Catalog.class), new AiSchemas(), retrieval));
+    SearchPlan plan = SearchPlan.prepareForViewer(mock(Ai.class), new AiSchemas(), "질문", Map.of(), () -> false);
+    KnowledgeToolSession session = tools.createKnowledgeToolSession("owner", "viewer", 1L, 4, true, () -> plan);
+    String next = session.createCursor("query", 8);
+    List<String> receivedCursors = new ArrayList<>();
+    doAnswer(invocation -> {
+      String cursor = invocation.getArgument(0);
+      receivedCursors.add(cursor);
+      return cursor.isBlank() ? List.of(Map.of("nextCursor", next, "hasNext", true)) : List.of();
+    }).when(tools).searchOwnerRecords(anyString(), any(ToolContext.class));
+    ToolCallback search = session.tools().get("searchOwnerRecords");
+    assertTrue(!search.getToolDefinition().inputSchema().contains("cursor"));
+    assertTrue(search.call("{\"cursor\":\"invented\"}").contains("\"invalidArguments\":true"));
+    search.call("{}");
+    search.call("{}");
+    assertTrue(search.call("{}").contains("\"searchComplete\":true"));
+    assertEquals(List.of("", next), receivedCursors);
+    verify(retrieval, times(4)).requireAccess("owner", "viewer", 4);
+  }
+
   @Test
   void redundantCandidateReviewRequiresMultipleCandidatesAndProvidedEvidence() {
     ViewerConversationService service = mock(ViewerConversationService.class);

@@ -106,7 +106,7 @@ public class OwnerConversationController {
     @PostMapping(value = "/{conversationId}/messages/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> sendStream(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable Long conversationId,
+            @PathVariable("conversationId") Long conversationId,
             @Valid @ModelAttribute ConversationStreamRequest options,
             @Valid @RequestBody MessageRequest request) {
         String email = apiMemberContext.email(authorization);
@@ -117,7 +117,7 @@ public class OwnerConversationController {
     @PostMapping("/stream/{requestId}/stop")
     public ResponseEntity<Void> stopStream(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable UUID requestId) {
+            @PathVariable("requestId") UUID requestId) {
         String email = apiMemberContext.email(authorization);
         if (!conversationService.cancelReplyGeneration(email, requestId)) {
             return ResponseEntity.notFound().build();
@@ -139,7 +139,7 @@ public class OwnerConversationController {
     @PatchMapping("/{conversationId}")
     public ResponseEntity<Void> rename(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable Long conversationId,
+            @PathVariable("conversationId") Long conversationId,
             @Valid @RequestBody TitleRequest request) {
         String email = apiMemberContext.email(authorization);
         Sessions session = sessionEntity(conversationId);
@@ -161,8 +161,8 @@ public class OwnerConversationController {
     @PatchMapping(value = "/{conversationId}/messages/{messageId}", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> correct(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable Long conversationId,
-            @PathVariable Long messageId,
+            @PathVariable("conversationId") Long conversationId,
+            @PathVariable("messageId") Long messageId,
             @Valid @ModelAttribute ConversationStreamRequest options,
             @Valid @RequestBody MessageRequest request) {
         String email = apiMemberContext.email(authorization);
@@ -177,8 +177,8 @@ public class OwnerConversationController {
     @PostMapping(value = "/{conversationId}/messages/{messageId}/regenerate", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> regenerateReply(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable Long conversationId,
-            @PathVariable Long messageId,
+            @PathVariable("conversationId") Long conversationId,
+            @PathVariable("messageId") Long messageId,
             @Valid @ModelAttribute ConversationStreamRequest options) {
         String email = apiMemberContext.email(authorization);
         SseEmitter emitter = new SseEmitter(180_000L);
@@ -190,8 +190,8 @@ public class OwnerConversationController {
     @DeleteMapping("/{conversationId}/messages/{messageId}")
     public ResponseEntity<Map<String, Boolean>> deleteMessage(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable Long conversationId,
-            @PathVariable Long messageId) {
+            @PathVariable("conversationId") Long conversationId,
+            @PathVariable("messageId") Long messageId) {
         boolean deleted = conversationService.deactivateMessage(apiMemberContext.email(authorization),
                 messageEntity(conversationId, messageId));
         return ResponseEntity.ok(Map.of("conversationDeleted", deleted));
@@ -212,8 +212,8 @@ public class OwnerConversationController {
     @GetMapping(value = "/{conversationId}/messages/{messageId}/audio", produces = "audio/pcm")
     public ResponseEntity<StreamingResponseBody> audio(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable Long conversationId,
-            @PathVariable Long messageId,
+            @PathVariable("conversationId") Long conversationId,
+            @PathVariable("messageId") Long messageId,
             @RequestParam(value = "segment", required = false) @Min(0) Integer segment) {
         String email = apiMemberContext.email(authorization);
         String answer = conversationService.getAssistantText(email, conversationId, messageId);

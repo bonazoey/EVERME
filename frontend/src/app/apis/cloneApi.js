@@ -1,5 +1,10 @@
 import api from "./axios";
 
+// 로그인 이용자 자신의 클론 이용 권한을 철회한다.
+export function deleteAvailableClone(ownerEmail) {
+    return api.delete("/api/viewer/clones", { params: { ownerEmail } });
+}
+
 // 초대를 수락해 현재 이용할 수 있는 클론 목록을 조회한다.
 // 서버가 구현 전 API로 빈 응답을 주면 빈 목록 대신 오류로 처리한다.
 export function getAvailableClones() {

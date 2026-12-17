@@ -8,6 +8,8 @@ import java.util.Map;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,6 +29,15 @@ import com.example.everme.access.service.ConversationAccessService;
 @RestController
 @RequestMapping(value = "/api", produces = "application/json")
 public class CloneController {
+    // 로그인 이용자 자신의 클론 이용 권한을 철회한다.
+    @DeleteMapping("/viewer/clones")
+    public ResponseEntity<Void> deleteAvailableClone(
+            @RequestHeader(value = "Authorization", required = false) String auth,
+            @RequestParam("ownerEmail") String ownerEmail) {
+        access.deleteAvailableClone(members.email(auth), ownerEmail);
+        return ResponseEntity.noContent().build();
+    }
+
     private final ApiMemberContext members;
     private final ConversationAccessService access;
     private final AssessmentService assessmentService;

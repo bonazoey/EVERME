@@ -344,7 +344,7 @@ public class MemberController {
     @DeleteMapping(value = "/sessions/{id}")
     public ResponseEntity<Void> logoutDevice(
             @RequestHeader(value = "Authorization", required = false) String authorization,
-            @PathVariable UUID id) {
+            @PathVariable("id") UUID id) {
         String email = apiMemberContext.email(authorization);
         AuthSessions session = new AuthSessions();
         session.setMemberEmail(email);

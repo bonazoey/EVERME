@@ -2,7 +2,6 @@ package com.example.everme.conversation.service;
 
 import com.example.everme.access.service.ConversationAccessService;
 import com.example.everme.member.service.MemberDataService;
-import com.example.everme.member.support.MemberInformation;
 
 import com.example.everme.conversation.support.MessageWriter;
 import com.example.everme.conversation.support.ConversationTitles;
@@ -161,14 +160,6 @@ public class ViewerConversationService {
     source.put("type", type);
     if (stored.get("similarity") != null) source.put("similarity", stored.get("similarity"));
     switch (type) {
-      case "MEMBER_INFORMATION" -> {
-        Map<String, Object> current = MemberInformation.visible(
-            JsonUtils.parseMap(json, records.requireMember(owner).get("information")), maxAccessLevel);
-        if (!current.equals(JsonUtils.map(stored.get("memberInformation")))) {
-          source.put("hidden", true);
-          return source;
-        }
-      }
       case "SESSION_RAG", "MEMORY" -> {
         Map<String, Object> record = ownerRecord(owner, type, id);
         if (record == null || !levelVisible(record.get("access_level"), maxAccessLevel)) {
@@ -280,6 +271,20 @@ public class ViewerConversationService {
     }
 
     // 제공한 전체 원문으로 누락을 검토하고, 유효한 수정 지시가 있을 때만 한 번 보완한다.
+    // 최초 검색과 합쳐 최대 두 검색어만 사용하도록 보완 검색어는 한 개만 허용한다.
+    private static List<String> validateRetryQueries(Map<String, Object> coverage, String originalQuery) {
+        List<String> queries = new ArrayList<>();
+        if (!Boolean.FALSE.equals(coverage.get("sufficient"))) return queries;
+        for (Object value : JsonUtils.list(coverage.get("queries"))) {
+            if (!(value instanceof String query) || query.isBlank() || query.length() > 1000) continue;
+            String normalized = query.strip();
+            if (normalized.equals(originalQuery.strip()) || queries.contains(normalized)) continue;
+            queries.add(normalized);
+            if (queries.size() == 1) break;
+        }
+        return queries;
+    }
+
     private Map<String, Object> reviewViewerAnswer(String owner, String actor, int level, String question,
             Map<String, Object> draft, AnswerEvidence evidence, Map<String, Object> conversationContext,
             Map<String, Object> request, Set<String> memoryIds, Set<String> profileIds,
@@ -429,6 +434,7 @@ public class ViewerConversationService {
             }
         }
     }
+
 
   // 성향 분석 점수 한 항목이 근거로 삼은 소유자 원문(value.sourceIds)을 현재 접근 등급으로 다시 확인한다.
   // 반환: basisRecords(최대 PROFILE_BASIS_LIMIT건, 원문 id·content·recordedAt) · hiddenBasisCount(등급 밖이거나 찾을 수 없는 원문 수).
@@ -713,27 +719,16 @@ public class ViewerConversationService {
     AnswerEvidence evidence = new AnswerEvidence();
     long start = System.nanoTime();
     Map<String, Object> conversationContext = contexts.prepareConversationContext(sessionId);
-    Map<String, Object> memberInformation = MemberInformation.visible(
-        JsonUtils.parseMap(json, row.get("information")), maxAccessLevel);
-    conversationContext.put("memberInformation", memberInformation);
-    Map<String, Object> informationSource = Map.of("memberInformation", memberInformation,
-        "content", JsonUtils.write(json, memberInformation), "scope", "OWNER_BASIC_INFORMATION");
-    evidence.add("MEMBER_INFORMATION", "member-information", informationSource);
-    allowed.add("member-information");
     Log.conversationContext("viewer", sessionId, conversationContext);
     KnowledgeToolSession knowledgeTools = cloneTools.createKnowledgeToolSession(user, actor, sessionId, maxAccessLevel, true,
         () -> SearchPlan.prepareForViewer(ai, schemas, question, conversationContext, control::isCancelled));
     Map<String, Object> request = JsonUtils.object();
     request.put("cloneName", row.get("name").toString());
     request.put("accessLevel", maxAccessLevel);
-    request.put("memberInformation", memberInformation);
-    // 이용자 이름은 관계 해석에 참고하되 이름 일치만으로 가족 신원을 인증하지 않는다.
+    // 지금 대화 중인 정보이용자의 회원 이름. "너 나 알아?"에 이 이름으로 소유자 기록을 검색하고, 기록이 없으면 모른다고 답한다.
     // 소유자가 붙인 그룹 이름은 소유자만 보는 분류라 넣지 않는다.
     Object viewerName = records.requireMember(actor).get("name");
-    if (viewerName != null && !viewerName.toString().isBlank()) {
-      request.put("viewerName", viewerName.toString());
-      conversationContext.put("viewerName", viewerName.toString());
-    }
+    if (viewerName != null && !viewerName.toString().isBlank()) request.put("viewerName", viewerName.toString());
     // 말투 카드: 소유자 분석의 언어·표현 점수로 만든 지시문. 표현 방식에만 쓰고 근거로 인용하지 않는다(ViewerPrompts [말투 카드 persona]).
     List<String> style = cloneTools.getSpeakingStyleInstructions(user);
     if (!style.isEmpty()) request.put("persona", Map.of("style", style));
@@ -762,8 +757,9 @@ public class ViewerConversationService {
     Map<String, Object> finalAnswer = null;
     // 검색어 생성이 질문의 지시 대상을 하나로 정하지 못했다고 답하면, 추측 검색이나 근거 약한 답 대신 그 되묻기로 바로 답한다.
     // 답변 모델·검토·판정을 돌리지 않으므로 빠르고, 정보이용자가 대상을 밝히면 다음 질문에서 그 문맥으로 검색한다.
-
-    String retryArchiveCursor = "";
+    List<String> retryQueries = new ArrayList<>();
+    boolean coverageChecked = false;
+    boolean retrySearch = false;
     SearchPlan plan = knowledgeTools.searchPlan();
     if (plan.askBack()) {
       String text = plan.clarifyQuestion().isBlank() ? DEFAULT_CLARIFY_QUESTION : plan.clarifyQuestion();
@@ -774,16 +770,12 @@ public class ViewerConversationService {
       requireNotCancelled(control);
       Map<String, ToolCallback> callbacks = step < KnowledgeToolSession.TOOL_CALL_LIMIT ? knowledgeTools.tools() : Map.of();
       List<Object> outputs;
-      if (!retryArchiveCursor.isBlank() && callbacks.containsKey("searchLongTermMemory")) {
-        outputs = List.of(Map.of("type", "function_call", "call_id", "prefetch_archive_page_" + step,
-            "name", "searchLongTermMemory", "arguments", JsonUtils.write(json, Map.of("cursor", retryArchiveCursor))));
-        retryArchiveCursor = "";
-      } else if ((step == 0 && memberInformation.isEmpty()) && callbacks.containsKey("searchOwnerRecords")) {
-
+      if ((step == 0 || retrySearch) && callbacks.containsKey("searchOwnerRecords")) {
+        retrySearch = false;
         // 모든 질문의 첫 도구가 소유자 기록 검색이라, 모델이 검색을 정하는 첫 왕복 없이 서버가 같은 호출을 먼저 실행한다.
         // 모델이 직접 부른 것과 같은 도구·예산·권한 검사를 거치고, 입력에도 같은 호출·결과 쌍으로 남는다.
         outputs = List.of(Map.of("type", "function_call", "call_id", "prefetch_search_owner_records_" + step,
-            "name", "searchOwnerRecords", "arguments", "{\"cursor\":\"\"}"));
+            "name", "searchOwnerRecords", "arguments", "{}"));
         log.info("viewer_prefetch req={} tool=searchOwnerRecords", Log.requestNumber());
       } else {
         control.status("thinking");
@@ -810,10 +802,9 @@ public class ViewerConversationService {
         }
         if (!called) {
           Map<String, Object> candidate = OpenAiClient.parseStructuredOutput(json, response);
-          boolean needsMore = "INSUFFICIENT".equals(JsonUtils.text(candidate.get("stage")));
-          if ((!knowledgeTools.archiveNextCursor().isBlank())
-              && !plan.needsClarification() && !knowledgeTools.isBudgetExhausted()) {
-
+          if ((!coverageChecked || !retryQueries.isEmpty()) && !plan.needsClarification() && !knowledgeTools.isBudgetExhausted()) {
+            boolean generateQueries = !coverageChecked;
+            coverageChecked = true;
             // 답변 검토와 별도로, 첫 검색이 질문의 핵심을 충족했는지 확인한다.
             List<Object> sources = memory.revalidateReliabilitySources(user, actor, maxAccessLevel, evidence.snapshotSources());
             try {
@@ -823,8 +814,13 @@ public class ViewerConversationService {
               inTokens += coverage.inputTokens();
               outTokens += coverage.outputTokens();
               requireNotCancelled(control);
-              needsMore = Boolean.FALSE.equals(coverage.data().get("sufficient"));
-              log.info("search_coverage req={} sufficient={}", Log.requestNumber(), coverage.data().get("sufficient"));
+              if (Boolean.TRUE.equals(coverage.data().get("sufficient"))) {
+                retryQueries.clear();
+              } else if (generateQueries) {
+                retryQueries.addAll(validateRetryQueries(coverage.data(), plan.query()));
+              }
+              log.info("search_coverage req={} sufficient={} retryCount={}", Log.requestNumber(),
+                  coverage.data().get("sufficient"), retryQueries.size());
             } catch (CancellationException cancelled) {
               throw cancelled;
             } catch (RuntimeException failure) {
@@ -833,14 +829,16 @@ public class ViewerConversationService {
               log.warn("search_coverage req={} outcome=fallback failureType={}", Log.requestNumber(), failure.getClass().getSimpleName());
             }
           }
-          // 근거가 부족하면 고정된 검색어의 다음 후보를 확인한다.
-          if (needsMore && !knowledgeTools.archiveNextCursor().isBlank() && !knowledgeTools.isBudgetExhausted()
-              && step < KnowledgeToolSession.TOOL_CALL_LIMIT - 1 && callbacks.containsKey("searchLongTermMemory")) {
-            retryArchiveCursor = knowledgeTools.archiveNextCursor();
-            log.info("search_archive_next req={} queryHash={}", Log.requestNumber(), Log.fingerprint(plan.query()));
+          if (!retryQueries.isEmpty() && !knowledgeTools.isBudgetExhausted()
+              && step < KnowledgeToolSession.TOOL_CALL_LIMIT - 1) {
+            plan.useRetryQuery(retryQueries.removeFirst());
+            input.add(Map.of("role", "user", "content", JsonUtils.write(json,
+                Map.of("searchPlan", plan.modelInput(), "retrySearch", true))));
+            retrySearch = true;
+            log.info("search_retry req={} queryHash={} remaining={}", Log.requestNumber(),
+                Log.fingerprint(plan.query()), retryQueries.size());
             continue;
           }
-
           finalAnswer = candidate;
           break;
         }

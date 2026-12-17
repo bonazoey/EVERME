@@ -268,7 +268,7 @@ public class CloneTools {
     scope.put("viewerEmail", actor);
     scope.put("sessionId", sessionId); scope.put("knowledgeSession", session); scope.put("viewer", viewer);
     scope.put("knowledgeEnabled", retrieval.isKnowledgeSearchAvailable());
-    session.registerTool(budgeted(callback(owner, schemas.tool("searchOwnerRecords", "소유자 전체 대화방의 최신 100쌍 원문과 연결 문맥을 유사도 검색한다. 완결된 질문은 원문을 사용하고 생략된 후속 질문만 서버가 문맥으로 보완한다. 첫 cursor는 빈 문자열. 다음 페이지는 이 도구가 반환한 nextCursor를 그대로 복사한다. ID나 검색어로 커서를 만들지 않는다. nextCursor가 없으면 다음 페이지를 요청하지 않는다.", Map.of("cursor", schemas.string())), scope,
+    session.registerTool(budgeted(callback(owner, schemas.tool("searchOwnerRecords", "소유자 전체 대화방의 최신 100쌍 원문과 연결 문맥을 검색한다. 인자 없이 호출하며 서버가 같은 검색어의 다음 페이지를 반환한다. 보완 검색어로 바뀌면 첫 페이지부터 시작한다. 원문을 확인하고 근거가 충분하면 답한다. 마지막 페이지 이후에는 검색을 중단한다.", Map.of()), scope,
         String.class), session, owner, actor, level));
     session.registerTool(budgeted(callback(owner, schemas.tool("readConversation", "검색 결과의 실제 문답 읽기. 처음에는 대상 문답과 필요한 직전 문맥만 읽고 생략·부정·후속 정정이 의심되면 범위를 확장한다. AI 발언은 질문 해석 문맥이며 사용자 사실이 아니다.",
         Map.of("messageId", schemas.string(), "beforePairs", schemas.integer(0, 5), "afterPairs", schemas.integer(0, 5))), scope,
@@ -278,8 +278,8 @@ public class CloneTools {
     session.registerTool(budgeted(createProfileElementScoresTool(owner, level), session, owner, actor, level));
     session.registerTool(budgeted(callback(owner, schemas.tool("requestLongTermMemory", "세션 검색·필요한 원문 확인 후에도 답변 근거가 부족할 때 이유를 적어 장기기억 단계 전환을 요청한다.",
         Map.of("reason", schemas.string())), scope, String.class), session, owner, actor, level));
-    session.registerTool(budgeted(callback(owner, schemas.tool("searchLongTermMemory", "장기기억을 유사도 순서로 8개씩 최대 24개 검색한다. 첫 cursor는 빈 문자열. 부족하면 반환된 nextCursor로 다음 페이지를 확인한다. nextCursor가 없으면 중단한다. 서버 검색어를 사용하며 커서를 직접 만들지 않는다.",
-        Map.of("cursor", schemas.string())), scope, String.class), session, owner, actor, level));
+    session.registerTool(budgeted(callback(owner, schemas.tool("searchLongTermMemory", "세션 근거가 부족할 때 기존 장기기억 저장소만 유사도 검색한다. 서버에 확정된 검색어를 사용한다.",
+        Map.of()), scope), session, owner, actor, level));
     return session;
   }
 
@@ -311,7 +311,7 @@ public class CloneTools {
             log.debug("knowledge_tool_exception req={} tool={}", com.example.everme.common.Log.requestNumber(), name, failure);
             if (failure instanceof ApiException && List.of("검색 커서가 유효하지 않습니다.", "허용되지 않은 도구 인자입니다.",
                 "도구 인자 JSON 오류입니다.", "도구 인자는 객체여야 합니다.").contains(failure.getMessage())) {
-                return "{\"failed\":true,\"invalidArguments\":true,\"message\":\"도구 인자를 확인하세요. 첫 cursor는 빈 문자열이며, 다음 페이지는 반환된 nextCursor만 그대로 사용하세요.\"}";
+                return "{\"failed\":true,\"invalidArguments\":true,\"message\":\"도구 스키마의 인자만 사용하세요. searchOwnerRecords는 인자 없이 호출하며 서버가 다음 페이지를 선택합니다.\"}";
             }
             return "{\"failed\":true,\"message\":\"검색을 완료하지 못했습니다. 기록이 없다고 단정하지 말고 확인 범위의 한계를 안내하세요.\"}";
           }
@@ -365,18 +365,14 @@ public class CloneTools {
 
   // 기존 혼합 검색 메소드는 보존하고 활성 도구는 이 저장소 전용 메소드에 연결한다.
   @Tool(description = "서버가 허용한 단계에서 장기기억 저장소만 검색합니다.")
-  public List<Object> searchLongTermMemory(String cursor, ToolContext context) {
+  public List<Object> searchLongTermMemory(ToolContext context) {
     KnowledgeToolSession session = (KnowledgeToolSession) context.getContext().get("knowledgeSession");
     List<Object> items = retrieval.searchVerifiedArchivedMemories(owner(context),
-        (String) context.getContext().get("actorEmail"), session.searchPlan().query(), maxAccessLevel(context), session, cursor);
+        (String) context.getContext().get("actorEmail"), session.searchPlan().query(), maxAccessLevel(context), session);
     List<String> anchors = items.stream().map(item -> JsonUtils.text(JsonUtils.path(item, "id")))
         .filter(id -> id.startsWith("memory:")).toList();
     items = completeOwnerToolSources(context, items, anchors);
     session.read(items);
-    if (!session.archiveNextCursor().isBlank()) {
-      items = new ArrayList<>(items);
-      items.add(Map.of("nextCursor", session.archiveNextCursor(), "hasNext", true));
-    }
     return items;
   }
 
@@ -442,7 +438,7 @@ public class CloneTools {
       log.info("knowledge_inline req={} pairs={}", Log.requestNumber(), inlined.size());
     if (rows.size() > 8) {
         String nextCursor = session.createCursor(key, offset + 8);
-        items.add(Map.of("nextCursor", nextCursor));
+        items.add(Map.of("nextCursor", nextCursor, "hasNext", true));
         log.info("knowledge_cursor req={} outcome=created offset={} cursorHash={}",
             com.example.everme.common.Log.requestNumber(), offset + 8, com.example.everme.common.Log.fingerprint(nextCursor));
     }
@@ -692,6 +688,13 @@ public class CloneTools {
           if (plan.needsClarification()) throw ApiException.badGateway("질문 대상 확인이 필요합니다.");
           args = plan.bind(definition.name(), JsonUtils.map(args));
           input = JsonUtils.write(TOOL_JSON, args);
+        }
+        // 모델에게 페이지 번호를 받지 않고 질문·검색어별 다음 위치를 주입한다.
+        if ("searchOwnerRecords".equals(definition.name())
+                && scope.get("knowledgeSession") instanceof KnowledgeToolSession session) {
+            Map<String, Object> bound = new LinkedHashMap<>(JsonUtils.map(args));
+            bound.put("cursor", session.nextSearchCursor(definition.name()));
+            input = JsonUtils.write(TOOL_JSON, bound);
         }
         // 본인 이력 검색도 질문만으로 생성한 검색어를 공유하고 키워드는 사용하지 않는다.
         if ("searchViewerHistory".equals(definition.name()) && scope.get("knowledgeSession") instanceof KnowledgeToolSession session) {

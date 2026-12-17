@@ -12,7 +12,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.document.Document;
 
 // 한 질문의 검색 단계·예산·권한 있는 원문 읽기·검색 조건을 서버에서 관리한다.
 public final class KnowledgeToolSession {
@@ -21,9 +20,9 @@ public final class KnowledgeToolSession {
     private static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
   private final Map<String, ToolCallback> tools = new LinkedHashMap<>();
   private final Map<String, String> cache = new HashMap<>();
+    private final Map<String, String> nextSearchCursors = new HashMap<>();
+    private final Set<String> completedSearches = new HashSet<>();
   private final Map<String, Map<String, Object>> cursors = new HashMap<>();
-  private final Map<String, List<Document>> archiveCandidates = new HashMap<>();
-  private final Map<String, String> archiveNextCursors = new HashMap<>();
   private final Set<String> readable = new HashSet<>();
   private final Map<String, String> seenSources = new HashMap<>();
   private final Map<String, Set<String>> pendingReads = new LinkedHashMap<>();
@@ -40,12 +39,6 @@ public final class KnowledgeToolSession {
 
   public KnowledgeToolSession(Supplier<SearchPlan> planFactory) { this.planFactory = planFactory; }
   public SearchPlan existingPlan() { return plan; }
-  // 같은 요청·검색어에서는 후보 순서를 고정하고 페이지마다 현재 원문 권한을 재검사한다.
-  public List<Document> archivedCandidates(String key, Supplier<List<Document>> loader) {
-    return archiveCandidates.computeIfAbsent(key, ignored -> List.copyOf(loader.get()));
-  }
-  public String archiveNextCursor() { return archiveNextCursors.getOrDefault(searchPlan().query(), ""); }
-  public void archiveNextCursor(String cursor) { archiveNextCursors.put(searchPlan().query(), cursor); }
   public void excludeSession(Long sessionId) { excludedSession = sessionId; }
   public boolean excludes(Object sessionId) {
     return excludedSession != null && excludedSession.toString().equals(JsonUtils.text(sessionId));
@@ -69,6 +62,7 @@ public final class KnowledgeToolSession {
     if (isBudgetExhausted()) return available;
     for (Map.Entry<String, ToolCallback> entry : tools.entrySet()) {
       String name = entry.getKey();
+      if ("searchOwnerRecords".equals(name) && plan != null && completedSearches.contains(searchPageKey(name))) continue;
       if ("searchLongTermMemory".equals(name) && !archiveOpen) continue;
       if ("requestLongTermMemory".equals(name)) {
         if (!sessionSearched || archiveOpen || !pendingReads.isEmpty()) continue;
@@ -92,12 +86,16 @@ public final class KnowledgeToolSession {
       log.warn("knowledge_tool req={} tool={} outcome=stage_denied", Log.requestNumber(), name);
       throw ApiException.badGateway("세션 검색을 거친 뒤에만 장기기억을 검색할 수 있습니다.");
     }
+    if ("searchOwnerRecords".equals(name) && completedSearches.contains(searchPageKey(name))) {
+        return "[{\"searchComplete\":true,\"hasNext\":false}]";
+    }
     String normalized = arguments;
     try {
         normalized = JSON.writeValueAsString(JSON.readValue(arguments, java.util.TreeMap.class));
     } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
         // 잘못된 JSON은 기존 도구 인자 검증에서 처리한다.
     }
+    if ("searchOwnerRecords".equals(name)) normalized = nextSearchCursor(name);
     // 재검색은 인자가 같아도 검색어가 다르면 이전 검색 캐시를 사용하지 않는다.
     String key = name + ":" + normalized + (name.startsWith("search") ? ":" + searchPlan().query() : "");
     if (cache.containsKey(key)) {
@@ -118,7 +116,8 @@ public final class KnowledgeToolSession {
             failure.getClass().getSimpleName(), (System.nanoTime() - start) / 1_000_000);
         throw failure;
     }
-    cache.put(key, result);
+    if (!"searchOwnerRecords".equals(name) || !result.contains("\"failed\":true")) cache.put(key, result);
+    if ("searchOwnerRecords".equals(name) && !result.contains("\"failed\":true")) completeSearchPage(name, result);
     // 검증에서 거절되어 조회하지 않은 호출은 검색 횟수만 돌려준다. 전체 호출 제한은 유지한다.
     if (name.startsWith("search") && result.contains("\"invalidArguments\":true")) searches--;
     org.slf4j.LoggerFactory.getLogger(KnowledgeToolSession.class).info(
@@ -128,6 +127,34 @@ public final class KnowledgeToolSession {
         (System.nanoTime() - start) / 1_000_000);
     return result;
   }
+
+    // 검색 위치는 질문 안에서도 검색어·도구별로 분리한다. 보완 검색어는 첫 페이지에서 시작한다.
+    private String searchPageKey(String name) {
+        return JsonUtils.write(JSON, List.of(name, searchPlan().query()));
+    }
+
+    public String nextSearchCursor(String name) {
+        return nextSearchCursors.getOrDefault(searchPageKey(name), "");
+    }
+
+    private void completeSearchPage(String name, String result) {
+        try {
+            Object parsed = JSON.readValue(result, Object.class);
+            if (!(parsed instanceof List<?> items)) return;
+            String next = "";
+            for (Object item : items) {
+                next = JsonUtils.text(JsonUtils.path(item, "nextCursor"));
+                if (!next.isBlank()) break;
+            }
+            String key = searchPageKey(name);
+            nextSearchCursors.put(key, next);
+            if (next.isBlank()) completedSearches.add(key);
+            log.info("knowledge_page req={} tool={} queryHash={} hasNext={}",
+                Log.requestNumber(), name, Log.fingerprint(searchPlan().query()), !next.isBlank());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+            // 오류 응답은 페이지를 소비하지 않는다.
+        }
+    }
 
   public void searchedOwner(List<Object> results) {
     sessionSearched = true;
